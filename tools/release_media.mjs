@@ -16,10 +16,11 @@ const clips = {
   mirroring: [[12, 1050], [13, 1600], [14, 1950], [15, 1800], [16, 2600]],
   handoff: [[21, 2300], [22, 2450], [23, 1950], [24, 2300]],
 }
-const used = new Set(Object.values(clips).flat().map(([id]) => id))
+const studio = [20, 1]
+const used = new Set([...studio, ...Object.values(clips).flat().map(([id]) => id)])
 const shots = 'docs/screenshots/phase3b/'
 const list = (await read(shots + 'SHA256SUMS.sha256')).toString().trim().replaceAll('\r', '')
-if (sha(list) !== 'daed7df9e9d55027feb3f59fac1eb24dc18a2d81f5cb40be5e5f6b0e5bdcdf02') {
+if (sha(list) !== '06f098d5725ffba24be0d7f0c80aaad1c98a935559b1e028c5b4687970068fc5') {
   throw Error('Review the updated capture manifest before re-rendering')
 }
 const images = []
@@ -30,35 +31,51 @@ for (const line of list.split('\n')) {
   const id = Number(name.slice(0, 2))
   if (used.has(id)) images.push(`<img id="frame${id}" src="${uri('image/png', png)}">`)
 }
-const banner = await read('desktop/scenes/guide-welcome.webp')
-if (sha(banner) !== '9a6b68401bf6b4d6fcc3d81e087da92ec0503922fa84ed130ed6c31723ee59b4') {
-  throw Error('Welcome artwork mismatch')
+const logo = await read('desktop/src-tauri/icons/icon.png')
+if (sha(logo) !== '1881e6940764e7e5fdb27b3a1db4dd6e505d8617dfcedf8cba82885424f1f697') {
+  throw Error('Application icon mismatch')
 }
-images.push(`<img id="banner" src="${uri('image/webp', banner)}">`)
+images.push(`<img id="logo" src="${uri('image/png', logo)}">`)
 const gifenc = await read('desktop/node_modules/gifenc/dist/gifenc.esm.js')
 
-// Compose a cover and encode full frames in capture order. The UI is never
-// painted over, interpolated, cropped or redrawn. Both loops last nine seconds.
-function render({GIFEncoder, quantize, applyPalette}, clips) {
+// Compose the cover from the two Studio captures and encode full GIF frames
+// in capture order. Both loops last nine seconds.
+function render({GIFEncoder, quantize, applyPalette}, clips, studio) {
   const frame = id => document.getElementById('frame' + id)
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d', {willReadFrequently: true})
   canvas.width = 2160
   canvas.height = 720
-  ctx.drawImage(document.getElementById('banner'), 0, 0, canvas.width, canvas.height)
-  ctx.fillStyle = '#2d251f'
-  ctx.font = 'bold 149px "Segoe UI"'
-  ctx.letterSpacing = '-8px'
-  ctx.fillText('NaiWa Phone', 112, 342)
-  ctx.letterSpacing = '-1px'
-  ctx.font = '500 43px "Segoe UI"'
-  ctx.fillStyle = '#584334'
-  ctx.fillText('Android mirroring & multi-agent control', 118, 425)
-  ctx.shadowColor = 'rgba(64,36,9,0.20)'
-  ctx.shadowOffsetY = 15
-  ctx.shadowBlur = 28
+  const background = ctx.createLinearGradient(0, 0, canvas.width, canvas.height)
+  background.addColorStop(0, '#151c27')
+  background.addColorStop(1, '#242e3d')
+  ctx.fillStyle = background
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(frame(21), 1012, 55, 360, 602)
+  ctx.drawImage(document.getElementById('logo'), 104, 21, 42, 42)
+  ctx.fillStyle = '#f3f6fb'
+  ctx.font = '600 43px "Segoe UI"'
+  ctx.fillText('NaiWa Phone', 158, 55)
+  ctx.textAlign = 'right'
+  ctx.font = '500 27px "Segoe UI"'
+  ctx.fillStyle = '#c7d4e6'
+  ctx.fillText('Android mirroring · Multi-agent Studio', 2056, 53)
+
+  const cardWidth = 960
+  for (const [i, id] of studio.entries()) {
+    const img = frame(id)
+    if (img.naturalWidth !== 1980 || img.naturalHeight !== 1278) throw Error('Invalid Studio capture')
+    const x = 104 + i * (cardWidth + 32)
+    const height = cardWidth * img.naturalHeight / img.naturalWidth
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(x, 81, cardWidth, height, 12)
+    ctx.clip()
+    ctx.drawImage(img, x, 81, cardWidth, height)
+    ctx.restore()
+    ctx.strokeStyle = '#ffffff38'
+    ctx.stroke()
+  }
   const out = {'hero.png': canvas.toDataURL().split(',')[1]}
 
   const w = canvas.width = 432
@@ -103,7 +120,7 @@ const page = join(folder, 'index.html')
 await writeFile(page, `<!doctype html><meta charset="utf-8"><body>${images.join('')}
 <script type="module">
 import * as encoder from '${uri('text/javascript', gifenc)}'
-window.addEventListener('load', () => (${render})(encoder, ${JSON.stringify(clips)}))
+window.addEventListener('load', () => (${render})(encoder, ${JSON.stringify(clips)}, ${JSON.stringify(studio)}))
 </script></body>`)
 const dom = execFileSync(browser, [
   '--headless', '--dump-dom', '--disable-background-networking', '--disable-extensions',

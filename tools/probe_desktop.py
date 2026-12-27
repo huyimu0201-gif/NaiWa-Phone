@@ -126,7 +126,7 @@ class LocalHost:
                     color = await self.page.evaluate(
                         "getComputedStyle(document.documentElement).backgroundColor"
                     )
-                    assert color in ("rgb(243, 245, 248)", "rgb(8, 9, 11)"), color
+                    assert color in ("rgb(236, 238, 242)", "rgb(13, 14, 18)"), color
                     self.prepaint.append(color)
                 await self.page.set_viewport_size({"width": w, "height": h})
             if action == "pin":

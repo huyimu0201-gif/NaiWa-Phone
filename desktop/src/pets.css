@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* The compact shelf is entirely outside the interactive video. */
 .pet-dock{
-  position:absolute;left:50%;top:calc(100% + 12px);transform:translateX(-50%);
-  width:max-content;max-width:calc(100% + 40px);height:44px;display:flex;align-items:center;
-  gap:8px;padding:4px 6px 4px 12px;border-radius:24px;background:var(--material);
-  box-shadow:var(--float)
+  position:absolute;left:50%;top:calc(100% + 14px);transform:translateX(-50%);
+  width:max-content;max-width:calc(100% + 40px);height:48px;display:flex;align-items:center;
+  gap:8px;padding:5px 8px 5px 14px;border-radius:99px;
+  background-color:var(--frost);
+  background-image:var(--glass-sheen);
+  box-shadow:var(--glass-shadow);
+  backdrop-filter:blur(18px) saturate(160%);
+  transition:transform var(--space-motion),box-shadow var(--effect-motion),opacity var(--effect-motion)
 }
+.studio .pet-dock{top:calc(100% + 22px)}
+.studio .pet-dock:hover{transform:translateX(-50%) translateY(-2px)}
 .pet-dock.collapsed{height:36px;top:calc(100% + 16px);padding:4px;gap:4px}
 /* Keep the demo shortcuts in the reserved strip, clear of the live screen. */
 .compact .pet-dock.collapsed{opacity:0;transition:opacity var(--effect-motion)}
@@ -14,17 +20,20 @@
 .compact:has(.capsule-dialog) .pet-dock *{animation:none}
 .quick-label,.child-caption{display:flex;align-items:center;gap:8px;color:var(--mint)}
 .pet-dock.child-caption{padding:4px 12px}
-.pet-dock .icon-btn{color:var(--body);width:28px;height:28px;border-radius:50%}
+.pet-dock .icon-btn{color:var(--muted);width:28px;height:28px;border-radius:50%}
+.pet-dock .icon-btn:hover:not(:disabled){color:var(--fg)}
 .studio-link{height:28px;width:32px;border-radius:16px;flex-shrink:0;color:var(--fg);background:var(--selected)}
-.studio-link:hover:not(:disabled){background:var(--line)}
+.studio-link:hover:not(:disabled){background:var(--hover)}
 .compact .pet-label{display:none}
 .pet-row,.pet{display:flex;align-items:center;white-space:nowrap;min-width:0}
 .pet-row{height:100%;gap:12px;--size:44px}
-.pet{gap:8px;position:relative}
-.pet-label{display:block;line-height:1.4;text-align:left;font-size:11px;min-width:32px}
-.pet-label b{display:block;font-weight:600}
-.pet-label small{font-size:10px;color:var(--mint)}
-.resting .pet-label small,.done .pet-label small{color:var(--muted)}
+.pet{gap:8px;position:relative;transition:transform var(--space-motion)}
+.studio .pet-row .pet:hover{transform:translateY(-2px) scale(1.04)}
+.pet-label{display:block;line-height:1.38;text-align:left;font-size:11px;min-width:32px}
+.pet-label b{display:block;font-weight:600;color:var(--fg)}
+.pet-label small{font-size:10px;color:var(--muted)}
+.working .pet-label small{color:var(--success)}
+.resting .pet-label small,.done .pet-label small{color:var(--subtle)}
 .approval_pending .pet-label small,.denied .pet-label small{color:var(--amber)}
 .error .pet-label small{color:var(--danger)}
 .handoff .pet-label small{color:var(--blue)}
@@ -37,6 +46,15 @@
   width:var(--size);
   height:var(--size);
   isolation:isolate;
+}
+/* Subtle optical aura behind active working pets: pure radial gradient, zero filter cost. */
+.pet-row .naiwa.pose-working::before{
+  content:"";position:absolute;inset:-4px;border-radius:50%;z-index:-1;pointer-events:none;
+  background:radial-gradient(circle,color-mix(in srgb,var(--light) 26%,transparent) 0%,transparent 70%);
+  animation:pet-aura 3.2s ease-in-out infinite
+}
+[data-theme=light] .pet-row .naiwa.pose-working::before{
+  background:radial-gradient(circle,color-mix(in srgb,var(--light) 22%,transparent) 0%,transparent 70%)
 }
 .naiwa.dragon{--light:#d6b2ff}
 .naiwa.clawd{--light:#ff9263}
@@ -88,6 +106,7 @@
 .pose-done .pet-confetti{animation:pet-wisp 1.4s ease-out 2}
 .pose-error :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:pet-no .42s ease-in-out 2}
 .pose-handoff :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:attention 1s ease-out}
+@keyframes pet-aura{0%,100%{opacity:.55;transform:scale(.94)}50%{opacity:1;transform:scale(1.06)}}
 @keyframes dragon-lift{50%{transform:translateY(-2px)}}
 @keyframes clawd-tick{15%,45%{transform:rotate(3deg)}30%{transform:rotate(-3deg)}}
 @keyframes whale-drift{33%{transform:translate(-.7px,-1px) rotate(-3deg)}67%{transform:translate(.7px,-2px) rotate(2deg)}}

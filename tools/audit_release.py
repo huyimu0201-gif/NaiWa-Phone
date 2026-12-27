@@ -145,11 +145,18 @@ SCENES = {
     "desktop/scenes/guide-welcome.webp": "9a6b68401bf6b4d6fcc3d81e087da92ec0503922fa84ed130ed6c31723ee59b4",
     "desktop/scenes/studio.webp": "86bd26da89f1f9e81cbb5107e295ce713ca0aa7ed94cea8cb5b77dbb1c50ee65",
 }
-# Reviewed source-built artifacts and the owner-provided reference image.
-DIGESTS = {
+# The index may still hold the last reviewed README media during a refresh.
+# The publication tree must match the current pins below.
+PREVIOUS_README_MEDIA = {
     "docs/media/hero.png": "c9e50ebdbe8e85814be97684b379afe77ea05037995111d715752ba8ba162ffc",
     "docs/media/mirroring.gif": "1825f05af1ee40bd91bd8f07b81cf4c07b0cd5f11240bcf686e2d358ac4313d6",
     "docs/media/handoff.gif": "032af8ecb5e875e6e4de4848f540fb0f66ba152874b97f9f448b12b03b5b4fea",
+}
+# Reviewed source-built artifacts and the owner-provided reference image.
+DIGESTS = {
+    "docs/media/hero.png": "9537e2f4c37865593b86a93907ad373468bf0c36a1f842751aae4716b4e8a80d",
+    "docs/media/mirroring.gif": "e189cc85952facb92d22395990db219175414115a85c8d6b520db06ccc1af5ef",
+    "docs/media/handoff.gif": "a8e831f35988dd7a94c8d0fff442cc9dd2c6959765684224566cfba0b0b99711",
     **SCENES,
     **PET_DIGESTS,
     DRAGON_PEARL: "296dbe18efc6bc38ddf927c12cdd26936d8db18305665cff04313c4e6dc77b71",
@@ -987,12 +994,14 @@ def check_git_index(files):
         obj = b"blob %d\0" % len(data) + data
         if hashlib.new("sha1" if len(blob) == 40 else "sha256", obj).hexdigest().encode() != blob:
             staged = subprocess.check_output(["git", "cat-file", "blob", blob.decode()], cwd=ROOT)
-            check_source(name.decode(), staged, local_identifiers(None))
+            check_source(name.decode(), staged, local_identifiers(None), indexed=True)
 
 
-def check_source(name: str, raw: bytes, identifiers=()):
-    if name in DIGESTS and sha(raw) != DIGESTS[name]:
-        raise Failure("review_digest " + name)
+def check_source(name: str, raw: bytes, identifiers=(), *, indexed=False):
+    if name in DIGESTS:
+        actual = sha(raw)
+        if actual != DIGESTS[name] and not (indexed and actual == PREVIOUS_README_MEDIA.get(name)):
+            raise Failure("review_digest " + name)
     ext = PurePosixPath(name).suffix.lower()
     if name in desktop_icons.ORIGINAL or name in desktop_icons.LAYERS:
         # Original RGBA rasters and extracted, byte-identical ICO layers only.

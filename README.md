@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Windows installation](#install-on-windows) · [Build from source](#build-from-source) · [Screenshot gallery](docs/PHASE3B_GALLERY.html)
 
-![NaiWa Phone with the Compact Android mirror and the F8 takeover button](docs/media/hero.png)
+![NaiWa Phone Studio showing four-device collaboration in dark and light themes](docs/media/hero.png)
 
 Mirror an Android phone on Windows, type with your keyboard, or let several AI agents work on separate phones. **Press F8 in the foreground NaiWa window to take back the current phone.** The other phones keep running.
 

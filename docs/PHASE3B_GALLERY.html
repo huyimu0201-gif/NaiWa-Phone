@@ -45,7 +45,7 @@ figcaption b span{margin-right:10px;font:12px/1.3 Consolas,monospace;color:var(-
 .compare figure{display:none;width:100%;margin-top:12px}
 .compare img{aspect-ratio:1320/852;object-fit:contain}
 .compare figcaption b{display:inline;margin-right:16px}
-#dark:checked~.dark,#light:checked~.light,#team:checked~.team,#before:checked~.before,#multi:checked~.multi{display:block}
+#dark:checked~.dark,#light:checked~.light,#team:checked~.team,#light-team:checked~.light-team{display:block}
 dl{margin-top:24px}
 dl div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:24px;border-top:1px solid var(--line);padding:18px 0}
 dt,summary{font-weight:600}
@@ -77,9 +77,8 @@ footer{border:none;padding:28px 0 48px}
   <div class="compare" role="group" aria-label="在同一位置对照 Studio 截图">
     <input type="radio" name="compare" id="dark" checked><label for="dark">曜石深色</label>
     <input type="radio" name="compare" id="light"><label for="light">纯白浅色</label>
-    <input type="radio" name="compare" id="team"><label for="team">多机协作</label>
-    <input type="radio" name="compare" id="before"><label for="before">原版浅色</label>
-    <input type="radio" name="compare" id="multi"><label for="multi">原版协作</label>
+    <input type="radio" name="compare" id="team"><label for="team">深色协作</label>
+    <input type="radio" name="compare" id="light-team"><label for="light-team">浅色协作</label>
     <figure class="dark">
       <a target="_blank" rel="noopener" href="screenshots/phase3b/18-dark.png" aria-label="打开原图 · 曜石深色"><img src="screenshots/phase3b/18-dark.png" alt="NaiWa Phone · 曜石深色"></a>
       <figcaption><b><span>18</span>曜石深色</b>默认主题。中间的近黑舞台压低了手机周边的亮度，收起工作台是当前唯一的白色主按钮。</figcaption>
@@ -92,13 +91,9 @@ footer{border:none;padding:28px 0 48px}
       <a target="_blank" rel="noopener" href="screenshots/phase3b/20-team.png" aria-label="打开原图 · 四机协作"><img src="screenshots/phase3b/20-team.png" alt="NaiWa Phone · 四机协作"></a>
       <figcaption><b><span>20</span>四机协作</b>四台模拟设备并行工作。当前设备的接管按钮获得最高对比度。</figcaption>
     </figure>
-    <figure class="before">
-      <a target="_blank" rel="noopener" href="screenshots/phase3b/01-light.png" aria-label="打开原图 · 3B 浅色工作台"><img src="screenshots/phase3b/01-light.png" alt="NaiWa Phone · 3B 浅色工作台"></a>
-      <figcaption><b><span>01</span>3B 浅色工作台</b>保留原版暖白与墨绿，方便对照界面层级。</figcaption>
-    </figure>
-    <figure class="multi">
-      <a target="_blank" rel="noopener" href="screenshots/phase3b/02-graphite.png" aria-label="打开原图 · 3B 深色协作"><img src="screenshots/phase3b/02-graphite.png" alt="NaiWa Phone · 3B 深色协作"></a>
-      <figcaption><b><span>02</span>3B 深色协作</b>可与本轮多机协作对照设备列表、任务区与接管入口。</figcaption>
+    <figure class="light-team">
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/01-light.png" aria-label="打开原图 · 浅色四机协作"><img src="screenshots/phase3b/01-light.png" alt="NaiWa Phone · 浅色四机协作"></a>
+      <figcaption><b><span>01</span>浅色四机协作</b>在浅色主题下查看同一场四机演示的设备、角色与协作任务。</figcaption>
     </figure>
   </div>
 </section>
@@ -198,24 +193,24 @@ footer{border:none;padding:28px 0 48px}
 </details>
 <section id="checks">
   <h2>验证记录</h2>
-  <p>截图 12 至 31 来自桌面生产包和本地离线演示。Studio 视口为 1320 × 852，Compact 为 432 × 722。另在 900 × 600 下检查引导定位。演示数据不代表实体手机、网络或真实支付环境的性能。</p>
+  <p>31 张截图均来自最新的生产前端构建和本地四机离线演示。Studio 视口为 1320 × 852，Compact 为 432 × 722。另在 900 × 600 下检查引导定位。演示数据不代表实体手机、网络或真实支付环境的性能。</p>
   <dl>
     <div><dt>空间弹簧</dt><dd>位移、按压和尺寸变化使用 Motion，刚度 720、阻尼 44、质量 1。分段选中块共享布局，胶囊保持同一节点。切换时可直接改变目标，无需等待上一段结束。</dd></div>
     <div><dt>效果弹簧</dt><dd>透明度和颜色使用临界阻尼，刚度 1225、阻尼 70、质量 1，起始速度为零。按钮和文字颜色采用同一物理曲线采样，避免明暗过冲。</dd></div>
-    <div><dt>玻璃与视频隔离</dt><dd>仅 Studio 画面外的浮动工具使用背景模糊。Compact 以表面色、细边缘高光模拟材质，视频上方没有 <code>backdrop-filter</code>。审批、保护详情和正文面板均为实底。</dd></div>
-    <div><dt>原生窗口</dt><dd>Windows WebView2 离线演示，1080 × 1920 视频源，系统缩放 150%。预热后各采样约 5 秒，Compact 为 59.98 fps，Studio 四设备协作为 59.93 fps。两个样本的传输丢帧、替换、重同步和未释放帧均为 0。</dd></div>
+    <div><dt>玻璃与视频隔离</dt><dd>Studio 在画面外使用浮动工具和角色栏的玻璃材质。Compact 以表面色、细边缘高光模拟材质，视频上方没有 <code>backdrop-filter</code>。审批、保护详情和正文面板均为实底。</dd></div>
+    <div><dt>此前原生窗口采样</dt><dd>Windows WebView2 离线演示，1080 × 1920 视频源，系统缩放 150%。预热后各采样约 5 秒，Compact 为 59.98 fps，Studio 四设备协作为 59.93 fps。两个样本的传输丢帧、替换、重同步和未释放帧均为 0。</dd></div>
     <div><dt>窗口切换</dt><dd>展开 Studio 的前 12 帧均有实底覆盖。切换窗口模式、引导和审批时沿用原视频画布与胶囊节点，主画面只订阅一次。独立副窗最小化、恢复和关闭时，主屏视频流保持不变。</dd></div>
     <div><dt>减少动态效果</dt><dd>运行中切换 <code>prefers-reduced-motion</code> 后，切换 Muse 通道、展开保护说明时活动动画数为 0。静默稳定后和模拟最小化时也为 0。最小化释放视频缓冲，恢复后重新出帧。关闭引导后插画画布尺寸归零并移出页面。</dd></div>
     <div><dt>权限边界</dt><dd>按 F8 中断复核，演示中仅当前设备交还机主，没有提交审批决定或向手机发送操作。盾牌内显示支付黑屏保护策略。现有桌面接口未提供支付页实时标志，无法据此自动提示正在黑屏。黑屏只针对 Agent，机主画面和手动输入保留。</dd></div>
   </dl>
 </section>
 <details>
-  <summary>Phase 3B 原始截图 · 11 张</summary>
-  <p>保留原图和原文件名，可逐项查看之前的界面与插画比例。</p>
+  <summary>更多 Studio 与 Compact 截图 · 11 张</summary>
+  <p>点击截图查看完整尺寸的协作界面、悬浮机身或新手引导。</p>
   <div class="grid ">
     <figure>
-      <a target="_blank" rel="noopener" href="screenshots/phase3b/01-light.png" aria-label="打开原图 · 浅色工作台"><img loading="lazy" src="screenshots/phase3b/01-light.png" alt="NaiWa Phone · 浅色工作台"></a>
-      <figcaption><b><span>01</span>浅色工作台</b></figcaption>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/01-light.png" aria-label="打开原图 · 浅色四机协作"><img loading="lazy" src="screenshots/phase3b/01-light.png" alt="NaiWa Phone · 浅色四机协作"></a>
+      <figcaption><b><span>01</span>浅色四机协作</b></figcaption>
     </figure>
     <figure>
       <a target="_blank" rel="noopener" href="screenshots/phase3b/02-graphite.png" aria-label="打开原图 · 深色协作"><img loading="lazy" src="screenshots/phase3b/02-graphite.png" alt="NaiWa Phone · 深色协作"></a>

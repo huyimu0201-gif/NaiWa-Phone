@@ -89,11 +89,39 @@ const locations:Record<Client,[string,string]>={
 
 export function ConfigLocation({client}:{client:Client}){
   const [path,hint]=locations[client]
-  return <>
-    <p>常用位置 · {hint}</p>
-    <Snippet key={client} text={path} prose label="复制路径"/>
-    <p>点「选择配置文件」，把路径粘贴到「文件名」后打开。找不到文件时，先从客户端核实位置。确认尚无文件，才用「空白模板」另存到该位置。</p>
-  </>
+  const code=useRef<HTMLElement>(null)
+  const [status,set]=useState('')
+  useEffect(()=>{set('')},[client])
+  useEffect(()=>{
+    if(!status)return
+    const timer=window.setTimeout(()=>set(''),3000)
+    return ()=>clearTimeout(timer)
+  },[status])
+  async function copy(){
+    try{
+      await navigator.clipboard.writeText(path)
+      set('已复制')
+    }catch{
+      const el=code.current
+      if(!el)return
+      const selection=window.getSelection()
+      selection?.selectAllChildren(el)
+      set('请按 Ctrl + C')
+    }
+  }
+  return <div className="config-location">
+    <div className="config-location-head">
+      <span>默认配置文件路径</span>
+    </div>
+    <div className="config-path-row">
+      <code ref={code}>{path}</code>
+      <button type="button" className="text-btn" aria-live="polite" onClick={e=>{if(e.isTrusted)void copy()}}>
+        <Icon name={status==='已复制'?'check':'document'} size={14}/>{status||'复制路径'}
+      </button>
+    </div>
+    <p className="config-location-hint">常用位置 · {hint}</p>
+    <p className="config-location-step">点「选择配置文件」，把路径粘贴到「文件名」后打开。找不到文件时，先从客户端核实位置。确认尚无文件，才用「空白模板」另存到该位置。</p>
+  </div>
 }
 
 function Options({label,items,value,choose}:{

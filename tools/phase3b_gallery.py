@@ -4,8 +4,9 @@
 import asyncio
 from hashlib import sha256
 
+from audit_release import leaks, local_identifiers
 from playwright.async_api import async_playwright
-from probe_desktop import BRIDGE, ORIGIN, ROOT, assets, checkpoint, daemon, style_contract, wait_js
+from probe_desktop import BRIDGE, ORIGIN, ROOT, assets, checkpoint, daemon, wait_js
 
 DEST = ROOT / "docs/screenshots/phase3b"
 
@@ -17,7 +18,7 @@ LAYERS = """() => {
       && v.left < r.right && v.top < r.bottom;
   const bad = [...document.querySelectorAll('main *')].filter(e=>
       getComputedStyle(e).backdropFilter!=='none' &&
-      (!e.matches('.studio-tools,.system-keys') || overlap(box(e), mirror)));
+      (!e.matches('.studio-tools,.system-keys,.pet-dock') || overlap(box(e), mirror)));
   const ring=document.querySelector('.guide-ring');
   if (ring){
     const target=document.querySelector('[data-guide="'+ring.dataset.point+'"]');
@@ -29,7 +30,13 @@ LAYERS = """() => {
 }"""
 
 
-async def exercise(page, host, first_frame):
+async def exercise(page, host, first_frame, dest):
+    devices = (await host.op("devices"))["devices"]
+    assert [(row["device"], row["physical"]) for row in devices] == [
+        (f"demo-{i}", f"sample-{i}") for i in range(1, 5)
+    ], "capture requires four synthetic devices"
+    markers = (*local_identifiers(None), str(ROOT).encode(), str(host.temp).encode())
+
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
 
@@ -51,7 +58,9 @@ async def exercise(page, host, first_frame):
         # Chrome's high-DPI PNG readbacks. No changes to the measured values.
         if page.viewport_size["width"] > 900:
             await page.wait_for_timeout(1750)
-        await checkpoint(page, DEST, name)
+        visible = await page.locator("body").inner_text()
+        assert not leaks(visible.encode(), markers), f"sensitive text in {name}"
+        await checkpoint(page, dest, name)
         await layers()
         assert await page.evaluate("""() => firstVideo===document.querySelector('canvas') &&
             firstIsland===document.querySelector('.capsule') &&
@@ -82,6 +91,7 @@ async def exercise(page, host, first_frame):
     await state("idle")
     await wait_js(page, "()=>!document.getAnimations().length")
     await capture("14-quiet")
+    await capture("08-compact")
     assert await page.evaluate("""() => ['.pet-dock','.edge-tab','.capsule-origin'].every(s=>
         getComputedStyle(document.querySelector(s)).opacity==='0')""")
     assert not await page.evaluate(
@@ -112,10 +122,9 @@ async def exercise(page, host, first_frame):
     await page.wait_for_timeout(1000)
     await capture("18-dark")
     assert await page.locator(".devices").evaluate("e=>e.scrollHeight<=e.clientHeight+1")
-    await style_contract(page)
     await button("切换至浅色").click()
+    await wait_js(page, "()=>document.documentElement.dataset.theme==='light'")
     await capture("19-light")
-    await style_contract(page)
     await button("切换至曜石深色").click()
     await button("多机协作").click()
     await page.locator(".lane").nth(3).wait_for()
@@ -129,7 +138,15 @@ async def exercise(page, host, first_frame):
       return {...delta,fps:(1000*delta.painted/duration).toFixed(2),outstanding:end.outstanding};
     }""")
     print("Studio demo, 2 s sample", sample)
+    assert await page.locator(".lane .pet-figure").count() == 4
     await capture("20-team")
+    await capture("02-graphite")
+    await button("切换至浅色").click()
+    await wait_js(page, "()=>document.documentElement.dataset.theme==='light'")
+    assert await page.locator(".lane .pet-figure").count() == 4
+    await capture("01-light")
+    await button("切换至曜石深色").click()
+    await wait_js(page, "()=>document.documentElement.dataset.theme==='graphite'")
     await page.keyboard.press("Alt+s")
     await state("agent")
     await capture("21-agent")
@@ -161,23 +178,27 @@ async def exercise(page, host, first_frame):
     await page.locator("main.studio:not(.moving)").wait_for()
     await button("切换至浅色").click()
     await button("帮助与新手教程").click()
+    await capture("03-welcome", "welcome")
     for i, name in enumerate(("mirror", "local", "cloud", "dev"), 25):
         await page.locator(f'[data-path="{name}"]').click()
         await capture(f"{i:02}-{name}", name)
+        await capture(f"{i - 21:02}-{name}", name)
         if name == "mirror":
             await button("无线扫码").click()
             await page.locator('[data-point="pair"]').wait_for()
             await page.wait_for_timeout(440)
             await layers()
         if name == "local":
-            await button("PowerShell 一键命令").click()
-            await page.locator(".route-snippet pre").wait_for()
-            await button("标准 JSON / 源码").click()
-            await page.locator(".route-snippet pre").get_by_text("mcpServers").wait_for()
+            await button("PowerShell 预览").click()
+            await page.get_by_label("目标客户端").select_option("cursor")
+            await page.locator(".route-snippet pre").get_by_text("config cursor --source").wait_for()
+            await button("手动设置").click()
+            await page.get_by_text("重启客户端，请它只调用 phone_list_devices").wait_for()
         if name == "cloud":
             await button("直连云端 Muse").click()
             await page.locator('[data-point="settings"]').wait_for()
             await capture("29-direct", name)
+            await capture("09-direct", name)
         if name == "dev":
             await page.locator(".route-tools summary").click()
             assert await page.locator(".route-list code").count() == 15
@@ -186,6 +207,7 @@ async def exercise(page, host, first_frame):
     await page.keyboard.press("ArrowRight")
     await page.locator('[data-point="handoff"]').wait_for()
     await capture("30-tour", "dev")
+    await capture("10-handoff", "dev")
     await page.set_viewport_size({"width": 900, "height": 600})
     for _ in range(4):
         for item in await page.locator(".tour-tip").all():
@@ -214,6 +236,7 @@ async def exercise(page, host, first_frame):
     await button("重新打开新手教程").click()
     await page.locator('[data-path="cloud"]').click()
     await capture("31-dark-guide", "cloud")
+    await capture("11-graphite-note", "cloud")
     await page.emulate_media(reduced_motion="reduce")
     await button("直连云端 Muse").click()
     await button("已装 MuseLink").click()
@@ -240,8 +263,8 @@ async def exercise(page, host, first_frame):
     print("F8, approval isolation, live system theme, reduced motion, minimize and restore: OK")
 
 
-async def main():
-    DEST.mkdir(parents=True, exist_ok=True)
+async def main(dest=DEST):
+    dest.mkdir(parents=True, exist_ok=True)
     async with async_playwright() as pw, daemon() as host:
         browser = await pw.chromium.launch(
             channel="chrome",
@@ -277,16 +300,17 @@ async def main():
 
             await page.expose_binding("probeIPC", invoke)
             await page.add_init_script(BRIDGE)
-            await exercise(page, host, first_frame)
+            await exercise(page, host, first_frame, dest)
             await page.goto("about:blank")
             assert not errors, errors
         finally:
             await browser.close()
-    (DEST / "SHA256SUMS.sha256").write_text(
+    (dest / "SHA256SUMS.sha256").write_text(
         "".join(
-            f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(DEST.glob("*.png"))
+            f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(dest.glob("*.png"))
         ),
         encoding="utf-8",
+        newline="\n",
     )
 
 

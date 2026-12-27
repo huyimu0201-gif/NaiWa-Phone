@@ -83,7 +83,7 @@ export function Sidebar({layout}:{layout:Layout}){
           aria-current={page===d.page?'page':undefined}
           onClick={()=>go(page)}>
           {page===d.page&&<m.i aria-hidden="true" className="nav-selection" layoutId={still?undefined:navId}
-            style={{borderRadius:20}} transition={transitionFor(still)}/>}
+            style={{borderRadius:12}} transition={transitionFor(still)}/>}
           <Icon name={icon} size={18}/><span>{title}</span></button>)}
       </nav>
       <div className="device-head row"><span>设备</span><small>{rows.length}</small><div className="spring"/>

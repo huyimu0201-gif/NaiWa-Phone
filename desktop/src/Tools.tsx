@@ -222,6 +222,35 @@ function recordWrite(value?:WriteGrant){
   for(const notify of watchers)notify()
 }
 const configType=(client:Client)=>client==='codex'?'TOML':client==='dsh'?'Cordis YAML':'JSONC'
+function tintValue(value:string){
+  const parts:ReactNode[]=[]
+  const re=/"(?:\\.|[^"\\])*"|\b(?:true|false|null|\d+)\b|[\[\]{},]/g
+  let last=0,match:RegExpExecArray|null
+  while((match=re.exec(value))){
+    if(match.index>last)parts.push(value.slice(last,match.index))
+    const token=match[0]
+    const cls=token[0]==='"'?'tok-str':/^[\[\]{},]$/.test(token)?'tok-punct':'tok-num'
+    parts.push(<span key={match.index} className={cls}>{token}</span>)
+    last=match.index+token.length
+  }
+  if(last<value.length)parts.push(value.slice(last))
+  return parts
+}
+function PreviewLine({line,diff}:{line:string;diff:boolean}){
+  if(diff){
+    const cls=line.startsWith('+')?'mint diff-add':line.startsWith('-')?'amber diff-del':''
+    return <span className={cls}>{line+'\n'}</span>
+  }
+  const trimmed=line.trim()
+  if(!trimmed)return '\n'
+  if(trimmed.startsWith('#')||trimmed.startsWith('//'))return <span className="tok-comment">{line+'\n'}</span>
+  if(/^\[[^\]]+\]$/.test(trimmed))return <span className="tok-section">{line+'\n'}</span>
+  const kv=/^(\s*)("(?:\\.|[^"\\])*"|[A-Za-z0-9_.-]+)(\s*[:=]\s*)(.*)$/.exec(line)
+  if(kv){
+    return <>{kv[1]}<span className="tok-key">{kv[2]}</span><span className="tok-punct">{kv[3]}</span>{tintValue(kv[4])}{'\n'}</>
+  }
+  return <>{tintValue(line)}{'\n'}</>
+}
 export function Config(){
   const [client,set]=useState<Client>('codex')
   const [replace,allow]=useState(false),[source,local]=useState(true),[legacy,alias]=useState(false)
@@ -286,21 +315,29 @@ export function Config(){
         <h3>客户端</h3>
         <div className="client-list">{(Object.keys(clients) as Client[]).map(key=>
           <button key={key} disabled={locked} aria-pressed={client===key} onClick={()=>set(key)}>{clients[key]}{client===key&&<Icon name="check" size={15}/>}</button>)}</div>
+        <div className="config-switches">
+          <Switch on={source} disabled={locked} change={()=>local(!source)}>使用当前 NaiWa 的 Python 和启动脚本</Switch>
+          {!source&&<p className="amber">仅在已单独安装 naiwa-phone 命令时关闭。安装版和便携版请保持开启。</p>}
+          <Switch on={legacy} disabled={locked} change={()=>alias(!legacy)}>兼容名称 nova_phone</Switch>
+          <Switch on={replace} disabled={locked} change={()=>allow(!replace)}>允许更新已有的同名注册</Switch>
+        </div>
         <ConfigLocation client={client}/>
-        <Switch on={source} disabled={locked} change={()=>local(!source)}>使用当前 NaiWa 的 Python 和启动脚本</Switch>
-        {!source&&<p className="amber">仅在已单独安装 naiwa-phone 命令时关闭。安装版和便携版请保持开启。</p>}
-        <Switch on={legacy} disabled={locked} change={()=>alias(!legacy)}>兼容名称 nova_phone</Switch>
-        <Switch on={replace} disabled={locked} change={()=>allow(!replace)}>允许更新已有的同名注册</Switch>
         <div className="row"><button className="soft" disabled={locked} onClick={()=>preview(true)}><Icon name="folder" size={16}/>选择配置文件</button>
           <button disabled={locked} className="soft" onClick={()=>preview(false)}>空白模板</button></div>
         <p>预览隐藏旧值和实际路径。保存后保持真机工作台运行，重启客户端，请它只调用 phone_list_devices 验证连接。</p>
       </section>
       <section className="panel code-panel">
         {rollback?<div className="row between"><h3>回滚上次写入</h3>
-          {undo&&<code>{clients[undo.client]} · {configType(undo.client)}</code>}</div>:
-          <div className="row between"><h3>{picked?'变更预览':'注册预览'}</h3><code>{type} · {picked?'合并':'新建'}</code></div>}
-        {!rollback&&data&&<pre className="scroll">{(picked?data.diff:data.preview).split('\n').map((line,i)=>
-          <span key={i} className={line.startsWith('+')?'mint':line.startsWith('-')?'amber':''}>{line+'\n'}</span>)}</pre>}
+          {undo&&<code className="code-badge">{clients[undo.client]} · {configType(undo.client)}</code>}</div>:
+          <div className="row between"><h3>{picked?'变更预览':'注册预览'}</h3><code className="code-badge">{type} · {picked?'合并':'新建'}</code></div>}
+        {!rollback&&data&&<div className="code-frame">
+          <div className="code-frame-head">
+            <code>{clients[client]} · {type}</code>
+            <span>{picked?'合并差异':'仅本机预览 · 隐藏旧值'}</span>
+          </div>
+          <pre className="scroll">{(picked?data.diff:data.preview).split('\n').map((line,i)=>
+            <PreviewLine key={i} line={line} diff={picked}/>)}</pre>
+        </div>}
         {error&&<p className="amber" role="alert">{error}</p>}
         {busy&&<p role="status">正在处理…</p>}
         {!rollback&&data&&!data.changed&&<p className="mint">已有相同注册，无需修改。</p>}
@@ -323,6 +360,7 @@ export function Config(){
           <p role="status">{undo.when} 已写入 {clients[undo.client]} 的 {undo.name} 注册并创建 .bak 备份。写入后 5 分钟内可回滚。</p>
           <button className="text-btn" disabled={busy} onClick={()=>{fail('');review({kind:'rollback',receipt:undo})}}>回滚上次写入</button>
         </div>}
+        {!rollback&&!confirm&&<p className="code-note">写入前会在原文件同目录生成独立 .bak 备份，合并时保留原有注释与其他 MCP 服务。</p>}
       </section>
     </div>
   </Page>

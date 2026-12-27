@@ -2,7 +2,7 @@
 
 [English](README.md) · [Windows 安装](#在-windows-上安装) · [从源码构建](#从源码构建) · [完整截图页](docs/PHASE3B_GALLERY.html)
 
-![NaiWa Phone 悬浮镜像与 F8 接管按钮](docs/media/hero.png)
+![NaiWa Phone Studio 深浅双主题与奶蛙四机协作](docs/media/hero.png)
 
 把 Android 手机投到 Windows 上，用电脑键盘打字，也可以让多个 AI Agent 分别操作不同的手机。**在 NaiWa 窗口处于前台时按 F8，即可接管当前手机。** 其他手机上的任务继续运行。
 
