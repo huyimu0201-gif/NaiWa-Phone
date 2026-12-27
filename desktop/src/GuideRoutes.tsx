@@ -9,7 +9,7 @@ import {Segments,useStill} from './transition'
 
 export type Route = 'mirror'|'local'|'cloud'|'dev'
 
-const agentRequest='请按本项目 docs/MUSE.md 的本机方案，用 stdio 将 naiwa_phone 接入当前客户端，先预览变更，经我确认后备份并合并配置，重载后只用 phone_list_devices 验证。'
+const agentRequest='请帮我把本机已安装的 NaiWa Phone 以 stdio 方式注册为你当前客户端的 MCP 服务（服务名 naiwa_phone）：启动命令为本机 NaiWa Phone 目录（默认 %LOCALAPPDATA%\\Programs\\NaiWa Phone，若是便携解压版请先向我确认路径）下的 runtime\\python.exe，参数为 ["-I", "-B", "-X", "utf8", "<安装目录>\\app\\run.py", "stdio"]。请先展示目标配置文件路径与变更预览，经我确认后再备份原文件（.bak）并合并写入；完成后提醒我重载/重启你，重载后只调用 phone_list_devices 验证连接。'
 const registration=JSON.stringify({mcpServers:{naiwa_phone:{
   command:'naiwa-phone',args:['stdio','--name','naiwa_phone'],
 }}},null,2)
@@ -100,7 +100,7 @@ function Local(){
   const [tab,show]=useState<number>()
   const [client,select]=useState('codex')
   return <>
-    <p>保持真机工作台运行，在本机 AI 客户端打开项目，发给 Agent 这句话。</p>
+    <p>保持真机工作台运行，在任意本机 AI 客户端发给 Agent 这句话即可，无需打开源码目录。</p>
     <Snippet label="复制给 Agent" text={agentRequest} prose/>
     <Segments className="route-tabs" role="group" aria-label="其他接入方式">
       {['PowerShell 一键命令','标准 JSON / 源码'].map((title,i)=>
