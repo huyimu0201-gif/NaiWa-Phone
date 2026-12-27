@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "naiwa-phone"
+version = "0.3.0"
+description = "Local Android mirroring, controlled agent access and human handoff"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md"]
+readme = "README.md"
+dependencies = ["aiohttp>=3.12,<4", "Pillow>=11,<14", "tomlkit>=0.13,<1"]
+
+[project.optional-dependencies]
+companion = ["cryptography>=44"]
+test = ["pytest>=8", "ruff>=0.12", "cryptography>=44", "mcp>=1.18,<3", "httpx>=0.27"]
+media-probe = ["av>=14", "numpy>=1.25"]
+browser-probe = ["playwright>=1.56", "psutil>=5.9"]
+
+[project.scripts]
+naiwa-phone = "naiwa.cli:main"
+naiwa_phone = "naiwa.cli:main"
+nova_phone = "naiwa.cli:legacy"
+
+[tool.setuptools.packages.find]
+include = ["naiwa*"]
+
+[tool.setuptools.package-data]
+naiwa = ["data/SKILL.md", "data/*.jar", "data/*.h264", "data/*.h265"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers -ra"
+markers = ["integration: real processes and loopback only"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["build", "dist", "out", "desktop/node_modules", "desktop/src-tauri/target"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

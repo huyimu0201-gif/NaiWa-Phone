@@ -1,0 +1,101 @@
+NaiWa Phone
+Copyright 2026 NaiWa Phone contributors
+
+The desktop and Python hosts, Android access helper, Companion and new
+application code are licensed under Apache-2.0. The project owner supplied
+brand/pc_logo.png, brand/phone_logo.png, the matching Windows icon, and
+brand/naiwa-turnaround.jpg. The source images are unchanged. Windows and the
+frontend use the PC logo, Android uses the phone logo in launcher resources.
+The turnaround is a mascot reference. No independent trademark or redistribution
+rights in these assets are asserted. The images are excluded from the Python wheel.
+
+Android interoperability, separately supplied for source and wheel users
+  Android SDK Platform Tools (adb), Android Open Source Project / Google.
+  scrcpy server v5.2, Apache-2.0
+    Copyright (C) 2018 Genymobile
+    Copyright (C) 2018-2026 Romain Vimont
+  Neither external program is embedded in this source tree or Python wheel.
+
+Design references, no source, executable, model or asset imported
+  QtScrcpy (barry-ran), Apache-2.0
+  ya-webadb (Simon Chan), MIT
+  adbutils and uiautomator2 (openatx), MIT
+  pinky-main, Apache-2.0
+  Mika, Copyright 2026 wangzan101, Apache-2.0
+  AutoCua (Ashish Yadav), MIT
+  mobilerun (Niels Schmidt), MIT
+  mobile-mcp (Mobile Next), Apache-2.0
+  midscene (ByteDance and affiliates), MIT
+  Open-AutoGLM, Apache-2.0
+  MobileAgent (mPLUG), MIT
+  OmniParser (Microsoft), CC-BY-4.0 repository, weights separately licensed
+  Agent-S (Simular), Apache-2.0
+  smoothui, Kokonut UI and motion-primitives, MIT
+  The project owner's private predecessor provided behavioral requirements.
+  ADBKeyBoard (GPL-2.0), MaaFramework (LGPL-3.0), MaaMCP (AGPL-3.0-or-later),
+  claudecodeui and midday (AGPL-3.0) were excluded from implementation.
+  See docs/UPSTREAM_SYNTHESIS.md for the local decision record and source paths.
+
+Python wheels resolve dependencies separately. Windows distributions include them.
+  aiohttp (Apache-2.0 AND MIT), Pillow (MIT-CMU), TOML Kit (MIT).
+  Optional cryptography (Apache-2.0 OR BSD-3-Clause).
+  The Python wheel does not redistribute those libraries or the Android build tools.
+
+Additional compatibility and validation references
+  MCP Python SDK (MIT) for local protocol tests. DeepSeek DSH documentation
+  and the locally available MCP client plugin informed the Cordis field names.
+  The synthetic test cards originate in tools/probe_media.py. PyAV, FFmpeg,
+  x264, x265, Playwright and the browser are external validation tools only.
+  These verification tools are not included in the Windows distribution.
+
+Desktop sources and separately resolved dependencies
+  The handset, Studio views, state glyphs, gestures and glass effects are new
+  implementations. The four NaiWa portraits in brand/pets were individually
+  generated with OpenAI image generation from original project descriptions.
+  The project supplies those portraits and their 256px transparent runtime
+  exports under Apache-2.0. No reference sprite sheets or rigs are included.
+  Interaction references only, without copied component code or assets:
+  KokonutUI (MIT, kokonutUI), SmoothUI (MIT, Eduardo Calvo), Sonner (MIT,
+  Emil Kowalski) and Liquid Glass React (MIT, Max Rovensky).
+  The Notes, Reader and Calculator test streams are rendered by
+  tools/studio_media.py from geometry and synthetic data. No fonts are bundled.
+  React, React DOM and scheduler, MIT, Copyright (c) Facebook, Inc. and its
+  affiliates. The build embeds their complete notices in THIRD_PARTY.txt.
+  motion 15.0.3, motion-dom 15.0.3, motion-utils 15.0.0, MIT, Copyright
+  (c) 2024 Motion B.V. Framer Motion 15.0.3, MIT, (c) 2018 Framer B.V.
+  gifenc 1.0.3, MIT, Copyright (c) 2017 Matt DesLauriers. The desktop
+  build includes the complete notices in THIRD_PARTY.txt.
+  base64 0.23.1 (MIT OR Apache-2.0), webview2-com 0.39.1 (MIT).
+  TypeScript (Apache-2.0), esbuild and the React type packages (MIT) are
+  development tools. No reference UI component is redistributed.
+  Tauri, tauri-runtime, tauri-build, tray-icon, Rust serde, serde_json,
+  getrandom, tempfile and windows bindings use MIT and/or Apache-2.0.
+  Optional Qt for Python is used only for independent local verification
+  of the supplied icon layers. No Qt libraries are bundled.
+  Cargo resolves further dependencies, including Unicode-3.0, BSD, Zlib,
+  and the unchanged MPL-2.0 crates cssparser, cssparser-macros, dtoa-short,
+  option-ext and selectors. See desktop/src-tauri/Cargo.lock for exact
+  crate names, versions and checksums. These upstream sources are available
+  from crates.io. They are not vendored in this source distribution.
+  Microsoft Edge WebView2 is a separately supplied Windows runtime.
+  This source tree and Python wheel do not distribute an installer or WebView.
+
+Windows x64 distribution, version 0.3.0
+  naiwa-phone-desktop.exe and NaiWa-Phone-0.3.0-setup.exe are NaiWa Phone
+  components under Apache-2.0. The installer embeds the portable archive.
+  The Windows build contains the official scrcpy server v5.2 and only the
+  AOSP adb.exe, AdbWinApi.dll and AdbWinUsbApi.dll from Platform Tools
+  36.0.2. Copyright (c) 2006-2009, The Android Open Source Project.
+  See usb/NOTICE.txt for the Android attribution distributed by Google.
+  Microsoft.Web.WebView2 1.0.3800.47 supplies WebView2Loader.dll on GNU
+  and a static loader on MSVC. The separate Evergreen Runtime stays on Windows.
+  CPython 3.13.16 and its libraries retain their original licenses. See
+  runtime/LICENSE.txt and the license directories within runtime/*.dist-info.
+  This product includes software developed by the OpenSSL Project for use
+  in the OpenSSL Toolkit. It includes software based in part on the work
+  of the Independent JPEG Group. Portions of this software are copyright
+  (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.
+  The exact input versions and digests are in licenses/windows_runtime.json
+  and licenses/desktop_licenses.json. See THIRD-PARTY-NOTICES.md and
+  licenses/DESKTOP.txt for dependency terms and source availability.
+

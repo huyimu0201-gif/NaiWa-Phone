@@ -1,0 +1,46 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="1254" height="1254" fill="none">
+  <defs>
+    <linearGradient id="pearl" x2="0" y2="1">
+      <stop stop-color="#fffdf9" stop-opacity=".83"/>
+      <stop offset=".48" stop-color="#f5e7ff" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#a97aff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="silk" x2="0.34" y2="1">
+      <stop stop-color="#6626b6" stop-opacity=".32"/>
+      <stop offset=".5" stop-color="#ad77ff" stop-opacity=".19"/>
+      <stop offset="1" stop-color="#fffaff" stop-opacity=".35"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#ead6ff" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".88"/>
+      <stop offset="1" stop-color="#fff5ff" stop-opacity="0"/>
+    </linearGradient>
+    <g id="wing">
+      <!-- Two membrane panels, with a satin edge following the raised spars. -->
+      <path fill="url(#silk)" d="M30 378Q110 280 211 319Q112 402 52 473Q70 389 30 378Z
+        M39 570Q89 474 234 354Q208 410 229 458Q168 528 149 642Q117 539 39 570Z"/>
+      <path stroke="url(#rim)" stroke-width="13" d="M24 365Q106 245 240 286M19 583C31 513 135 403 250 308M157 644Q163 554 233 470"/>
+      <path fill="url(#pearl)" d="M234 280Q257 258 276 290Q253 278 242 302Z"/>
+    </g>
+  </defs>
+  <use href="#wing"/>
+  <g>
+    <!-- The tail-side wing folds higher. Its spar ends above the first tail scale. -->
+    <path fill="url(#silk)" d="M1203 370Q1122 287 1019 320Q1100 384 1168 456Q1152 396 1203 370Z
+      M1186 561Q1138 460 996 353Q1013 411 990 452Q1042 519 1063 609Q1100 541 1186 561Z"/>
+    <path stroke="url(#rim)" stroke-width="13" d="M1209 365Q1122 249 993 287M1204 580C1175 486 1067 390 974 307M1053 636Q1046 551 986 472"/>
+    <path fill="url(#pearl)" d="M947 284Q968 255 989 283Q966 275 957 302Z"/>
+  </g>
+  <g fill="url(#pearl)">
+    <path d="M340 82C373 49 445 107 438 183C420 119 395 100 340 82Z"/>
+    <path d="M868 82C844 54 777 99 772 171C792 121 824 91 868 82Z"/>
+    <path d="M561 214Q606 101 655 214Q609 158 561 214Z"/>
+    <path d="M562 268Q603 161 651 268Q610 210 562 268Z"/>
+    <path d="M579 331Q607 253 637 331Q604 299 579 331Z"/>
+    <path d="M985 704Q991 658 1030 680Q996 674 985 704Z"/>
+    <path d="M1077 655Q1098 605 1127 653Q1098 628 1077 655Z"/>
+    <path d="M1138 674Q1184 631 1189 695Q1175 649 1133 666Z"/>
+    <path d="M1189 714Q1250 687 1237 752Q1230 706 1189 714Z"/>
+  </g>
+</svg>

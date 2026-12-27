@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.naiwa.companion;
+
+import android.inputmethodservice.InputMethodService;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.Display;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import java.io.IOException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+/** An explicitly selected local IME. No receiver, clipboard, network or surrounding-text reads. */
+public final class DesktopKeyboard extends InputMethodService {
+    private static volatile DesktopKeyboard visible;
+    private View bar;
+    private volatile long generation;
+
+    @Override public View onCreateInputView() {
+        Button button = new Button(this);
+        button.setText("NaiWa 电脑键盘   ·   轻触切换输入法");
+        button.setBackgroundColor(Color.rgb(217, 249, 233));
+        button.setTextColor(Color.rgb(14, 70, 62));
+        button.setAllCaps(false);
+        button.setFilterTouchesWhenObscured(true);
+        button.setOnClickListener(v -> getSystemService(InputMethodManager.class).showInputMethodPicker());
+        bar = button;
+        return bar;
+    }
+
+    private void retire() {
+        if (visible == this) visible = null;
+        generation++;
+    }
+
+    @Override public boolean onEvaluateFullscreenMode() { return false; }
+    @Override public void onStartInput(EditorInfo info, boolean restarting) {
+        retire();
+        super.onStartInput(info, restarting);
+    }
+    @Override public void onStartInputView(EditorInfo info, boolean restarting) {
+        super.onStartInputView(info, restarting);
+        generation++;
+        visible = this;
+    }
+    @Override public void onFinishInputView(boolean finishing) {
+        retire();
+        super.onFinishInputView(finishing);
+    }
+    @Override public void onFinishInput() { retire(); super.onFinishInput(); }
+    @Override public void onUnbindInput() { retire(); super.onUnbindInput(); }
+    @Override public void onDestroy() { retire(); super.onDestroy(); }
+
+    static boolean secret(int input) {
+        int c = input & InputType.TYPE_MASK_CLASS;
+        int v = input & InputType.TYPE_MASK_VARIATION;
+        return (c == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+                || (c == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                || v == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
+    }
+
+    static boolean available() { return visible != null; }
+
+    static BooleanSupplier send(String pkg, String name, String text, BooleanSupplier valid) throws Exception {
+        if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException();
+        DesktopKeyboard ime = visible;
+        if (ime == null) throw new IOException();
+        long revision = ime.generation;
+        long deadline = SystemClock.elapsedRealtime() + 400;
+        FutureTask<Boolean> work = new FutureTask<>(() -> {
+            if (ime != visible || revision != ime.generation || !ime.getCurrentInputStarted()
+                    || !ime.isInputViewShown() || ime.bar == null || !ime.bar.isShown()
+                    || ime.bar.getDisplay() == null || ime.bar.getDisplay().getDisplayId() != Display.DEFAULT_DISPLAY) {
+                return false;
+            }
+            EditorInfo field = ime.getCurrentInputEditorInfo();
+            InputConnection input = ime.getCurrentInputConnection();
+            if (field == null || input == null || !pkg.equals(field.packageName)
+                    || field.inputType == InputType.TYPE_NULL || secret(field.inputType)
+                    || !valid.getAsBoolean() || SystemClock.elapsedRealtime() > deadline) return false;
+            if ("insert".equals(name)) return input.commitText(text, 1);
+            int code;
+            switch (name) {
+                case "select_all": return input.performContextMenuAction(android.R.id.selectAll);
+                case "newline": return input.commitText("\n", 1);
+                case "delete": code = KeyEvent.KEYCODE_DEL; break;
+                case "tab": code = KeyEvent.KEYCODE_TAB; break;
+                case "enter": code = KeyEvent.KEYCODE_ENTER; break;
+                case "escape": code = KeyEvent.KEYCODE_ESCAPE; break;
+                case "space": return input.commitText(" ", 1);
+                case "up": code = KeyEvent.KEYCODE_DPAD_UP; break;
+                case "down": code = KeyEvent.KEYCODE_DPAD_DOWN; break;
+                case "left": code = KeyEvent.KEYCODE_DPAD_LEFT; break;
+                case "right": code = KeyEvent.KEYCODE_DPAD_RIGHT; break;
+                default: return false;
+            }
+            ime.sendDownUpKeyEvents(code);
+            return true;
+        });
+        if (!new Handler(Looper.getMainLooper()).post(work)) throw new IOException();
+        try {
+            if (!work.get(600, TimeUnit.MILLISECONDS)) throw new IOException();
+        } finally {
+            work.cancel(false);
+        }
+        // A read-back belongs only to the same still-visible input session.
+        return () -> visible == ime && ime.generation == revision;
+    }
+}

@@ -1,0 +1,11 @@
+* text=auto eol=lf
+LICENSE -text
+*.png binary
+*.webp binary
+*.jpg binary
+*.ico binary
+*.gif binary
+*.jar binary
+*.apk binary
+*.h264 binary
+*.h265 binary

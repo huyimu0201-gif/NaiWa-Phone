@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.naiwa.access;
+
+import android.app.UiAutomation;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.util.Base64;
+import android.util.SparseArray;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.UUID;
+
+/** Per-display observation with a consumed-on-attempt focus grant. */
+final class Observation {
+    private final Main events;
+    private final UiAutomation ui;
+    private Grant grant;
+    private static final int MAX_NODES = 1500;
+
+    Observation(Main events, UiAutomation ui) {
+        this.events = events;
+        this.ui = ui;
+    }
+
+    private static String string(CharSequence value) {
+        return value == null ? "" : value.toString();
+    }
+
+    private static JSONArray box(Rect area) {
+        return new JSONArray().put(area.left).put(area.top).put(area.right).put(area.bottom);
+    }
+
+    private static boolean privateField(AccessibilityNodeInfo node) {
+        int type = node.getInputType();
+        int kind = type & InputType.TYPE_MASK_CLASS;
+        int flags = type & InputType.TYPE_MASK_VARIATION;
+        return node.isPassword()
+                || (kind == InputType.TYPE_CLASS_NUMBER && flags == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+                || (kind == InputType.TYPE_CLASS_TEXT && (flags == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                || flags == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                || flags == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD));
+    }
+
+    private static final class Focus implements TextEdit.Field {
+        final int display;
+        final AccessibilityNodeInfo node;
+        final String value;
+        final String resource;
+        final int start;
+        final int end;
+        final int window;
+        final String app;
+        final Rect bounds = new Rect();
+
+        Focus(int display, AccessibilityNodeInfo source) {
+            this.display = display;
+            node = AccessibilityNodeInfo.obtain(source);
+            value = source.isShowingHintText() ? "" : string(source.getText());
+            start = source.getTextSelectionStart();
+            end = source.getTextSelectionEnd();
+            window = source.getWindowId();
+            app = string(source.getPackageName());
+            resource = string(source.getViewIdResourceName());
+            source.getBoundsInScreen(bounds);
+        }
+
+        byte[] proof(String salt) throws Exception {
+            MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            String identity = new JSONArray().put(salt).put(display).put(window)
+                    .put(node.hashCode()).put(box(bounds)).put(app).put(resource)
+                    .put(start).put(end).put(value).toString();
+            return hash.digest(identity.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override public boolean setText(String target) {
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, target);
+            return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        }
+
+        @Override public boolean refreshAndMatch(String target) {
+            if (!node.refresh() || !node.isFocused() || !node.isEnabled() || !node.isEditable()
+                    || !node.isVisibleToUser() || privateField(node) || node.getWindowId() != window
+                    || !app.equals(string(node.getPackageName()))
+                    || !resource.equals(string(node.getViewIdResourceName()))) return false;
+            Rect area = new Rect();
+            node.getBoundsInScreen(area);
+            return bounds.equals(area)
+                    && target.equals(node.isShowingHintText() ? "" : string(node.getText()));
+        }
+
+        @Override public boolean atCaret(int offset) {
+            return node.getTextSelectionStart() == offset && node.getTextSelectionEnd() == offset;
+        }
+
+        @Override public boolean setCaret(int offset) {
+            if (!node.getActionList().contains(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_SELECTION)) return false;
+            Bundle args = new Bundle();
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, offset);
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, offset);
+            return node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args);
+        }
+    }
+
+    // A pending edit retains neither an Android node nor its text.
+    private static final class Grant {
+        final String ticket = UUID.randomUUID().toString();
+        final String salt = UUID.randomUUID().toString();
+        final long until = SystemClock.elapsedRealtime() + 3000;
+        final byte[] proof;
+        final int display;
+        final long revision;
+        final boolean focusOnly;
+
+        Grant(Focus focus, long revision, boolean focusOnly) throws Exception {
+            this.focusOnly = focusOnly;
+            display = focus.display;
+            proof = focus.proof(salt);
+            this.revision = revision;
+        }
+
+        void check(Focus focus, long version) throws Exception {
+            if (focus == null || (!focusOnly && revision != version) || SystemClock.elapsedRealtime() >= until
+                    || !MessageDigest.isEqual(proof, focus.proof(salt))) {
+                throw new SecurityException();
+            }
+        }
+    }
+
+    private static final class Tree extends ObservationSample {
+        final int display;
+        boolean focusOnly;
+        final JSONArray masks = new JSONArray();
+        final JSONArray nodes = new JSONArray();
+        final JSONArray titles = new JSONArray();
+        int windowId = -1;
+        boolean semantic;
+        boolean activeRoot;
+        final LinkedHashSet<String> markers = new LinkedHashSet<>();
+        final Rect screen;
+        String app = "";
+        boolean empty;
+        int count;
+        int chars;
+        Focus focus;
+
+        Tree(int display, long revision) throws Exception {
+            super(revision);
+            if (display < 0 || (display > 0 && Build.VERSION.SDK_INT < 30)) {
+                throw new SecurityException();
+            }
+            this.display = display;
+            Class<?> type = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            Object manager = type.getMethod("getInstance").invoke(null);
+            Object info = type.getMethod("getDisplayInfo", int.class).invoke(manager, display);
+            if (info == null) throw new SecurityException();
+            Class<?> fields = info.getClass();
+            int width = fields.getField("logicalWidth").getInt(info);
+            int height = fields.getField("logicalHeight").getInt(info);
+            if (width <= 0 || height <= 0) throw new SecurityException();
+            screen = new Rect(0, 0, width, height);
+        }
+
+        @Override public void close() {
+            if (focus != null) {
+                focus.node.recycle();
+                focus = null;
+            }
+        }
+
+        void visit(AccessibilityNodeInfo node, int depth) throws Exception {
+            if (++count > MAX_NODES || depth > 75 || !complete || sensitive) {
+                complete = false;
+                return;
+            }
+            if (node.getWindowId() != windowId) {
+                complete = false;
+                return;
+            }
+            if (privateField(node)) {
+                sensitive = true;
+                return;
+            }
+            Rect area = new Rect();
+            node.getBoundsInScreen(area);
+            if (node.isVisibleToUser() && area.intersect(screen)) {
+                // An embedded launcher widget can have a different provider.
+                // Keep its pixels masked; it cannot invalidate the owning app.
+                String owner = string(node.getPackageName());
+                if (!owner.isEmpty() && !app.equals(owner)) {
+                    masks.put(box(area));
+                    return;
+                }
+                boolean edit = node.isEditable();
+                String value = node.isShowingHintText() ? "" : string(node.getText());
+                String hint = string(node.getHintText());
+                String desc = string(node.getContentDescription());
+                String id = string(node.getViewIdResourceName());
+                if (!id.isEmpty()) markers.add(id);
+                markers.add(string(node.getClassName()));
+                String error = string(node.getError());
+                String state = Build.VERSION.SDK_INT >= 30 ? string(node.getStateDescription()) : "";
+                chars += value.length() + hint.length() + desc.length() + id.length()
+                        + error.length() + state.length();
+                semantic |= edit || node.isClickable() || node.isScrollable() || node.isLongClickable()
+                        || !hint.isEmpty() || !desc.isEmpty() || !value.isEmpty() || !error.isEmpty()
+                        || !state.isEmpty();
+                if (chars > 220000 || value.length() > 16384) {
+                    complete = false;
+                    return;
+                }
+                if (edit && node.isFocused() && node.isEnabled()) {
+                    if (focus != null) {
+                        complete = false;
+                        return;
+                    }
+                    focus = new Focus(display, node);
+                }
+                nodes.put(new JSONObject()
+                        .put("text", value).put("desc", desc).put("hint", hint).put("id", id)
+                        .put("class", string(node.getClassName())).put("window", node.getWindowId())
+                        .put("checked", node.isChecked()).put("long_clickable", node.isLongClickable())
+                        .put("error", error).put("state_description", state)
+                        .put("box", box(area)).put("clickable", node.isClickable())
+                        .put("selection_start", edit ? node.getTextSelectionStart() : -1)
+                        .put("selection_end", edit ? node.getTextSelectionEnd() : -1)
+                        .put("editable", edit).put("enabled", node.isEnabled())
+                        .put("focused", node.isFocused()).put("password", false)
+                        .put("selected", node.isSelected() || node.isChecked())
+                        .put("scrollable", node.isScrollable()).put("inputType", node.getInputType()));
+            }
+            if (focusOnly) return;
+            int size = node.getChildCount();
+            if (size > MAX_NODES) complete = false;
+            for (int i = 0; i < size && complete && !sensitive; ++i) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child == null) {
+                    complete = false;
+                    break;
+                }
+                try {
+                    visit(child, depth + 1);
+                } finally {
+                    child.recycle();
+                }
+            }
+        }
+
+        void collect(List<AccessibilityWindowInfo> windows) throws Exception {
+            if (windows == null || windows.size() > 64) {
+                complete = false;
+                return;
+            }
+            if (windows.isEmpty()) {
+                empty = display > 0;
+                complete = empty;
+                return;
+            }
+            AccessibilityWindowInfo selected = null;
+            boolean onlyBars = display > 0;
+            // An OEM may keep inactive application windows in the same list.
+            // Prefer a uniquely focused application on THIS display.
+            int focusedId = -1;
+            for (AccessibilityWindowInfo candidate : windows) {
+                if (candidate.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                        && candidate.isFocused()) {
+                    if (focusedId >= 0) { complete = false; return; }
+                    focusedId = candidate.getId();
+                }
+            }
+            for (AccessibilityWindowInfo window : windows) {
+                if (Build.VERSION.SDK_INT >= 30 && window.getDisplayId() != display) {
+                    complete = false;
+                    return;
+                }
+                Rect area = new Rect();
+                window.getBoundsInScreen(area);
+                if (!area.intersect(screen)) {
+                    onlyBars = false;
+                    continue;
+                }
+                if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    onlyBars = false;
+                    if (focusedId >= 0 && window.getId() != focusedId) continue;
+                    String title = string(window.getTitle());
+                    if (!title.isEmpty()) titles.put(title);
+                    if (selected != null) {
+                        complete = false;
+                        return;
+                    }
+                    selected = window;
+                } else {
+                    boolean ime = window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+                    boolean chrome = window.getType() == AccessibilityWindowInfo.TYPE_SYSTEM
+                            && !window.isFocused() && !window.isActive()
+                            && ((area.width() < screen.width() / 6 && area.height() == screen.height()
+                            && (area.left == 0 || area.right == screen.right))
+                            || (area.height() < screen.height() / 6 && area.width() == screen.width()
+                            && (area.top == 0 || area.bottom == screen.bottom)));
+                    onlyBars &= chrome;
+                    // Huawei gesture navigation, floating docks and cutouts need
+                    // not span a full edge. An inactive decoration is not a PIN pad.
+                    if (!ime && !chrome && window.isFocused()) {
+                        sensitive = true;
+                        return;
+                    }
+                    if (!focusOnly && (ime || chrome || !area.equals(screen))) {
+                        masks.put(box(area));
+                    }
+                }
+            }
+            if (selected == null) {
+                // A new virtual display may be empty except for edge-aligned system bars.
+                empty = onlyBars && masks.length() == windows.size();
+                complete = empty;
+                return;
+            }
+            windowId = selected.getId();
+            AccessibilityNodeInfo root = selected.getRoot();
+            if (root == null) {
+                complete = false;
+                return;
+            }
+            try {
+                activeRoot = selected.isFocused() && selected.isActive() && root.isVisibleToUser();
+                app = string(root.getPackageName());
+                if (app.isEmpty() || root.getWindowId() != selected.getId()) complete = false;
+                else if (focusOnly) {
+                    AccessibilityNodeInfo editor = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                    if (editor == null) { complete = false; return; }
+                    try {
+                        visit(editor, 0);
+                    } finally {
+                        if (editor != root) editor.recycle();
+                    }
+                } else visit(root, 0);
+            } finally {
+                root.recycle();
+            }
+        }
+    }
+
+    private static void recycle(List<AccessibilityWindowInfo> windows) {
+        if (windows != null) {
+            for (AccessibilityWindowInfo window : windows) window.recycle();
+        }
+    }
+
+    private void collect(Tree tree) throws Exception {
+        if (Build.VERSION.SDK_INT >= 30) {
+            SparseArray<List<AccessibilityWindowInfo>> all = ui.getWindowsOnAllDisplays();
+            try {
+                tree.collect(all.get(tree.display));
+            } finally {
+                for (int i = 0; i < all.size(); i++) recycle(all.valueAt(i));
+            }
+        } else {
+            List<AccessibilityWindowInfo> windows = ui.getWindows();
+            try {
+                tree.collect(windows);
+            } finally {
+                recycle(windows);
+            }
+        }
+    }
+
+    private Tree capture(int display) throws Exception {
+        return capture(display, false);
+    }
+
+    private Tree capture(int display, boolean focusOnly) throws Exception {
+        Tree tree = new Tree(display, events.version());
+        tree.focusOnly = focusOnly;
+        try {
+            collect(tree);
+            // A focus-only grant is re-bound to the same node, value and
+            // selection twice before writing. Unrelated clock/IME events do not
+            // invalidate it. Whole-screen evidence keeps the revision check.
+            if (!focusOnly) tree.finish(events.version());
+            return tree;
+        } catch (Exception | Error failed) {
+            tree.close();
+            throw failed;
+        }
+    }
+
+    private static boolean eligible(Tree tree) {
+        return tree.display == 0 && tree.complete && !tree.empty && !tree.sensitive
+                && !tree.semantic && tree.windowId >= 0 && tree.masks.length() == 0
+                && tree.focus == null && tree.titles.length() <= 1 && tree.activeRoot
+                && tree.nodes.length() > 0 && tree.markers.size() <= 256;
+    }
+
+    void read(int display, boolean focusOnly, JSONObject response) throws Exception {
+        grant = null;
+        try (Tree tree = ObservationSample.observe(() -> capture(display, focusOnly))) {
+            boolean safe = tree.complete && !tree.sensitive;
+            boolean visual = eligible(tree);
+            JSONObject snapshot = new JSONObject()
+                    .put("display", display).put("package", safe ? tree.app : "")
+                    .put("complete", tree.complete).put("sensitive", tree.sensitive)
+                    .put("width", tree.screen.width()).put("height", tree.screen.height())
+                    .put("nodes", safe && !visual ? tree.nodes : new JSONArray())
+                    .put("masks", tree.empty ? new JSONArray() : tree.masks)
+                    .put("window_titles", safe ? tree.titles : new JSONArray())
+                    .put("revision", tree.revision)
+                    .put("empty_virtual", safe && tree.empty);
+            if (visual) {
+                snapshot.put("visual_verified", true).put("window", tree.windowId)
+                        .put("visual_markers", new JSONArray(tree.markers));
+            }
+            response.put("snapshot", snapshot);
+            if (safe && tree.focus != null) {
+                grant = new Grant(tree.focus, tree.revision, focusOnly);
+                response.put("editor", grant.ticket);
+            }
+        }
+    }
+
+    private void verifyFrame(JSONObject request) throws Exception {
+        try (Tree tree = capture(0)) {
+            if (!eligible(tree) || tree.revision != request.getLong("revision")
+                    || tree.windowId != request.getInt("window")
+                    || !tree.app.equals(request.getString("package"))) {
+                throw new SecurityException();
+            }
+        }
+    }
+
+    /** Only a trusted local plugin can request this after an eligible, empty observation. */
+    void frame(int display, JSONObject request, JSONObject response) throws Exception {
+        grant = null;
+        if (display != 0) throw new SecurityException();
+        verifyFrame(request);
+        Bitmap image = ui.takeScreenshot();
+        if (image == null) throw new SecurityException();
+        try {
+            verifyFrame(request);
+            ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+            if (!image.compress(Bitmap.CompressFormat.JPEG, 90, encoded)
+                    || encoded.size() > 1400000 || events.version() != request.getLong("revision")) {
+                throw new SecurityException();
+            }
+            response.put("frame", Base64.encodeToString(encoded.toByteArray(), Base64.NO_WRAP));
+        } finally {
+            image.recycle();
+        }
+    }
+
+    void edit(int display, JSONObject request, JSONObject response) throws Exception {
+        Grant token = grant;
+        grant = null;
+        if (token == null || token.display != display
+                || !token.ticket.equals(request.getString("editor"))) throw new SecurityException();
+        try (Tree fresh = capture(display, token.focusOnly)) {
+            if (!fresh.complete || fresh.sensitive) throw new SecurityException();
+            Focus prior = fresh.focus;
+            token.check(prior, fresh.revision);
+            TextEdit edit = TextEdit.plan(prior.value, prior.start, prior.end,
+                    request.getString("text"), request.getString("mode"));
+            AccessibilityNodeInfo current = prior.node;
+            if (!current.refresh() || !current.isFocused() || !current.isEnabled()
+                    || !current.isEditable() || !current.isVisibleToUser() || privateField(current)
+                    || !current.getActionList().contains(
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)) {
+                throw new SecurityException();
+            }
+            Focus check = new Focus(display, current);
+            try {
+                token.check(check, events.version());
+            } finally {
+                check.node.recycle();
+            }
+            TextEdit.Result result = edit.apply(prior);
+            response.put("dispatched", result != TextEdit.Result.REJECTED);
+            response.put("verified", result == TextEdit.Result.VERIFIED);
+        }
+    }
+}

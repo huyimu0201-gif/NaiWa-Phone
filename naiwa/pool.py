@@ -1,0 +1,579 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Device ownership shared by all transports. Only a reader may adopt a new generation."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Protocol
+
+from .contract import Fault
+from .safety import ApprovalGate, InputHistory
+from .video import VideoHub
+
+if TYPE_CHECKING:
+    from .studio_touch import Contact, TouchReceipt
+
+
+class Endpoint(Protocol):
+    display: int
+    width: int
+    height: int
+
+    def alive(self) -> bool: ...
+    def snapshot(self) -> dict: ...
+    def wait_change(self, since: int, timeout: float) -> bool: ...
+    def packages(self, query: str) -> list[str]: ...
+    def applications(self, query: str, *, refresh: bool = False) -> list[dict]: ...
+    def dispatch(self, op: str, args: dict) -> dict: ...
+    def close(self) -> None: ...
+
+
+class Provider(Protocol):
+    def list_devices(self) -> list[dict]: ...
+    def checkup(self, device: str, virtual: bool) -> dict: ...
+    def open(
+        self, device: str, virtual: bool, profile: str, codec: str, fps: int, video: VideoHub
+    ) -> Endpoint: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    device: str
+    physical: str
+    route: str
+    provider: Provider
+    virtual: bool
+    profile: str
+    codec: str
+    fps: int
+    brand: str = field(default="generic", compare=False)
+
+
+class LocalReview:
+    """One prompt, its private proof and the dispatch thread's acknowledgement."""
+
+    def __init__(self, fields: dict, current: Callable[[bool], bool]):
+        self.fields = fields
+        self.current = current
+        self.worker = threading.get_ident()
+        self.ready = threading.Event()
+        self.failure: str | None = "expired_review"
+
+
+class Device:
+    """A single revision and approval gate cover both displays and all client roles."""
+
+    def __init__(self, notify, timeout):
+        self.io = threading.RLock()
+        self.writer = threading.Lock()
+        self._transfers = threading.Lock()
+        self.gate = ApprovalGate(push=notify, timeout=timeout)
+        self.history = InputHistory()
+        self.revision = 0
+        self.surfaces: dict[bool, Surface] = {}
+        self.review: LocalReview | None = None
+        # Actual leases, independent of presentation (lanes can linger for 6 s).
+        # A lease on either display reserves the whole physical device.
+        # Never wait for io under ownership. A running gesture holds io and
+        # must see an intervening human's revocation before it emits UP.
+        self.ownership = threading.RLock()
+        self.agents: set[tuple[str, bool]] = set()
+        self.occupancy = 0
+        self.installing = False
+        self._departures = 0
+        self.contact: Contact | None = None
+        self.after_touch: TouchReceipt | None = None
+        self.recent_contacts: deque[str] = deque(maxlen=256)
+
+    @property
+    def manual(self) -> bool:
+        return self.gate.taken_over or not self.agents
+
+    @property
+    def desktop_epoch(self) -> int:
+        # A first Agent must still be interruptible from an idle frame. Retire
+        # that frame when the last Agent leaves, even if no handoff took place.
+        # MCP leases and approval tickets exclusively use the gate's own epoch.
+        return self.gate.epoch + self._departures
+
+    def control_snapshot(self) -> dict:
+        with self.ownership:
+            return {
+                "human": self.gate.taken_over,
+                "busy": bool(self.agents),
+                "epoch": self.desktop_epoch,
+            }
+
+    def cancel_touch(self):
+        """Under io. Every display on this physical device shares the same writer."""
+        self.after_touch = None
+        contact, self.contact = self.contact, None
+        if contact:
+            contact.cancel()
+
+    def interrupt_touch(self, matches: Callable[[Contact | TouchReceipt], bool]):
+        """Cancel without waiting on a stalled observation. UP may be in flight."""
+        contact = self.contact
+        if (receipt := self.after_touch) and matches(receipt):
+            receipt.cancel()
+        if contact and matches(contact):
+            contact.cancel()
+            with self.io:
+                if self.contact is contact:
+                    self.cancel_touch()
+                elif (receipt := self.after_touch) and receipt.key == contact.key:
+                    self.after_touch = None
+
+    def transfer(self, take: bool, epoch: int | None = None) -> bool:
+        with self._transfers:
+            changed = True
+            if take:
+                # Signal a running gesture before waiting for the I/O critical section.
+                with self.ownership:
+                    # Explicit desktop requests from sibling windows may race.
+                    # An Agent's epoch must always go through the original check.
+                    changed = epoch is not None or not self.gate.taken_over
+                    if changed:
+                        self.gate.takeover(epoch)
+            if contact := self.contact:
+                contact.cancel()
+            if receipt := self.after_touch:
+                receipt.cancel()
+            if take and not self.io.acquire(blocking=False):
+                # Epoch revocation already vetoes every pending write and publication.
+                return changed
+            if not take:
+                self.io.acquire()
+            try:
+                self.cancel_touch()
+                if not take:
+                    with self.ownership:
+                        if not self.gate.taken_over:
+                            raise Fault("no_active_handoff")
+                        self.gate.resume()
+                    self.history.reset()
+                if changed:
+                    self.revision += 1
+            finally:
+                self.io.release()
+            return changed
+
+
+class Surface:
+    def __init__(self, device: Device, target: Target):
+        self.device = device
+        self.target = target
+        self.owners: set[str] = set()
+        self.video = VideoHub()
+        self.endpoint: Endpoint | None = None
+        self.next_attempt = 0.0
+        self.attempts = 0
+        self.generation = 0
+
+    def start(self):
+        """Under device.io. After a failed attempt keep no partially connected endpoint."""
+        t = self.target
+        video = VideoHub()
+        ep = None
+        try:
+            ep = t.provider.open(t.device, t.virtual, t.profile, t.codec, t.fps, video)
+            if (
+                not ep.alive()
+                or type(ep.display) is not int
+                or ep.display < 0
+                or (ep.display > 0) != t.virtual
+                or not (0 < ep.width <= 16384 and 0 < ep.height <= 16384)
+            ):
+                raise Fault("display_mismatch")
+        except Exception:
+            video.close()
+            if ep:
+                with suppress(Exception):
+                    ep.close()
+            raise
+        with self.device.ownership:
+            previous = self.video
+            self.video, self.endpoint = video, ep
+        previous.close()
+        self.attempts = 0
+        self.generation += 1
+
+    def stop(self, lost=False):
+        self.device.after_touch = None
+        if lost or self.device.contact and self.device.contact.video is self.video:
+            self.device.cancel_touch()
+        with self.device.ownership:
+            ep, self.endpoint = self.endpoint, None
+            if lost and ep:
+                self.device.gate.disconnect()
+                self.device.revision += 1
+        self.video.close()
+        if ep:
+            with suppress(Exception):
+                ep.close()
+
+    def online(self):
+        ep = self.endpoint
+        return ep is not None and ep.alive()
+
+    def require(self) -> Endpoint:
+        # A maintenance pass can replace an endpoint. Validate and retire
+        # the same instance under the device lock, including in waiters.
+        with self.device.io:
+            ep = self.endpoint
+            if ep is None or not ep.alive():
+                self.stop(lost=True)
+                raise Fault("reconnecting")
+            return ep
+
+    def stamp(self) -> tuple:
+        ep = self.require()
+        return (
+            self.generation,
+            self.video.generation,
+            self.device.revision,
+            ep.display,
+            ep.width,
+            ep.height,
+        )
+
+
+class Pool:
+    """Inventory discovery is demand-driven. No device is touched on MCP initialization."""
+
+    def __init__(
+        self,
+        providers: Iterable[Provider],
+        *,
+        notify: Callable | None = None,
+        approval_seconds: float = 30,
+    ):
+        self.providers = tuple(providers)
+        self.notify = notify
+        self.approval_seconds = approval_seconds
+        self._devices: dict[str, Device] = {}
+        self._aliases: dict[str, str] = {}
+        # Different transports can represent the same handset without sharing
+        # an identifier. Don't let an independent trust path bypass a handoff.
+        self._tracks: dict[str, tuple[str, int]] = {}
+        self._active: dict[tuple[str, bool, str], Target] = {}
+        self._lock = threading.RLock()
+        self._stopped = False
+
+    def inventory(self) -> list[tuple[dict, Provider]]:
+        found = []
+        aliases = set()
+        failed = 0
+        for provider in self.providers:
+            try:
+                rows = provider.list_devices()
+            except (OSError, RuntimeError, ValueError):
+                failed += 1
+                continue
+            for row in rows:
+                alias = row["device"]
+                if alias in aliases:
+                    raise Fault("ambiguous_device")
+                aliases.add(alias)
+                found.append((row, provider))
+        if failed and failed == len(self.providers):
+            raise Fault("discovery_unavailable")
+        return found
+
+    def list_devices(self):
+        return [
+            {
+                k: row[k]
+                for k in ("device", "physical", "route", "state", "api", "brand")
+                if k in row
+            }
+            for row, _ in self.inventory()
+        ]
+
+    def select(self, fields: dict, *, for_checkup=False) -> Target:
+        requested = fields["device"]
+        route = fields["route"]
+        choices = {}
+        for row, provider in self.inventory():
+            if requested and requested != row["device"]:
+                continue
+            if route != "auto" and row["route"] != route:
+                continue
+            if not for_checkup and row["state"] != "device":
+                continue
+            alias = row["device"]
+            physical = row.get("physical", alias)
+            rank = (row["state"] != "device", row["route"] != "usb")
+            target = Target(
+                alias,
+                physical,
+                row["route"],
+                provider,
+                fields["virtual"],
+                fields.get("profile", "balanced"),
+                fields.get("codec", "h264"),
+                fields.get("fps", 60),
+                row.get("brand", "generic"),
+            )
+            if physical not in choices or rank < choices[physical][0]:
+                choices[physical] = rank, target
+        if not choices:
+            raise Fault("device_unavailable")
+        if len(choices) != 1:
+            raise Fault("select_device")
+        return next(iter(choices.values()))[1]
+
+    def checkup(self, fields):
+        target = self.select(fields, for_checkup=True)
+        # An active capability check can read accessibility focus. Serialize it
+        # with the pre-write proof and suppress it throughout a human handoff.
+        state = self._state(target)
+        with state.io:
+            epoch = state.gate.epoch
+            state.gate.check(epoch)
+            self._track(target)
+            try:
+                result = target.provider.checkup(target.device, target.virtual)
+                state.gate.check(epoch)
+            finally:
+                self._untrack(target)
+        if isinstance(result.get("guide"), list):
+            result = {
+                **result,
+                "guide": {"name": result.get("brand", "generic"), "steps": result["guide"]},
+            }
+        return result
+
+    def _state(self, t: Target):
+        with self._lock:
+            if self._stopped:
+                raise Fault("service_closed")
+            if self._aliases.setdefault(t.device, t.physical) != t.physical:
+                raise Fault("identity_changed")
+            if t.physical not in self._devices:
+
+                def event(data):
+                    if self.notify is not None:
+                        review = state.review
+                        self.notify({**review.fields, **data} if data and review else data)
+
+                state = Device(event if self.notify is not None else None, self.approval_seconds)
+                self._devices[t.physical] = state
+            return self._devices[t.physical]
+
+    def device(self, alias: str) -> Device:
+        with self._lock:
+            if alias not in self._aliases:
+                raise Fault("device_unavailable")
+            return self._devices[self._aliases[alias]]
+
+    def _track(self, target: Target):
+        track = "companion" if target.route == "secure" else "adb"
+        with self._lock:
+            if self._stopped:
+                raise Fault("service_closed")
+            for key, (kind, count) in self._tracks.items():
+                if kind != track and (count or self._devices[key].gate.taken_over):
+                    raise Fault("close_other_track_first")
+            _, count = self._tracks.get(target.physical, (track, 0))
+            self._tracks[target.physical] = (track, count + 1)
+
+    def transfer(self, alias: str, take: bool, *, epoch=None, owner=None):
+        state = self.device(alias)
+        if not take:
+            if not state.gate.taken_over:
+                raise Fault("no_active_handoff")
+            # Even the last owner may have left while the user was in control.
+            return state.transfer(False)
+        with self._lock:
+            active = next(
+                (
+                    target
+                    for (name, _, who), target in self._active.items()
+                    if name == alias and (owner is None or who == owner)
+                ),
+                None,
+            )
+            if active is None:
+                raise Fault("display_unavailable")
+            # Reserve this route until the gate is set. Never take the device
+            # I/O lock first, since an ongoing press must see the cancellation.
+            self._track(active)
+        try:
+            return state.transfer(True, epoch)
+        finally:
+            self._untrack(active)
+
+    def acquire(self, owner: str, fields: dict, *, human=False) -> Surface:
+        return self._attach(owner, self.select(fields), human)
+
+    def acquire_side(self, owner: str, source: Surface) -> Surface:
+        """Pin a new desktop surface to the verified primary's provider and profile.
+
+        AndroidProvider.open revalidates the physical identity. Do not run an
+        extra discovery across every configured provider while holding device.io.
+        """
+        state = source.device
+        with state.io:
+            if source.target.virtual or state.surfaces.get(False) is not source:
+                raise Fault("main_display_required")
+            if source.target.route == "secure":
+                raise Fault("virtual_display_unavailable")
+            if True in state.surfaces:
+                raise Fault("virtual_display_busy")
+            if not state.manual:
+                raise Fault("takeover_required")
+            source.require()
+            return self._attach(owner, replace(source.target, virtual=True), True)
+
+    def _attach(self, owner: str, target: Target, human: bool) -> Surface:
+        state = self._state(target)
+        with state.io:
+            if self._stopped:
+                raise Fault("service_closed")
+            if not human:
+                if state.installing:
+                    raise Fault("device_busy")
+                state.gate.check(state.gate.epoch)
+            if any(s.target.device != target.device for s in state.surfaces.values()):
+                raise Fault("route_in_use")
+            self._track(target)
+            try:
+                surface = state.surfaces.get(target.virtual)
+                if surface:
+                    if surface.target != target:
+                        raise Fault("profile_in_use")
+                    surface.require()
+                else:
+                    surface = Surface(state, target)
+                    surface.start()
+                    state.surfaces[target.virtual] = surface
+                state.after_touch = None
+                if owner in surface.owners:
+                    self._untrack(target)
+                elif not human:
+                    with state.ownership:
+                        if not state.agents:
+                            state.cancel_touch()
+                            state.occupancy += 1
+                        state.agents.add((owner, target.virtual))
+                surface.owners.add(owner)
+                with self._lock:
+                    self._active[target.device, target.virtual, owner] = target
+                return surface
+            except BaseException:
+                self._untrack(target)
+                raise
+
+    def _untrack(self, target: Target):
+        with self._lock:
+            kind, count = self._tracks[target.physical]
+            self._tracks[target.physical] = (kind, count - 1)
+
+    def release(self, owner: str, surface: Surface):
+        with surface.device.io:
+            if owner not in surface.owners:
+                return
+            surface.device.after_touch = None
+            contact = surface.device.contact
+            if contact and contact.pane == owner:
+                surface.device.cancel_touch()
+            surface.owners.remove(owner)
+            with surface.device.ownership:
+                agent = (owner, surface.target.virtual)
+                if agent in surface.device.agents:
+                    surface.device.agents.remove(agent)
+                    if not surface.device.agents:
+                        surface.device._departures += 1
+            # A handoff can still have a physical pointer down when its last
+            # Agent leaves. Cancel it now instead of waiting for the deadline.
+            if (
+                contact := surface.device.contact
+            ) and contact.epoch != surface.device.desktop_epoch:
+                surface.device.cancel_touch()
+            with self._lock:
+                self._active.pop((surface.target.device, surface.target.virtual, owner), None)
+                self._untrack(surface.target)
+            if not surface.owners:
+                surfaces = surface.device.surfaces
+                if surfaces.get(surface.target.virtual) is surface:
+                    del surfaces[surface.target.virtual]
+                    surface.stop()
+
+    def handoffs(self):
+        with self._lock:
+            return [
+                alias for alias, key in self._aliases.items() if self._devices[key].gate.taken_over
+            ]
+
+    def states(self):
+        with self._lock:
+            return list(self._devices.values())
+
+    def maintain(self):
+        """Run off the I/O loop. Only reconnect a known owner, identity and display target."""
+        for device in self.states():
+            if not device.io.acquire(blocking=False):
+                continue
+            try:
+                if device.contact and not device.contact.current():
+                    device.cancel_touch()
+                if device.after_touch and time.monotonic() >= device.after_touch.expires:
+                    device.after_touch = None
+                for surface in device.surfaces.values():
+                    if not surface.owners or surface.online() or self._stopped:
+                        continue
+                    surface.stop(lost=True)
+                    if device.gate.taken_over or time.monotonic() < surface.next_attempt:
+                        continue
+                    target = surface.target
+                    try:
+                        rows = target.provider.list_devices()
+                        reconnect = getattr(target.provider, "reconnect", None)
+                        if (
+                            target.route == "wifi"
+                            and reconnect
+                            and not any(
+                                r["device"] == target.device and r["state"] == "device"
+                                for r in rows
+                            )
+                        ):
+                            reconnect(target.device)
+                            rows = target.provider.list_devices()
+                        same = [
+                            r
+                            for r in rows
+                            if r["device"] == target.device
+                            and r.get("physical", r["device"]) == target.physical
+                            and r["route"] == target.route
+                            and r["state"] == "device"
+                        ]
+                        if len(same) != 1:
+                            raise Fault("identity_unavailable")
+                        surface.start()
+                    except Exception:
+                        surface.attempts = min(surface.attempts + 1, 6)
+                        surface.next_attempt = time.monotonic() + 0.25 * 2**surface.attempts
+            finally:
+                device.io.release()
+
+    def close(self):
+        with self._lock:
+            self._stopped = True
+            self._active.clear()
+        for state in self.states():
+            with state.ownership:
+                state.gate.disconnect()
+            with state.io:
+                for surface in state.surfaces.values():
+                    surface.stop()
+                state.surfaces.clear()
+        for provider in self.providers:
+            if close := getattr(provider, "close", None):
+                with suppress(Exception):
+                    close()

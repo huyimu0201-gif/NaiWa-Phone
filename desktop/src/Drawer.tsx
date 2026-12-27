@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: Apache-2.0
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import type {ReactNode} from 'react'
+import {agents,call,defaults,direct,display,label,localTime,message,operable,phases,profiles,routes,same,screenKey,targetOf} from './api'
+import * as m from 'motion/react-m'
+import {transitionFor} from './motion'
+import {Segments,useStill} from './transition'
+import {useAppearance} from './workspace'
+import {Files} from './Files'
+import type {Application,Options,Route,Scenario} from './api'
+import {Action,AppMark,Icon} from './art'
+import {Family} from './Pets'
+import type {Glyph} from './art'
+import {agentName,connect,context,discover,input,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,sheet,toast,transfer,useDesk,warn,windowOp,wirelessReview} from './desk'
+import type {Sheet,StopReview} from './desk'
+
+export function Switch({on,change,children,disabled}:{on:boolean;change:()=>void;children:ReactNode;disabled?:boolean}){
+  return <button type="button" role="switch" disabled={disabled} aria-checked={on} className="switch" onClick={change}>{children}<span/></button>
+}
+export function Choices<T extends string|boolean|number>({values,value,change,label,unavailable}:{values:[T,string][];value:T;change:(v:T)=>void;label:string;unavailable?:T}){
+  return <Segments role="group" aria-label={label}>{values.map(([v,text])=>
+    <button type="button" key={String(v)} disabled={v===unavailable} aria-pressed={v===value} onClick={()=>change(v)}>{text}</button>)}</Segments>
+}
+export function DemoControls(){
+  const d=useDesk()
+  const team=d.snapshot.surfaces.some(s=>s.busy)
+  const noRequest=d.surface?.demo_view?.package==='org.example.calculator'
+  const options:[Scenario,Glyph,string][]=[
+    team?['stop','pause','停止演示']:['team','agent','多机协作'],
+    ['review','shield','发起审批'],['handoff','hand','交给我'],
+  ]
+  return <><div className="demo-controls">
+    {options.map(([action,icon,text])=><button key={action} className="soft"
+      disabled={d.busy||!!d.reviewing||action==='review'&&noRequest||action!=='stop'&&d.snapshot.handoffs.includes(d.target?.device||'')}
+      onClick={()=>rehearse(action)}><Icon name={icon} size={15}/>{text}</button>)}
+  </div>{noRequest&&<p>演示审批请先打开 Notes 或 Reader。</p>}</>
+}
+export function Settings(){
+  const d=useDesk()
+  const theme=useAppearance()
+  const s=d.surface
+  const times=inputTimes()
+  const [device,setDevice]=useState(d.target?.device||'')
+  const [route,setRoute]=useState<Route>('auto')
+  const [opts,update]=useState({...defaults,profile:s?.profile??defaults.profile,codec:s?.codec??defaults.codec,
+    fps:s?.fps??defaults.fps,virtual:d.target?.virtual??false})
+  const [confirm,ask]=useState<''|'close'|'change'|StopReview>('')
+  const wireless=!!d.pane&&!d.host.child&&(s?.route==='secure'||s?.route==='wifi')
+  const stop=typeof confirm==='object'?confirm:null
+  const reviewBox=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    if(stop)reviewBox.current?.scrollIntoView({block:'nearest'})
+  },[stop])
+  async function reviewStop(){
+    if(d.page!=='overview'){
+      await navigate('overview')
+      sheet('connect')
+      return
+    }
+    const target=wirelessReview()
+    if(!target)return warn(Error(!d.presented?'no_frame':'wireless_in_use'))
+    ask(target)
+  }
+  const patch=(p:Partial<Options>)=>{ask('');update(o=>({...o,...p}))}
+  const [searching,search]=useState(false)
+  const [switching,saveMode]=useState(false)
+  const [installing,install]=useState(false)
+  const [installStatus,showInstall]=useState('')
+  const usb=s?.online&&s.route==='usb'&&!s.virtual&&!!d.pane&&direct(s)
+  const {remote,disabled_tools:disabled}=d.snapshot
+  async function pushCompanion(){
+    if(installing||!usb||d.host.demo||d.host.child)return
+    if(d.page!=='overview'){
+      await navigate('overview')
+      sheet('connect')
+      return
+    }
+    const target=context()
+    if(!target||!same(target,s))return warn(Error('no_frame'))
+    install(true)
+    showInstall('正在安装，请留意手机上的系统提示。')
+    try{
+      const result=await call('install_companion',target)
+      if(!result.installed)throw Error('companion_install_unknown')
+      showInstall('已安装。请在手机上打开 NaiWa Companion。')
+      toast('Companion 已安装到 '+target.device)
+    }catch(e){showInstall(message(e));warn(e)}
+    finally{install(false)}
+  }
+  const match=d.devices.find(row=>row.device===device)
+  const eligible=d.devices.filter(row=>route==='auto'||row.route===route)
+  const picked=eligible.find(row=>row.device===device)??
+    eligible.find(row=>row.physical&&row.physical===match?.physical)
+  const destination=picked?.device||(!device?eligible[0]?.device:'')||''
+  const mainOnly=route==='secure'||(picked??eligible[0])?.route==='secure'
+  const old=d.snapshot.panes.find(p=>p.device===destination&&p.virtual===opts.virtual)
+  const current=d.snapshot.surfaces.find(x=>same(x,old))
+  const changing=current&&(current.profile!==opts.profile||current.codec!==opts.codec||current.fps!==opts.fps)
+  const apply=()=>{ask('');void connect({device:destination,...opts,route})}
+  async function scan(){
+    search(true)
+    const rows=await discover()
+    if(!rows.find(r=>r.device===device))setDevice(rows[0]?.device||'')
+    search(false)
+  }
+  const confirmText={
+    close:'断开此镜像会释放本窗租约。最后一个窗口关闭时，独立屏应用可能退出。',
+    change:'更换画质需重新建立当前屏幕，独立屏应用可能退出。请先保存进度。',
+  }
+  function dialog(where:keyof typeof confirmText){
+    if(confirm!==where)return null
+    return <div className="confirm" role="alert"><p>{confirmText[where]}</p>
+      <div className="row"><button className="soft" onClick={()=>ask('')}>取消</button>
+      <button className="primary" onClick={()=>{
+        ask('')
+        if(where==='close'&&d.pane)void release(d.pane)
+        if(where==='change')apply()
+      }}>确认{where==='close'?'断开':'重连'}</button></div></div>
+  }
+  return <div className="settings-form">
+    <section>
+      <div className="row between"><h3>连接设备</h3>
+        <button className="text-btn" disabled={searching} onClick={scan}><Icon name="refresh" size={13}/>{searching?'正在查找':'发现设备'}</button>
+      </div>
+      {d.devices.length?<select aria-label="连接设备" value={device} onChange={e=>{setDevice(e.target.value);setRoute('auto');ask('')}}>
+        {d.devices.map(row=><option key={row.device} value={row.device}>{label(row)} · {routes[row.route]}</option>)}
+      </select>:<p>连接数据线后点击「发现设备」，或进入无线配对。</p>}
+      <Choices label="连接方式" values={Object.entries(routes) as [Route,string][]} value={route} change={v=>{setRoute(v);ask('')}}/>
+      {!!device&&!destination?<p className="amber">未找到对应线路，请改选设备或连接方式。</p>:
+        mainOnly?<p className={opts.virtual?'amber':''}>Companion 仅支持主屏，请选择手机主屏。</p>:
+        <p className="route-help">{route==='auto'?'优先使用 USB。已登记 Companion 可选双向 TLS。':
+          route==='usb'?'使用已授权的数据链路。请在手机上核对电脑指纹。':'仅连接已配对的 Android 无线调试服务。'}</p>}
+      <Choices label="目标屏幕" values={[[false,'手机主屏'],[true,'独立屏']]} value={opts.virtual} unavailable={mainOnly?true:undefined} change={virtual=>patch({virtual})}/>
+      {!opts.virtual&&!d.host.demo&&<p className="amber">主屏会显示手机当前画面，请注意隐私。</p>}
+    </section>
+    <section>
+      <h3>画质</h3>
+      <Choices label="画质" values={Object.entries(profiles) as [Options['profile'],string][]} value={opts.profile} change={profile=>patch({profile})}/>
+      <details className="advanced"><summary>高级编码参数 · {opts.codec==='h264'?'H.264':'H.265'} · {opts.fps} fps</summary>
+      <div className="row quality">
+        <Choices label="编码" values={[['h264','H.264'],['h265','H.265']]} value={opts.codec} change={codec=>patch({codec})}/>
+        <Choices label="帧率上限" values={[[60,'60'],[90,'90'],[120,'120']]} value={opts.fps} change={fps=>patch({fps})}/>
+        <small>fps</small>
+      </div>
+      <p>优先硬件解码。帧率为请求上限，实际值取决于设备与解码器。</p>
+      {times&&<p>当前输入往返 · 最近 {times.count} 次<br/>P50 {times.median} ms · P95 {times.p95} ms</p>}
+      </details>
+      <button className="primary wide" disabled={!destination||d.busy||searching||(opts.virtual&&mainOnly)}
+        onClick={()=>changing?ask('change'):apply()}>{d.busy?'连接中…':old?'应用连接设置':'连接'+display(opts.virtual)}</button>
+      {dialog('change')}
+      <div className={wireless?'row wireless-actions':'row'}>
+        <button className="soft" onClick={()=>navigate('pair')}>{!wireless&&<Icon name="qr" size={15}/>}无线配对</button>
+        <button className="soft" disabled={!d.pane||d.busy} onClick={()=>ask('close')}>{wireless?'断开镜像':'断开当前镜像'}</button>
+        {wireless&&<button className="soft" disabled={d.busy||!s?.online} onClick={reviewStop}
+          title={d.page==='overview'?'停止当前无线':'返回当前镜像核对并停止无线'}>停止无线</button>}
+      </div>
+      {dialog('close')}
+      {!d.host.demo&&!d.host.child&&<div className="companion-install">
+        <button className="soft wide" disabled={!usb||d.busy||installing||!same(s,old)}
+          onClick={e=>{if(e.isTrusted)void pushCompanion()}}>
+          <Icon name="usb" size={16}/>{installing?'正在安装…':d.page==='overview'?'一键安装 Companion':'回到镜像安装 Companion'}
+        </button>
+        <p role="status">{installStatus||(s&&usb&&same(s,old)?'将本机签名包安装到 '+s.device+'。':'请先连接要安装的 USB 主屏。')}</p>
+      </div>}
+      {wireless&&stop&&<div className="confirm" ref={reviewBox} role="alert">
+        <p>停止当前无线 · {stop.device}<br/>{stop.route==='secure'
+          ?'结束手机上的本次 Companion 投屏和监听，保留配对。'
+          :'断开本机到这台手机的无线调试连接，使用它的其他程序也会中断。手机上的无线调试开关和配对保留。'}
+          {stop.virtual&&'独立屏应用可能退出，请先保存进度。'}</p>
+        <div className="row"><button className="soft" onClick={()=>ask('')}>取消</button>
+          <button className="primary" disabled={d.busy} onClick={()=>{
+            ask('')
+            if(d.pane)void release(d.pane,stop)
+          }}>确认停止</button></div>
+      </div>}
+    </section>
+    <section>
+      <h3>Agent 操作权限</h3>
+      <Switch on={d.snapshot.approval_mode==='strict'} disabled={switching||!d.live} change={async()=>{
+        const mode=d.snapshot.approval_mode==='strict'?'payments-only':'strict'
+        saveMode(true)
+        try{
+          const reply=await call('approval_mode',{mode})
+          refresh()
+          toast(reply.approval_mode==='strict'?'已开启严格审批':'已恢复自动执行，支付页禁止操作')
+        }catch(e){warn(e)}finally{saveMode(false)}
+      }}>严格模式</Switch>
+      <p>{d.snapshot.approval_mode==='strict'?'发送、删除等操作需在 30 秒内逐次确认。':'极速直通 · 默认自动执行，无需逐次审批。'}
+        支付页对 Agent 黑屏并禁止操作。点画面或按 F8 随时接管。</p>
+    </section>
+    <section>
+      <h3>外观</h3>
+      <Choices label="主题" values={[['light','浅色'],['graphite','曜石深色'],['system','跟随系统']]}
+        value={theme.mode} change={theme.choose}/>
+      <Switch on={d.reduce} change={()=>preference('reduce')}>减少动画</Switch>
+    </section>
+    <section>
+      <h3>窗口与陪伴</h3>
+      <Family/>
+      <Switch on={d.host.pinned} change={()=>windowOp('pin')}>窗口置顶</Switch>
+      <Choices label="奶蛙浮条" values={[['auto','跟随任务'],['always','常显'],['never','隐藏']]}
+        value={d.hidden?'never':d.keepPets?'always':'auto'} change={petMode}/>
+      {!d.host.studio&&<div className="row"><button className="soft" onClick={()=>windowOp('dock_left')}>贴左侧</button>
+        <button className="soft" onClick={()=>windowOp('dock_right')}>贴右侧</button></div>}
+    </section>
+    <section>
+      <h3>Muse 与 MCP</h3>
+      <button className="soft wide" onClick={()=>navigate('config')}><Icon name="mcp" size={15}/>本机客户端配置</button>
+      <p>本机支持 stdio 和回环 HTTP。MuseLink 可复用 Codex、Claude 或 agy 的配置。</p>
+      <details className="muse-origin">
+        <summary>云端直连 · {remote?.enabled?remote.verified?'自检通过 · '+remote.port:'未通过自检':'未开启'}</summary>
+        <p>在启动终端提供远程密钥，使用真实模式参数 <code>-RemotePort 8787 -RemoteHost phone.example.com</code>。将专用端口经 Tailscale 或 Cloudflare 转发到你的域名，在 Muse Custom Connector 中配置同一密钥。</p>
+        <p>移除远程参数后重启即可关闭。仅对外提供 Android 手机工具。</p>
+      </details>
+      {!!disabled?.length&&<p>已禁用工具 · {disabled.join('、')}</p>}
+    </section>
+    <section>
+      <button className="soft wide" onClick={()=>windowOp('close')}><Icon name="power" size={15}/>退出 NaiWa Phone</button>
+    </section>
+  </div>
+}
+
+function Apps(){
+  const d=useDesk()
+  const [query,change]=useState('')
+  const [version,update]=useState(0)
+  const requested=useRef(0)
+  const [composing,compose]=useState(false)
+  const request=useRef(Promise.resolve())
+  const [apps,set]=useState<Application[]>([])
+  const [note,noteSet]=useState('')
+  const s=d.surface
+  const id=s?screenKey(s):''
+  useEffect(()=>{
+    if(!s?.online||!d.pane||composing)return
+    let live=true
+    noteSet('正在查找…')
+    const timer=setTimeout(()=>{
+      request.current=request.current.then(async()=>{
+        if(!live)return
+        try{
+          const refresh=requested.current!==version
+          requested.current=version
+          const result=await call('apps',{...targetOf(s),query,...(refresh?{refresh:true}:{})})
+          if(live){set(result.apps);noteSet(result.apps.length?'':'没有匹配的应用')}
+        }catch(e){if(live){set([]);noteSet(message(e))}}
+      })
+    },query?210:0)
+    return ()=>{live=false;clearTimeout(timer)}
+  },[id,query,version,d.pane?.pane,s?.online,composing])
+  if(!s?.online||!d.pane)return <button className="soft wide" onClick={()=>sheet('connect')}>连接设备后查看应用</button>
+  function launch(pkg:string){input({action:'launch',arguments:{package:pkg}})}
+  return <>
+    <div className="row"><label className="search"><Icon name="search" size={16}/><input type="search" maxLength={80} aria-label="搜索应用"
+      placeholder="搜索应用或包名" value={query} onChange={e=>change(e.target.value)}
+      onCompositionStart={()=>compose(true)} onCompositionEnd={()=>compose(false)}
+      onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'&&apps.length&&!note&&!e.repeat&&operable(s))launch(apps[0].package)}}/></label>
+      <Action name="refresh" hint="刷新应用" onClick={()=>update(v=>v+1)}/></div>
+    <div className="row between list-heading"><small>{display(s.virtual)} · {apps.length} 个应用</small>
+      {s.capabilities?.control==='blocked'?<small>仅可观看</small>:!direct(s)?<button className="text-btn" onClick={()=>transfer(s.device,true)}>接管本设备</button>:
+        <small>{s.virtual?'当前独立屏':s.route==='secure'?'Companion 主屏':'点击应用在当前屏打开'}</small>}
+    </div>
+    <div className="app-results scroll" key={id+':'+query+':'+version}>
+    {s.route==='secure'&&s.capabilities?.control!=='available'&&<p>请在手机 Companion 中允许操控主屏，确认无障碍服务已开启，再复查设备能力。文件授权可单独设置。</p>}
+    {note?<p>{note}</p>:apps.map(({package:pkg,name},i)=>{
+      const disabled=!operable(s)||!d.presented||d.busy
+      return <div className="app-row" key={pkg}>
+        <button className="launch-here" disabled={disabled} aria-label={'在当前屏打开 '+name}
+          title={'在当前屏打开 '+name} onClick={()=>launch(pkg)}>
+          <span className={'app-symbol tone-'+i%4}>{Array.from(name)[0]}</span>
+          <span><bdi>{name}</bdi><small title={pkg}>{pkg}</small></span>
+        </button>
+        <button className="open-separate" disabled={disabled||s.virtual||s.route==='secure'}
+          aria-label={'另开独立桌面窗口 '+name} onClick={()=>openApp(pkg)}
+          title={s.virtual?'请从主屏另开窗口':s.route==='secure'?'Companion 不支持独立屏':'另开独立桌面窗口 '+name}>
+          <Icon name="open" size={14}/><span>独立窗口</span>
+        </button>
+      </div>
+    })}
+    {s.virtual&&<p>这里是独立屏。切回主屏后，可另开应用窗口。</p>}
+    {s.route==='secure'&&<p>Companion 提供主屏镜像，独立窗口请用 USB。</p>}
+    </div>
+  </>
+}
+export function ResumeUnit({device}:{device:string}){
+  const d=useDesk()
+  const name=agentName(d.snapshot,device)
+  const action=name?'恢复 '+device:'结束接管 '+device
+  const next=name?name+' 将重新观察本设备':'恢复空闲直控'
+  return <button className="soft wide resume-unit" disabled={d.busy} aria-label={action} title={action+' · '+next}
+    onClick={()=>transfer(device,false)}>
+    <Icon name="play" size={14}/><span>{action}<small>{next}</small></span>
+  </button>
+}
+function Activity(){
+  const d=useDesk()
+  return <div className="activity">
+    <Choices label="奶蛙浮条" values={[['auto','跟随任务'],['always','常显'],['never','隐藏']]}
+      value={d.hidden?'never':d.keepPets?'always':'auto'} change={petMode}/>
+    {d.snapshot.handoffs.length>0&&<><h3>接管中的设备</h3>
+      {d.snapshot.handoffs.map(device=><ResumeUnit key={device} device={device}/>)}</>}
+    {d.host.demo&&<><h3>本机演示</h3><DemoControls/></>}
+    <h3>任务记录</h3>
+    {d.snapshot.tasks.length===0?<p>暂无 Agent 操作</p>:d.snapshot.tasks.slice().reverse().map(t=>
+      <button className="audit-link" key={t.task} onClick={()=>navigate('audit',t.task)}>
+        <Icon name="document" size={15}/><span>{agents[t.client]||'Agent'} · {t.device}<small>{localTime(t.time)} · {t.steps} 步</small></span>
+        <small>{t.storage_failed?'记录失败':phases[t.phase]}</small><Icon name="right" size={13}/>
+      </button>)}
+  </div>
+}
+const shortcuts=[
+  ['立即接管本设备','F8 · 协作时点屏'],
+  ['返回 / 主屏','Esc · 右键 / 中键'],['主屏 / 最近任务','Alt + H / R'],['熄屏 / 亮屏','Alt + O / + Shift'],
+  ['复制选区 / 粘贴','Ctrl + C / V'],['全选 / 换行','Ctrl + A / Shift + Enter'],
+  ['展开 / 收起 Studio','Alt + S'],['置顶 / 抽屉','Alt + P / D'],['快捷键 / 奶蛙','Alt + K / M'],
+  ['缩放 / 还原','Ctrl + ± / 0'],['移动机身','Alt + 拖动'],['窗口大小','拖动边角'],
+  ['缩放机身','Ctrl + 滚轮'],['快速短滑','Alt + 滚轮'],
+  ['移动接管条','上下拖动'],['目录传输','拖入 / 按住拖出'],
+]
+export function Shortcuts(){
+  const features=useDesk().surface?.capabilities
+  const available=shortcuts.filter(([key])=>{
+    if(key.startsWith('熄屏'))return features?.power
+    if(key.startsWith('全选'))return features?.shortcuts
+    if(key.startsWith('目录'))return features?.files
+    return true
+  })
+  return <div className="shortcuts"><h3>快捷键与手势</h3><p>空闲时可直接操控。协作时点画面接管本设备，再点目标。仅可复制已核实的选区。</p>
+    {available.map(([what,how])=><div key={what} className="row between"><span>{what}</span><kbd>{how}</kbd></div>)}
+  </div>
+}
+const tabs:[Sheet,string,Glyph][]=[['apps','应用','apps'],['files','文件','folder'],['connect','连接','settings'],['activity','动态','activity']]
+export function Drawer(){
+  const d=useDesk()
+  const panel=useRef<HTMLDivElement>(null)
+  const still=useStill()
+  const drag=useRef<{x:number;y:number}>()
+  const [previous,remember]=useState<Sheet>('')
+  const shown=d.sheet||previous
+  useLayoutEffect(()=>{
+    if(d.sheet||d.reviewing||still)remember(d.sheet)
+    if(panel.current)panel.current.inert=!d.sheet
+  },[d.sheet,d.reviewing,still])
+  if(!shown||d.reviewing||!d.visible)return null
+  return <m.div className={'drawer-shade'+(!d.sheet?' leaving':'')} onClick={e=>{if(e.target===e.currentTarget)sheet('')}}
+    initial={still?false:{opacity:0}} animate={{opacity:d.sheet?1:0}} transition={transitionFor(still)}
+    onAnimationComplete={()=>{if(!d.sheet)remember('')}}>
+    <m.div className={'drawer drawer-'+shown} role="dialog" aria-label="设备抽屉" layout={still?false:'position'} layoutDependency={shown}
+      initial={still?false:{transform:'translateY(56px)'}}
+      animate={{transform:d.sheet?'translateY(0px)':'translateY(56px)'}}
+      transition={transitionFor(still)}>
+      <div className="drawer-inner" ref={panel}>
+      <div className="drawer-top">
+      <div className="pull" onPointerDown={e=>{
+        drag.current={x:e.clientX,y:e.clientY}
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }} onPointerMove={e=>{
+        if(!drag.current||!panel.current)return
+        panel.current.style.transform='translateY('+Math.max(0,e.clientY-drag.current.y)+'px)'
+      }} onLostPointerCapture={e=>{
+        if(drag.current&&e.clientY-drag.current.y>42)sheet('')
+        if(panel.current)panel.current.style.transform=''
+        drag.current=undefined
+      }}><i/></div>
+      <div className="row drawer-head">
+        <AppMark size={26}/><b>NaiWa Phone</b>
+        <Action name="keyboard" hint="快捷键" onClick={()=>sheet('keys')} size={16}/>
+        <Action name="close" hint="收起抽屉" onClick={()=>sheet('')} size={16}/>
+      </div>
+      <Segments as="nav" aria-label="设备工具">{tabs.map(([key,title,icon])=><button key={key} aria-pressed={key===shown} onClick={()=>sheet(key)}><Icon name={icon} size={14}/>{title}</button>)}</Segments>
+      </div>
+      <m.div className="drawer-content scroll" key={shown} initial={still?false:{opacity:0,transform:'translateY(5px)'}}
+        animate={{opacity:1,transform:'translateY(0px)'}} transition={transitionFor(still)}>
+        {shown==='apps'?<Apps/>:shown==='connect'?<Settings/>:shown==='files'?<Files/>:shown==='activity'?<Activity/>:<Shortcuts/>}
+      </m.div>
+      </div>
+    </m.div>
+  </m.div>
+}

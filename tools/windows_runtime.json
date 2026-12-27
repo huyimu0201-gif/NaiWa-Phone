@@ -1,0 +1,143 @@
+{
+  "adb": {
+    "bytes": 7708640,
+    "filename": "platform-tools_r36.0.2-win.zip",
+    "files": {
+      "AdbWinApi.dll": "a00cf631dd12c82561ffccefdb1a99a27c527253b04f06ca8fc1bb86ba2148c4",
+      "AdbWinUsbApi.dll": "e4d72d5ba3bf4b027f1b7a3781aae0b04712c1a52244bea277fb57dd75a85702",
+      "adb.exe": "56656270da132f44e9cb4fb86a12ba965635c80423d43dcdd944d9fec4ab4622"
+    },
+    "license": "Apache-2.0",
+    "sha256": "b024d4f319d6ad3004de1ba7b96a5c7c5f3512e8b14126308d598b4ab93dcead",
+    "url": "https://dl.google.com/android/repository/platform-tools_r36.0.2-win.zip",
+    "version": "36.0.2"
+  },
+  "aiohappyeyeballs": {
+    "bytes": 15038,
+    "filename": "aiohappyeyeballs-2.7.1-py3-none-any.whl",
+    "license": "PSF-2.0",
+    "sha256": "9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472",
+    "url": "https://files.pythonhosted.org/packages/71/43/1947f06babed6b3f1d7f38b0c767f52df66bfb2bc10b468c4a7de9eceff2/aiohappyeyeballs-2.7.1-py3-none-any.whl",
+    "version": "2.7.1"
+  },
+  "aiohttp": {
+    "bytes": 505985,
+    "filename": "aiohttp-3.14.5-cp313-cp313-win_amd64.whl",
+    "license": "Apache-2.0 AND MIT",
+    "sha256": "d05e94cdfe0d15d0206f970722d2554780ce562787b21b218b275447f8751319",
+    "url": "https://files.pythonhosted.org/packages/8d/d0/8eca2c65aa467320990d78fb2005f38ed3588944280c39ff9deb6423fef1/aiohttp-3.14.5-cp313-cp313-win_amd64.whl",
+    "version": "3.14.5"
+  },
+  "aiosignal": {
+    "bytes": 7490,
+    "filename": "aiosignal-1.4.0-py3-none-any.whl",
+    "license": "Apache-2.0",
+    "sha256": "053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e",
+    "url": "https://files.pythonhosted.org/packages/fb/76/641ae371508676492379f16e2fa48f4e2c11741bd63c48be4b12a6b09cba/aiosignal-1.4.0-py3-none-any.whl",
+    "version": "1.4.0"
+  },
+  "attrs": {
+    "bytes": 67548,
+    "filename": "attrs-26.1.0-py3-none-any.whl",
+    "license": "MIT",
+    "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309",
+    "url": "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl",
+    "version": "26.1.0"
+  },
+  "cffi": {
+    "bytes": 185688,
+    "filename": "cffi-2.1.1-cp313-cp313-win_amd64.whl",
+    "license": "MIT-0",
+    "sha256": "1aa5645c30469b09530c4ebca77ebf8f17618293c58f8549cb1a543a50236e7d",
+    "url": "https://files.pythonhosted.org/packages/60/a6/8b149b2c3f2e11aaa1618ef64500b45f50f22c57a977a4dff1aff1f91042/cffi-2.1.1-cp313-cp313-win_amd64.whl",
+    "version": "2.1.1"
+  },
+  "cpython": {
+    "bytes": 11439094,
+    "filename": "python-3.13.16-embed-amd64.zip",
+    "license": "PSF-2.0",
+    "sha256": "97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297",
+    "url": "https://www.python.org/ftp/python/3.13.16/python-3.13.16-embed-amd64.zip",
+    "version": "3.13.16"
+  },
+  "cryptography": {
+    "bytes": 3968981,
+    "filename": "cryptography-51.0.1-cp311-abi3-win_amd64.whl",
+    "license": "Apache-2.0 OR BSD-3-Clause",
+    "sha256": "4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854",
+    "url": "https://files.pythonhosted.org/packages/18/83/bf4889a36372945397435ab22b9129de03c8c3c6ae5f511fdb160e97797f/cryptography-51.0.1-cp311-abi3-win_amd64.whl",
+    "version": "51.0.1"
+  },
+  "frozenlist": {
+    "bytes": 43882,
+    "filename": "frozenlist-1.8.0-cp313-cp313-win_amd64.whl",
+    "license": "Apache-2.0",
+    "sha256": "878be833caa6a3821caf85eb39c5ba92d28e85df26d57afb06b35b2efd937231",
+    "url": "https://files.pythonhosted.org/packages/d8/cf/174c91dbc9cc49bc7b7aab74d8b734e974d1faa8f191c74af9b7e80848e6/frozenlist-1.8.0-cp313-cp313-win_amd64.whl",
+    "version": "1.8.0"
+  },
+  "idna": {
+    "bytes": 70668,
+    "filename": "idna-3.22-py3-none-any.whl",
+    "license": "BSD-3-Clause",
+    "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+    "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl",
+    "version": "3.22"
+  },
+  "multidict": {
+    "bytes": 97818,
+    "filename": "multidict-7.3.0-cp313-cp313-win_amd64.whl",
+    "license": "Apache-2.0",
+    "sha256": "92a709f25e90ae4e9e90345a508d65a71f3201b6fb31b3fd0ed0b055d9826e08",
+    "url": "https://files.pythonhosted.org/packages/73/02/50969a9be85d5ff331eb1d7c1e33722dcce68a397659c1bc0355785f1143/multidict-7.3.0-cp313-cp313-win_amd64.whl",
+    "version": "7.3.0"
+  },
+  "pillow": {
+    "bytes": 7284777,
+    "filename": "pillow-13.0.0-cp313-cp313-win_amd64.whl",
+    "license": "MIT-CMU",
+    "sha256": "9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42",
+    "url": "https://files.pythonhosted.org/packages/d7/ed/1b16fb66a37e1b9e41370b93b2c614c7da761a5b2a41dc333f7af4639962/pillow-13.0.0-cp313-cp313-win_amd64.whl",
+    "version": "13.0.0"
+  },
+  "propcache": {
+    "bytes": 45342,
+    "filename": "propcache-0.5.4-cp313-cp313-win_amd64.whl",
+    "license": "Apache-2.0",
+    "sha256": "0c889f6fa84957bc7e8b4eab71fd16a0455068d5045e3aa40c733071d2b2fd77",
+    "url": "https://files.pythonhosted.org/packages/01/bc/e0a7b84af04ec02d73a48aa71f091e1e4a2107e3074b7ce12195b66901f4/propcache-0.5.4-cp313-cp313-win_amd64.whl",
+    "version": "0.5.4"
+  },
+  "pycparser": {
+    "bytes": 62600,
+    "filename": "pycparser-3.12-py3-none-any.whl",
+    "license": "BSD-3-Clause",
+    "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+    "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+    "version": "3.12"
+  },
+  "scrcpy": {
+    "bytes": 734678,
+    "filename": "scrcpy-server-v5.2",
+    "license": "Apache-2.0",
+    "sha256": "24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56",
+    "url": "https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2",
+    "version": "5.2"
+  },
+  "tomlkit": {
+    "bytes": 55467,
+    "filename": "tomlkit-0.15.3-py3-none-any.whl",
+    "license": "MIT",
+    "sha256": "a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1",
+    "url": "https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl",
+    "version": "0.15.3"
+  },
+  "yarl": {
+    "bytes": 101945,
+    "filename": "yarl-1.25.1-cp313-cp313-win_amd64.whl",
+    "license": "Apache-2.0",
+    "sha256": "1f51020b2eb8a003c84925638ec63c21a750a4bddd3a22ec8eac6a742dadf1b9",
+    "url": "https://files.pythonhosted.org/packages/3a/8f/4db01cef62caff0d7a4593ed694fb8a41a27a11158cab80d290221f13e57/yarl-1.25.1-cp313-cp313-win_amd64.whl",
+    "version": "1.25.1"
+  }
+}

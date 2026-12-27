@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>NaiWa Phone · Phase 3B+ 桌面视觉验收</title>
+<link rel="icon" href="../desktop/src-tauri/icons/128x128.png">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#f6f7f9;--dim:#b7bbc3;--line:#ffffff20;--panel:#16171a;--subtle:#999da7}
+body{margin:0 auto;max-width:1420px;padding:0 clamp(18px,5vw,76px);background:#090a0c;color:var(--ink);font:15px/1.7 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+a{color:inherit;text-underline-offset:4px}
+a:focus-visible,summary:focus-visible{outline:2px solid #88b4ff;outline-offset:4px}
+header,nav,footer,.name{display:flex;align-items:center;flex-wrap:wrap;gap:24px}
+header,footer{justify-content:space-between;border-bottom:1px solid var(--line);padding:22px 0}
+.name{gap:10px;letter-spacing:-.3px;font-size:18px;font-weight:600}
+.name span{font-weight:400;color:var(--subtle);font-size:14px}
+nav,footer{font-size:14px;color:var(--dim)}
+nav a,footer a{text-decoration:none}
+nav a:hover,footer a:hover{color:var(--ink);text-decoration:underline}
+h1,h2,p,figure,dl,dd{margin:0}
+h1,h2{line-height:1.25;font-weight:600}
+h1{font-size:clamp(32px,4vw,52px);letter-spacing:-1.4px}
+h2{font-size:clamp(26px,3vw,34px);letter-spacing:-.8px}
+p,figcaption,dd{color:var(--dim)}
+p{margin:12px 0 26px;max-width:72ch;text-wrap:pretty}
+main>section,details{padding:48px 0;border-bottom:1px solid var(--line);scroll-margin-top:10px}
+.grid{display:grid;gap:28px 22px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.phones{grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 16px}
+.states{grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 22px}
+.pair{max-width:66%;margin:32px auto 0}
+figure a{display:block;overflow:hidden;border-radius:14px;border:1px solid var(--line);background:var(--panel);cursor:zoom-in}
+figure a:hover{border-color:#ffffff82}
+figure img{display:block;width:100%;height:auto}
+figcaption{padding:12px 2px 0;font-size:14px}
+figcaption b{display:block;color:var(--ink);font-weight:600;font-size:16px;margin-bottom:3px}
+figcaption b span{margin-right:10px;font:12px/1.3 Consolas,monospace;color:var(--subtle)}
+.compare{display:flex;gap:6px;align-items:center;flex-wrap:wrap;position:relative}
+.compare input{position:absolute;width:1px;height:1px;opacity:0}
+.compare label{cursor:pointer;padding:7px 18px;border-radius:24px;background:#1c1d21;color:var(--dim);font-size:14px}
+.compare label:hover{background:#303135}
+.compare input:focus-visible+label{outline:2px solid #88b4ff;outline-offset:2px}
+.compare input:checked+label{background:#fff;color:#07080a;font-weight:600}
+.compare figure{display:none;width:100%;margin-top:12px}
+.compare img{aspect-ratio:1320/852;object-fit:contain}
+.compare figcaption b{display:inline;margin-right:16px}
+#dark:checked~.dark,#light:checked~.light,#team:checked~.team,#before:checked~.before,#multi:checked~.multi{display:block}
+dl{margin-top:24px}
+dl div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:24px;border-top:1px solid var(--line);padding:18px 0}
+dt,summary{font-weight:600}
+summary{cursor:pointer;font-size:19px}
+details .grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+details img{object-fit:contain;aspect-ratio:1320/852}
+code{font-size:14px;color:var(--ink);overflow-wrap:anywhere}
+footer{border:none;padding:28px 0 48px}
+@media(max-width:920px){.phones{grid-template-columns:repeat(2,minmax(0,1fr))}nav{gap:14px}header{gap:12px}.states{gap:14px}}
+@media(max-width:700px){
+  main>section,details{padding:32px 0}.grid,details .grid{grid-template-columns:1fr}
+  .grid.phones,.grid.states,.grid.pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 12px}
+  .grid.states figure:last-child{grid-column:span 2;max-width:60%;margin:auto}
+  .pair{max-width:100%}.compare label{padding:6px 12px}.compare figcaption b{display:block}
+  dl div{grid-template-columns:1fr;gap:6px}figcaption b{font-size:15px}footer{gap:12px}
+}
+@media print{.compare label,.compare input{display:none}.compare figure{display:block}figure{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header>
+  <div class="name"><img src="../desktop/src-tauri/icons/128x128.png" width="38" height="38" alt="">NaiWa Phone <span>Phase 3B+</span></div>
+  <nav aria-label="验收章节"><a href="#studio">Studio</a><a href="#compact">Compact</a><a href="#island">接管与审批</a><a href="#guide">新手引导</a><a href="#checks">验证记录</a></nav>
+</header>
+<main>
+<section id="studio">
+  <h1>Studio 双主题对照</h1>
+  <p>新用户默认使用曜石深色。手机旁的大面积近黑留白降低了周边亮度，方便长时间观察画面。已有主题选择会保留。标题栏可一键切换，偏好设置支持跟随系统。</p>
+  <div class="compare" role="group" aria-label="在同一位置对照 Studio 截图">
+    <input type="radio" name="compare" id="dark" checked><label for="dark">曜石深色</label>
+    <input type="radio" name="compare" id="light"><label for="light">纯白浅色</label>
+    <input type="radio" name="compare" id="team"><label for="team">多机协作</label>
+    <input type="radio" name="compare" id="before"><label for="before">原版浅色</label>
+    <input type="radio" name="compare" id="multi"><label for="multi">原版协作</label>
+    <figure class="dark">
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/18-dark.png" aria-label="打开原图 · 曜石深色"><img src="screenshots/phase3b/18-dark.png" alt="NaiWa Phone · 曜石深色"></a>
+      <figcaption><b><span>18</span>曜石深色</b>默认主题。中间的近黑舞台压低了手机周边的亮度，收起工作台是当前唯一的白色主按钮。</figcaption>
+    </figure>
+    <figure class="light">
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/19-light.png" aria-label="打开原图 · 纯白浅色"><img src="screenshots/phase3b/19-light.png" alt="NaiWa Phone · 纯白浅色"></a>
+      <figcaption><b><span>19</span>纯白浅色</b>两侧改用白色表面，冷灰舞台把手机轮廓和桌面控件分开。</figcaption>
+    </figure>
+    <figure class="team">
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/20-team.png" aria-label="打开原图 · 四机协作"><img src="screenshots/phase3b/20-team.png" alt="NaiWa Phone · 四机协作"></a>
+      <figcaption><b><span>20</span>四机协作</b>四台模拟设备并行工作。当前设备的接管按钮获得最高对比度。</figcaption>
+    </figure>
+    <figure class="before">
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/01-light.png" aria-label="打开原图 · 3B 浅色工作台"><img src="screenshots/phase3b/01-light.png" alt="NaiWa Phone · 3B 浅色工作台"></a>
+      <figcaption><b><span>01</span>3B 浅色工作台</b>保留原版暖白与墨绿，方便对照界面层级。</figcaption>
+    </figure>
+    <figure class="multi">
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/02-graphite.png" aria-label="打开原图 · 3B 深色协作"><img src="screenshots/phase3b/02-graphite.png" alt="NaiWa Phone · 3B 深色协作"></a>
+      <figcaption><b><span>02</span>3B 深色协作</b>可与本轮多机协作对照设备列表、任务区与接管入口。</figcaption>
+    </figure>
+  </div>
+</section>
+<section id="compact">
+  <h2>Compact 悬浮窗</h2>
+  <p>移近机身顶边，控制胶囊从上方浮出。移回画面，控制自动收起。点击任意截图可打开原图。</p>
+  <div class="grid phones">
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/14-quiet.png" aria-label="打开原图 · 静默"><img loading="lazy" src="screenshots/phase3b/14-quiet.png" alt="NaiWa Phone · 静默"></a>
+      <figcaption><b><span>14</span>静默</b>指针远离时，顶栏、边缘手柄和演示快捷栏都隐去。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/15-controls.png" aria-label="打开原图 · 悬停"><img loading="lazy" src="screenshots/phase3b/15-controls.png" alt="NaiWa Phone · 悬停"></a>
+      <figcaption><b><span>15</span>悬停</b>移近顶边唤出控制。盾牌可展开设备详情和保护说明。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/12-connecting.png" aria-label="打开原图 · 连接中"><img loading="lazy" src="screenshots/phase3b/12-connecting.png" alt="NaiWa Phone · 连接中"></a>
+      <figcaption><b><span>12</span>连接中</b>等待首帧。为捕捉此刻，测试端暂缓了首次视频订阅。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/13-connected.png" aria-label="打开原图 · 已连接"><img loading="lazy" src="screenshots/phase3b/13-connected.png" alt="NaiWa Phone · 已连接"></a>
+      <figcaption><b><span>13</span>已连接</b>首帧到达后短暂显示设备名，随后自动收起。</figcaption>
+    </figure>
+  </div>
+</section>
+<section id="island">
+  <h2>接管、保护与单次审批</h2>
+  <p>同一枚胶囊随内容改变大小和位置。审批时它进入原生对话框层，焦点留在审批里。按住看画面只暂时隐藏内容，松开即返回。</p>
+  <div class="grid states">
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/21-agent.png" aria-label="打开原图 · Agent 正在操作"><img loading="lazy" src="screenshots/phase3b/21-agent.png" alt="NaiWa Phone · Agent 正在操作"></a>
+      <figcaption><b><span>21</span>Agent 正在操作</b>按 F8 或点画面接管。上下拖动状态条，可以让出被遮住的位置。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/24-handoff.png" aria-label="打开原图 · F8 接管"><img loading="lazy" src="screenshots/phase3b/24-handoff.png" alt="NaiWa Phone · F8 接管"></a>
+      <figcaption><b><span>24</span>F8 接管</b>在复核时按 F8，当前设备交还机主，未提交审批决定。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/16-protection.png" aria-label="打开原图 · 支付保护说明"><img loading="lazy" src="screenshots/phase3b/16-protection.png" alt="NaiWa Phone · 支付保护说明"></a>
+      <figcaption><b><span>16</span>支付保护说明</b>点盾牌查看保护范围。此处展示生效策略，桌面协议没有实时支付页标志。</figcaption>
+    </figure>
+  </div>
+  <div class="grid pair">
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/22-approval.png" aria-label="打开原图 · 单次审批"><img loading="lazy" src="screenshots/phase3b/22-approval.png" alt="NaiWa Phone · 单次审批"></a>
+      <figcaption><b><span>22</span>单次审批</b>核对设备、应用和目标。按住看画面时，背景仍不可操作。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/23-confirm.png" aria-label="打开原图 · 确认允许一次"><img loading="lazy" src="screenshots/phase3b/23-confirm.png" alt="NaiWa Phone · 确认允许一次"></a>
+      <figcaption><b><span>23</span>确认允许一次</b>第一次复核后才出现确认按钮。下一条请求需要重新复核。</figcaption>
+    </figure>
+  </div>
+</section>
+<section id="guide">
+  <h2>四档新手引导</h2>
+  <p>在工作台上直接标出下一步。原版奶蛙插画按当前场景加载，关闭教程即卸载插画画布。下方另附首次进入、两种 Muse 接入方式和接管定位。</p>
+  <div class="grid ">
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/25-mirror.png" aria-label="打开原图 · 免费投屏"><img loading="lazy" src="screenshots/phase3b/25-mirror.png" alt="NaiWa Phone · 免费投屏"></a>
+      <figcaption><b><span>25</span>免费投屏</b>USB 免装或 Android 无线扫码。指针指向设备刷新入口。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/26-local.png" aria-label="打开原图 · 本机 AI"><img loading="lazy" src="screenshots/phase3b/26-local.png" alt="NaiWa Phone · 本机 AI"></a>
+      <figcaption><b><span>26</span>本机 AI</b>从一句话接入，到 PowerShell 命令和标准 JSON 配置。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/27-cloud.png" aria-label="打开原图 · 云端 Agent"><img loading="lazy" src="screenshots/phase3b/27-cloud.png" alt="NaiWa Phone · 云端 Agent"></a>
+      <figcaption><b><span>27</span>云端 Agent</b>通过 MuseLink 派单给本机 Agent，可切换到云端直连。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/28-dev.png" aria-label="打开原图 · 开发者"><img loading="lazy" src="screenshots/phase3b/28-dev.png" alt="NaiWa Phone · 开发者"></a>
+      <figcaption><b><span>28</span>开发者</b>从命令行启动，核对两种 MCP 传输和 15 个默认工具。</figcaption>
+    </figure>
+  </div>
+</section>
+<details>
+  <summary>欢迎页、Muse 直连、接管定位与深色引导</summary>
+  <p>四种补充状态，均可从工作台的帮助或偏好设置进入。</p>
+  <div class="grid ">
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/17-welcome.png" aria-label="打开原图 · 首次打开"><img loading="lazy" src="screenshots/phase3b/17-welcome.png" alt="NaiWa Phone · 首次打开"></a>
+      <figcaption><b><span>17</span>首次打开</b>欢迎页保留原版奶蛙插画。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/29-direct.png" aria-label="打开原图 · Muse 直连"><img loading="lazy" src="screenshots/phase3b/29-direct.png" alt="NaiWa Phone · Muse 直连"></a>
+      <figcaption><b><span>29</span>Muse 直连</b>明确云端入口和独立凭据的使用范围。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/30-tour.png" aria-label="打开原图 · 接管引导"><img loading="lazy" src="screenshots/phase3b/30-tour.png" alt="NaiWa Phone · 接管引导"></a>
+      <figcaption><b><span>30</span>接管引导</b>点击说明，定位工作台里的 F8 提示。</figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/31-dark-guide.png" aria-label="打开原图 · 深色引导"><img loading="lazy" src="screenshots/phase3b/31-dark-guide.png" alt="NaiWa Phone · 深色引导"></a>
+      <figcaption><b><span>31</span>深色引导</b>从偏好设置重开教程。</figcaption>
+    </figure>
+  </div>
+</details>
+<section id="checks">
+  <h2>验证记录</h2>
+  <p>截图 12 至 31 来自桌面生产包和本地离线演示。Studio 视口为 1320 × 852，Compact 为 432 × 722。另在 900 × 600 下检查引导定位。演示数据不代表实体手机、网络或真实支付环境的性能。</p>
+  <dl>
+    <div><dt>空间弹簧</dt><dd>位移、按压和尺寸变化使用 Motion，刚度 720、阻尼 44、质量 1。分段选中块共享布局，胶囊保持同一节点。切换时可直接改变目标，无需等待上一段结束。</dd></div>
+    <div><dt>效果弹簧</dt><dd>透明度和颜色使用临界阻尼，刚度 1225、阻尼 70、质量 1，起始速度为零。按钮和文字颜色采用同一物理曲线采样，避免明暗过冲。</dd></div>
+    <div><dt>玻璃与视频隔离</dt><dd>仅 Studio 画面外的浮动工具使用背景模糊。Compact 以表面色、细边缘高光模拟材质，视频上方没有 <code>backdrop-filter</code>。审批、保护详情和正文面板均为实底。</dd></div>
+    <div><dt>原生窗口</dt><dd>Windows WebView2 离线演示，1080 × 1920 视频源，系统缩放 150%。预热后各采样约 5 秒，Compact 为 59.98 fps，Studio 四设备协作为 59.93 fps。两个样本的传输丢帧、替换、重同步和未释放帧均为 0。</dd></div>
+    <div><dt>窗口切换</dt><dd>展开 Studio 的前 12 帧均有实底覆盖。切换窗口模式、引导和审批时沿用原视频画布与胶囊节点，主画面只订阅一次。独立副窗最小化、恢复和关闭时，主屏视频流保持不变。</dd></div>
+    <div><dt>减少动态效果</dt><dd>运行中切换 <code>prefers-reduced-motion</code> 后，切换 Muse 通道、展开保护说明时活动动画数为 0。静默稳定后和模拟最小化时也为 0。最小化释放视频缓冲，恢复后重新出帧。关闭引导后插画画布尺寸归零并移出页面。</dd></div>
+    <div><dt>权限边界</dt><dd>按 F8 中断复核，演示中仅当前设备交还机主，没有提交审批决定或向手机发送操作。盾牌内显示支付黑屏保护策略。现有桌面接口未提供支付页实时标志，无法据此自动提示正在黑屏。黑屏只针对 Agent，机主画面和手动输入保留。</dd></div>
+  </dl>
+</section>
+<details>
+  <summary>Phase 3B 原始截图 · 11 张</summary>
+  <p>保留原图和原文件名，可逐项查看之前的界面与插画比例。</p>
+  <div class="grid ">
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/01-light.png" aria-label="打开原图 · 浅色工作台"><img loading="lazy" src="screenshots/phase3b/01-light.png" alt="NaiWa Phone · 浅色工作台"></a>
+      <figcaption><b><span>01</span>浅色工作台</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/02-graphite.png" aria-label="打开原图 · 深色协作"><img loading="lazy" src="screenshots/phase3b/02-graphite.png" alt="NaiWa Phone · 深色协作"></a>
+      <figcaption><b><span>02</span>深色协作</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/03-welcome.png" aria-label="打开原图 · 欢迎页"><img loading="lazy" src="screenshots/phase3b/03-welcome.png" alt="NaiWa Phone · 欢迎页"></a>
+      <figcaption><b><span>03</span>欢迎页</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/04-mirror.png" aria-label="打开原图 · 免费投屏"><img loading="lazy" src="screenshots/phase3b/04-mirror.png" alt="NaiWa Phone · 免费投屏"></a>
+      <figcaption><b><span>04</span>免费投屏</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/05-local.png" aria-label="打开原图 · 本机 AI"><img loading="lazy" src="screenshots/phase3b/05-local.png" alt="NaiWa Phone · 本机 AI"></a>
+      <figcaption><b><span>05</span>本机 AI</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/06-cloud.png" aria-label="打开原图 · 云端 Agent"><img loading="lazy" src="screenshots/phase3b/06-cloud.png" alt="NaiWa Phone · 云端 Agent"></a>
+      <figcaption><b><span>06</span>云端 Agent</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/07-dev.png" aria-label="打开原图 · 开发者"><img loading="lazy" src="screenshots/phase3b/07-dev.png" alt="NaiWa Phone · 开发者"></a>
+      <figcaption><b><span>07</span>开发者</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/08-compact.png" aria-label="打开原图 · 悬浮机身"><img loading="lazy" src="screenshots/phase3b/08-compact.png" alt="NaiWa Phone · 悬浮机身"></a>
+      <figcaption><b><span>08</span>悬浮机身</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/09-direct.png" aria-label="打开原图 · Muse 直连"><img loading="lazy" src="screenshots/phase3b/09-direct.png" alt="NaiWa Phone · Muse 直连"></a>
+      <figcaption><b><span>09</span>Muse 直连</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/10-handoff.png" aria-label="打开原图 · 接管指引"><img loading="lazy" src="screenshots/phase3b/10-handoff.png" alt="NaiWa Phone · 接管指引"></a>
+      <figcaption><b><span>10</span>接管指引</b></figcaption>
+    </figure>
+    <figure>
+      <a target="_blank" rel="noopener" href="screenshots/phase3b/11-graphite-note.png" aria-label="打开原图 · 深色教程"><img loading="lazy" src="screenshots/phase3b/11-graphite-note.png" alt="NaiWa Phone · 深色教程"></a>
+      <figcaption><b><span>11</span>深色教程</b></figcaption>
+    </figure>
+  </div>
+</details>
+</main>
+<footer><a href="screenshots/phase3b/SHA256SUMS.sha256">31 张截图的 SHA-256 校验值</a><a href="../brand/SCENES.md">奶蛙插画来源</a><a href="MUSE.md">Muse 接入说明</a></footer>
+</body>
+</html>

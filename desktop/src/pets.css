@@ -1,0 +1,118 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The compact shelf is entirely outside the interactive video. */
+.pet-dock{
+  position:absolute;left:50%;top:calc(100% + 12px);transform:translateX(-50%);
+  width:max-content;max-width:calc(100% + 40px);height:44px;display:flex;align-items:center;
+  gap:8px;padding:4px 6px 4px 12px;border-radius:24px;background:var(--material);
+  box-shadow:var(--float)
+}
+.pet-dock.collapsed{height:36px;top:calc(100% + 16px);padding:4px;gap:4px}
+/* Keep the demo shortcuts in the reserved strip, clear of the live screen. */
+.compact .pet-dock.collapsed{opacity:0;transition:opacity var(--effect-motion)}
+.compact .pet-dock.collapsed:is(:hover,:focus-within){opacity:1}
+.compact:has(.capsule-dialog) .pet-dock{visibility:hidden}
+.compact:has(.capsule-dialog) .pet-dock *{animation:none}
+.quick-label,.child-caption{display:flex;align-items:center;gap:8px;color:var(--mint)}
+.pet-dock.child-caption{padding:4px 12px}
+.pet-dock .icon-btn{color:var(--body);width:28px;height:28px;border-radius:50%}
+.studio-link{height:28px;width:32px;border-radius:16px;flex-shrink:0;color:var(--fg);background:var(--selected)}
+.studio-link:hover:not(:disabled){background:var(--line)}
+.compact .pet-label{display:none}
+.pet-row,.pet{display:flex;align-items:center;white-space:nowrap;min-width:0}
+.pet-row{height:100%;gap:12px;--size:44px}
+.pet{gap:8px;position:relative}
+.pet-label{display:block;line-height:1.4;text-align:left;font-size:11px;min-width:32px}
+.pet-label b{display:block;font-weight:600}
+.pet-label small{font-size:10px;color:var(--mint)}
+.resting .pet-label small,.done .pet-label small{color:var(--muted)}
+.approval_pending .pet-label small,.denied .pet-label small{color:var(--amber)}
+.error .pet-label small{color:var(--danger)}
+.handoff .pet-label small{color:var(--blue)}
+.pet-row[data-count="4"]{--size:40px;gap:8px}
+.pet-row[data-count="4"] .pet{gap:4px}
+.naiwa {
+  --light:#c2d8ff;
+  --signal:#a7d9ff;
+  position:relative;
+  width:var(--size);
+  height:var(--size);
+  isolation:isolate;
+}
+.naiwa.dragon{--light:#d6b2ff}
+.naiwa.clawd{--light:#ff9263}
+.naiwa.whale{--light:#60dfff}
+.naiwa.cat{--light:#ed9dff}
+.pet .naiwa{margin-top:-4px}
+/* The original dragon portrait already has wings and horns. A second
+   silhouette and pearl edge at shelf scale obscure the gaps between them. */
+.pet-row .dragon :is(.silhouette,.dragon-pearl,.pet-flourish){display:none}
+.pet-row .dragon .pet-figure{inset:4%;width:92%;height:92%}
+.pet-row .dragon .pet-signal{right:-6%;bottom:-4%}
+.naiwa.muse .pet-guest{color:#d7c7ff;background:#342c4d;border-color:#ab92d7}
+.silhouette{overflow:visible;position:absolute;inset:0;width:100%;height:100%;transform-origin:50% 88%}
+.pet-figure,.dragon-pearl,.pet-guest,.pet-confetti,.pet-flourish {
+  width:100%;height:100%;position:absolute;inset:0;display:block;
+}
+/* Composite the transparent portrait directly. Flattening its SVG with it first
+   softens tiny details at fractional positions, especially on a 3x display. */
+.pet-figure,.dragon-pearl{object-fit:contain;pointer-events:none;transform-origin:50% 88%}
+
+.pet-guest{display:grid;place-items:center;background:#304663;border:1px solid #90acc8;border-radius:50%;color:#ebf8ff}
+.naiwa.agent .pet-guest{background:#2d4441;border-color:#8cc3b3}
+.pet-family{display:flex;justify-content:space-evenly;margin:8px 0;gap:4px;--size:clamp(30px,17cqw,60px)}
+.pet-family>div{display:grid;place-items:center;gap:4px}
+.pet-family small{font-size:11px;color:var(--muted)}
+.pose-approval_pending,.pose-denied{--signal:var(--amber)}
+.pose-handoff{--signal:#c1c3ff}
+.pose-done{--signal:#6ff4b1}
+.pose-error{--signal:#ff8d82}
+.pet-signal{width:37%;height:37%;position:absolute;right:-4%;bottom:-5%;color:var(--signal)}
+.pet-flourish,.pet-confetti{overflow:visible;color:var(--light);pointer-events:none}
+.pet-confetti{color:#fff3ad}
+.pet-flourish{opacity:0}
+.pose-working.dragon :is(.pet-figure,.dragon-pearl,.silhouette){animation:dragon-lift 2.1s ease-in-out infinite}
+.pose-working.clawd .pet-figure{animation:clawd-tick 2.6s ease-in-out infinite}
+.pose-working.whale :is(.pet-figure,.silhouette){animation:whale-drift 3.3s ease-in-out infinite}
+.pose-working.cat .pet-figure{animation:cat-tilt 3s ease-in-out infinite}
+.pose-working .pet-flourish{animation:pet-wisp 3.3s ease-out infinite}
+.clawd .pet-flourish{animation-delay:.5s}
+.whale .pet-flourish{animation-delay:1s}
+.cat .pet-flourish{animation-delay:1.6s}
+.pose-working .quill{animation:write 1.9s ease-in-out infinite}
+.pose-approval_pending .bell{transform-origin:12px 6px;animation:ring .85s ease-in-out 3}
+.pose-approval_pending :is(.pet-figure,.dragon-pearl,.silhouette){animation:attention 1.35s ease-out 2}
+.pose-done :is(.pet-figure,.dragon-pearl,.silhouette){animation:cheer .85s ease-out 2}
+.pose-done .pet-confetti{animation:pet-wisp 1.4s ease-out 2}
+.pose-error :is(.pet-figure,.dragon-pearl,.silhouette){animation:pet-no .42s ease-in-out 2}
+.pose-handoff :is(.pet-figure,.dragon-pearl,.silhouette){animation:attention 1s ease-out}
+@keyframes dragon-lift{50%{transform:translateY(-2px)}}
+@keyframes clawd-tick{15%,45%{transform:rotate(3deg)}30%{transform:rotate(-3deg)}}
+@keyframes whale-drift{33%{transform:translate(-.7px,-1px) rotate(-3deg)}67%{transform:translate(.7px,-2px) rotate(2deg)}}
+@keyframes cat-tilt{25%,40%{transform:rotate(-5deg)}65%{transform:rotate(1deg)}}
+@keyframes pet-wisp{0%,65%,100%{transform:translateY(0);opacity:0}20%,38%{transform:translateY(-2px);opacity:1}60%{transform:translateY(-4px);opacity:0}}
+@keyframes write{25%,55%{transform:translate(1px,-1px)}40%{transform:translate(-1px,0)}}
+@keyframes ring{22%,62%{transform:rotate(18deg)}42%,80%{transform:rotate(-16deg)}}
+@keyframes attention{35%{transform:translateY(-2px) rotate(-5deg)}}
+@keyframes cheer{35%{transform:translateY(-4px) rotate(4deg)}70%{transform:translateY(-1px) rotate(-2deg)}}
+@keyframes pet-no{25%,75%{transform:translateX(2px)}50%{transform:translateX(-2px)}}
+
+@container(max-width:430px){
+  .compact .pet-row[data-count="4"]{--size:44px;gap:16px}
+  .compact .pet-row[data-count="4"] .pet-label{display:none}
+}
+@container(max-width:364px){
+  .pet-row[data-count="4"] .pet-label,.compact .pet-row[data-count="3"] .pet-label,.compact .resting .pet-label{display:none}
+  .pet-row[data-count="4"],.compact .pet-row[data-count="4"],.pet-row.resting{--size:min(44px,calc(25cqw - 33px));gap:12px}
+}
+@container(max-width:292px){
+  .pet-row[data-count="3"] .pet-label,.pet-row.resting .pet-label,.compact .pet-row[data-count="2"] .pet-label{display:none}
+  .pet-row[data-count="4"],.compact .pet-row[data-count="4"],.pet-row.resting{--size:calc(25cqw - 31px);gap:8px}
+  .pet-row[data-count="3"]{--size:calc(33cqw - 42px)}
+  .pet-dock{gap:4px;padding-inline:8px}
+  .quick-label{gap:4px}
+}
+@container(max-width:230px){
+  .pet-row[data-count="2"] .pet-label{display:none}
+  .studio .pet-dock{max-width:340px}
+  .studio .pet-row{--size:36px}
+}

@@ -1,0 +1,60 @@
+# Releasing NaiWa Phone 0.3.0 for Windows x64
+
+The ZIP and the installer share one payload. The Tauri host resolves the embedded interpreter, app and USB files relative to the executable. A normal launch waits for the user to discover devices and open a screen. `--demo` starts the existing four-device demo. A source launch via `desktop/launch.ps1` still defaults to that demo.
+
+## User installation
+
+Use a current Windows x64 system with [Microsoft Edge WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) and .NET Framework 4.8 for setup. Install the official Evergreen Runtime first if it is missing. Some phones require the manufacturer's USB driver.
+
+- The installer asks before writing to `%LOCALAPPDATA%\Programs\NaiWa Phone`. It creates a Start menu shortcut and a per-user uninstall entry. It does not request elevation or modify PATH. Exit NaiWa and uninstall an earlier installation before reinstalling. Changed files are retained, so review any remaining folder yourself before trying again.
+- The portable ZIP needs a new local folder. Keep the tree together. The app stores its private user state separately. The release does not contain a paired device, an ADB identity or an agent configuration.
+- The signed Companion, when available, ships alongside the packages and inside `app/`. A locally selected package in `%LOCALAPPDATA%` has priority. The [Companion guide](COMPANION.md) covers fingerprint verification, installation and signature continuity. The APK signature does not sign the Windows executables. The Windows build has no Authenticode identity.
+
+## Reproduce a build
+
+Use PowerShell 7.2 or newer, Windows x64, CPython 3.13, Node 24.15.0, JDK 21 and Rust 1.100.0 with its Windows linker and resource compiler. CI uses MSVC. The GNU toolchain needs its matching MinGW utilities. The installer uses Roslyn from PowerShell and framework reference assemblies already present on Windows. No global installer SDK is required.
+
+In an isolated build environment, start at the repository root. The test requirements lock targets CPython 3.13 on Windows x64. Keep the build environment outside the source tree or under `dist/`.
+
+```powershell
+python -m pip install --only-binary=:all: --require-hashes -r tools/ci-requirements.txt
+npm.cmd --prefix desktop ci --ignore-scripts
+python -c "from companion.release_sign import _apksig; _apksig(None, fetch=True)"
+python -B -m pytest -q
+python -m ruff check .
+npm.cmd --prefix desktop run typecheck
+npm.cmd --prefix desktop test
+python tools/build_windows.py
+cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml -- --test-threads=1
+```
+
+Build in a clean checkout from reviewed sources. `tools/build_windows.py` builds the frontend, remaps absolute Cargo and source paths, and enables deterministic linker timestamps. Its outputs are in `desktop/src-tauri/target/release/`. GNU also requires the verified WebView2 loader beside the EXE. The default Tauri bundle setting stays disabled.
+
+Start with a fresh `dist/phase3c/release` directory or allow the tools to create it. Run the signing step alone with the three signing variables from [the signing guide](COMPANION.md). Omit all three on an unsigned build. Keep private values out of command history and remove them from the environment before subsequent steps.
+
+```powershell
+python companion/release_sign.py --output-dir dist/phase3c/release
+```
+
+```powershell
+python tools/windows_release.py --fetch
+$target = ((rustc -vV | Select-String '^host: ').Line -split ' ')[1]
+python tools/audit_release.py --bundle --rust-target $target --release-dir dist/phase3c/release
+python tools/smoke_windows.py --release-dir dist/phase3c/release
+```
+
+The packager reads the existing reviewed unsigned APK only for signing. It never copies that APK into Windows packages. It accepts only a complete, independently verified APK and fingerprint pair in the output directory. No credentials means both Android downloads are omitted. Partial credentials, a mismatched certificate, modified payload, old output or missing notice fail the build. To reuse a separately cached apksig JAR, pass `--apksig` to signing, packaging and audit.
+
+### Inputs and verification
+
+- [Runtime lock](../tools/windows_runtime.json) pins each URL, size, version, license and SHA-256. The cache is `dist/phase3c/cache/`. Only missing files are fetched with `--fetch`. Omit that flag for an offline package build after populating the cache. Mismatches stop the build. Trusted sources include the [CPython release](https://www.python.org/downloads/release/python-31316/), [Platform Tools manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/g/Google/PlatformTools/36.0.2/Google.PlatformTools.installer.yaml), [official scrcpy assets](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) and PyPI wheel metadata.
+- [Desktop inventory](../tools/desktop_licenses.json) locks both Cargo graphs and frontend licenses. Re-review the sources, notices, checksums and inventory together when updating dependencies. See [third-party terms](../THIRD-PARTY-NOTICES.md). The offline gate compares the bytes of upstream members including public credits and build metadata. It scans first-party material for local paths, email addresses, credentials and Android identifiers. It checks the Android tool catalog, code patterns, claims, both skill copies and the desktop protocol. Static checks complement manual review.
+- The portable payload includes `CONTENTS.sha256`. The top-level `SHA256SUMS.txt` covers every download except the checksum file itself. Audit reconstructs the entire ZIP, recompiles the installer with the same toolchain and checks its embedded archive. Reproduction assumes identical build tools, dependency locks and input EXE. No cross-compiler byte identity is assumed.
+- The smoke test checks both file sets and cold-starts each host without arguments from an unrelated directory, with system Python and ADB absent from PATH. It checks the visible window, child arguments, private WebView2 profile and graceful shutdown. Installer `--extract` runs the same checked extraction without creating a shortcut or modifying the registry. Run interactive installation and removal on a disposable Windows account before final publication.
+- For the README media, `node tools/release_media.mjs <chromium-executable> --check` renders local, hash-checked Phase 3B frames and compares the outputs. Font rasterization can vary with Windows and browser versions.
+
+## GitHub review
+
+[CI](../.github/workflows/ci.yml) runs without signing secrets on pull requests, branch pushes and calls from [Release](../.github/workflows/release.yml). A matching tag such as `v0.3.0` runs CI before packaging. Configure `NAIWA_APK_KEYSTORE_B64`, `NAIWA_APK_PASSWORD` and `NAIWA_APK_CERT_SHA256` only for releases with an established identity. Protect release tags. The signing step alone receives those values.
+
+The build uploads the verified downloads as an Actions artifact. A separate job has permission to create a **draft** GitHub release. Review the checksums, certificate fingerprint, permissions and hardware results before publishing the draft manually. Never stage the cache, runtime directory, signed files or a signing identity.

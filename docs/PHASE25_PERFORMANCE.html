@@ -1,0 +1,218 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>NaiWa Phone · 资源与响应对照</title>
+<style>
+:root{color-scheme:dark;--bg:#141517;--ink:#f2f4f6;--body:#d7dade;--muted:#a6abb3;--line:#ffffff17;
+ --before:#929cac;--current:#a5dfcc;--paper:#1c1e21;background:var(--bg);color:var(--ink);
+ font:14px/1.55 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,fieldset,figure{margin:0}
+body{max-width:1144px;margin:auto;padding:0 24px 32px}
+header,footer,.meta,.legend,.metric{display:flex;align-items:center;gap:16px}
+header{padding:20px 0 16px;color:var(--body);border-bottom:1px solid var(--line)}
+header img{border-radius:8px}
+header strong{font-size:16px;font-weight:600;letter-spacing:-.25px}
+header span{color:var(--muted)}
+a,summary{color:inherit;cursor:pointer;text-decoration:none}
+a:hover,summary:hover{color:var(--current)}
+a:focus-visible,summary:focus-visible,.metric input:focus-visible+label,.scroller:focus-visible{outline:2px solid var(--current);outline-offset:2px}
+header a,footer a{margin-left:auto;color:var(--current)}
+section{padding:24px 0;border-bottom:1px solid var(--line);break-inside:avoid}
+h1,h2{font-size:22px;line-height:1.4;font-weight:600;letter-spacing:-.4px}
+h2{font-size:19px}
+h1 span,h2 span{color:var(--current);font-size:13px;margin-right:12px;font-weight:500}
+p,footer,summary{color:var(--muted);max-width:74em}
+p{margin:8px 0 16px}
+p:last-child{margin-bottom:0}
+footer{font-size:13px;max-width:none;padding-top:16px}
+fieldset{padding:0;border:0;min-width:0}
+.meta{justify-content:space-between;flex-wrap:wrap;margin:16px 0 12px;gap:8px 16px}
+.legend{font-size:12px;color:var(--body)}
+.legend span:before{content:"";display:inline-block;width:8px;height:8px;background:var(--before);border-radius:50%;margin-right:6px}
+.legend span+span:before{background:var(--current)}
+.metric{padding:4px;border-radius:12px;background:#090b0c;gap:0;position:relative}
+.metric input{margin:0;position:absolute;width:1px;height:1px;opacity:0}
+.metric label{display:block;text-align:center;padding:6px 12px;color:var(--muted);border-radius:8px;font-size:13px;cursor:pointer}
+.metric label:hover{color:var(--ink)}
+.metric input:checked+label{color:var(--ink);background:#303338;box-shadow:inset 0 1px #ffffff17}
+.panel{background:var(--paper);border-radius:16px;padding:16px 20px 20px;box-shadow:inset 0 1px #ffffff0e;display:none}
+.panel h3{font-weight:500;font-size:14px;color:var(--body);margin-bottom:8px}
+.panel p{font-size:12px;color:var(--muted);margin-bottom:0}
+.plot{display:grid;grid-template-columns:80px minmax(0,1fr) 80px 104px;gap:12px 16px;align-items:center;text-align:right}
+.plot .state,.plot .scale{text-align:left}
+.scale,.top{font-size:12px;color:var(--muted)}
+.scale{display:flex;justify-content:space-between}
+.state{font-weight:500}
+.axis{position:relative;height:48px;display:grid;grid-template-rows:repeat(2,1fr);align-items:center}
+.axis .tick{position:absolute;top:0;bottom:0;left:var(--x);width:1px;background:var(--line)}
+.track{position:relative;height:8px;color:var(--before)}
+.track.now{color:var(--current)}
+.track i{height:100%;display:block;border-radius:2px;width:var(--median);background:currentColor}
+.track span{position:absolute;left:var(--x);top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border-radius:50%;background:var(--paper);border:2px solid currentColor}
+.readings{display:grid;gap:4px;font-size:14px;color:var(--body)}
+.readings strong{font-weight:600;color:var(--current)}
+.change{font-size:15px;font-weight:500}
+details{margin-top:16px}
+summary{width:fit-content;font-size:13px;color:var(--current)}
+.scroller{overflow:auto;min-width:0;margin-top:12px}
+table{border-collapse:collapse;text-align:right;font-size:13px;color:var(--body);width:100%;white-space:nowrap}
+th{font-weight:500;color:var(--ink)}
+td,th{padding:8px 12px;border-bottom:1px solid var(--line)}
+thead th{color:var(--muted);font-size:12px}
+tr>*:first-child{text-align:left;padding-left:0}
+tr>*:last-child{padding-right:4px}
+tr:last-child td,tr:last-child th[scope=row]{border-bottom:0}
+td em{font-style:normal;color:var(--current)}
+td span{color:var(--muted);padding:0 8px}
+.note{font-size:13px}
+@media(max-width:790px){
+ header span{display:none}
+ .plot{grid-template-columns:56px minmax(0,1fr) 64px 80px;gap:8px 12px}
+ .panel{padding:12px 16px}
+}
+@media(max-width:570px){
+ body{padding-inline:12px}
+ h1{font-size:19px}h2{font-size:17px}
+ header{gap:8px}header strong{font-size:14px}header a,footer{font-size:12px}
+ .meta{gap:12px}
+ .metric{display:grid;grid-template-columns:repeat(4,1fr);width:100%}
+ .metric label{padding:8px 0;font-size:12px}
+ .plot{grid-template-columns:44px minmax(0,1fr) 56px;gap:8px}
+ .plot .change,.plot .delta{display:none}
+ .scale span:nth-child(even){visibility:hidden}
+ .state,.readings{font-size:12px}
+ .panel{padding:12px}
+ .track span{width:7px;height:7px}
+ th,td{padding:8px}
+ .scroller{scrollbar-width:thin}tr>*:first-child{position:sticky;left:0;background:var(--bg);padding-right:12px}
+}
+@media print{
+ :root{--bg:white;--paper:white;--ink:#17181a;--muted:#323638;--body:#242628;--line:#14151722;--current:#156655;--before:#6a7280;color-scheme:light}
+ .metric,header a,footer a{display:none}
+ .panel{display:block!important;break-inside:avoid;border:1px solid var(--line);margin-bottom:16px}
+ .scroller{overflow:visible}table{white-space:normal}body{print-color-adjust:exact;font-size:12px}
+}
+
+fieldset:has(#uss:checked) .uss{display:block}
+fieldset:has(#rss:checked) .rss{display:block}
+fieldset:has(#commit:checked) .commit{display:block}
+fieldset:has(#cpu:checked) .cpu{display:block}
+</style>
+</head>
+<body id="top">
+<header><img src="../brand/pc_logo.png" width="32" height="32" alt=""><strong>NaiWa Phone</strong><span>Phase 2.5 · 离线测量</span><a href="PHASE25_GALLERY.html">验收图册 ↗</a></header>
+<main>
+<section>
+<h1><span>01</span>窗口驻留与 CPU</h1>
+<p>同一台 Windows 电脑上的 NaiWa 改动前后对照。使用合成设备、独立 WebView2 配置和 Release 窗口。每种状态预热 30 秒，再采样 30 秒。</p>
+<fieldset aria-label="切换资源指标">
+<div class="meta">
+<div class="metric"><input type="radio" id="uss" name="metric" checked><label for="uss">私有驻留</label>
+<input type="radio" id="rss" name="metric"><label for="rss">总工作集</label>
+<input type="radio" id="commit" name="metric"><label for="commit">私有提交</label>
+<input type="radio" id="cpu" name="metric"><label for="cpu">CPU</label>
+</div>
+<div class="legend"><span>改前</span><span>本轮</span>圆点为各轮均值，条长为中位数</div>
+</div>
+<figure class="panel uss"><h3>私有工作集 · MiB</h3>
+<div class="plot"><span class="top state">状态</span><div class="scale"><span>0</span><span>60</span><span>120</span><span>180</span><span>240</span></div><span class="top">中位数</span><span class="top delta">相对变化</span>
+<div class="state">前台</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:38.581%"><i></i><span title="改前 · 第 1 轮　84.13 MiB" style="--x:35.054%"></span><span title="改前 · 第 2 轮　83.57 MiB" style="--x:34.821%"></span><span title="改前 · 第 3 轮　73.30 MiB" style="--x:30.542%"></span><span title="改前 · 第 4 轮　101.06 MiB" style="--x:42.108%"></span><span title="改前 · 第 5 轮　205.83 MiB" style="--x:85.763%"></span><span title="改前 · 第 6 轮　104.92 MiB" style="--x:43.717%"></span></div><div class="track now" style="--median:56.967%"><i></i><span title="本轮 · 第 1 轮　185.12 MiB" style="--x:77.133%"></span><span title="本轮 · 第 2 轮　207.12 MiB" style="--x:86.300%"></span><span title="本轮 · 第 3 轮　92.52 MiB" style="--x:38.550%"></span><span title="本轮 · 第 4 轮　180.92 MiB" style="--x:75.383%"></span><span title="本轮 · 第 5 轮　88.71 MiB" style="--x:36.962%"></span><span title="本轮 · 第 6 轮　80.29 MiB" style="--x:33.454%"></span></div></div><div class="readings"><span>92.59</span><strong>136.72</strong></div><div class="change">+47.7%</div>
+<div class="state">最小化</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:26.775%"><i></i><span title="改前 · 第 1 轮　84.21 MiB" style="--x:35.087%"></span><span title="改前 · 第 2 轮　81.31 MiB" style="--x:33.879%"></span><span title="改前 · 第 3 轮　51.39 MiB" style="--x:21.413%"></span><span title="改前 · 第 4 轮　31.52 MiB" style="--x:13.133%"></span><span title="改前 · 第 5 轮　62.83 MiB" style="--x:26.179%"></span><span title="改前 · 第 6 轮　65.69 MiB" style="--x:27.371%"></span></div><div class="track now" style="--median:10.792%"><i></i><span title="本轮 · 第 1 轮　43.59 MiB" style="--x:18.163%"></span><span title="本轮 · 第 2 轮　43.84 MiB" style="--x:18.267%"></span><span title="本轮 · 第 3 轮　14.39 MiB" style="--x:5.996%"></span><span title="本轮 · 第 4 轮　37.41 MiB" style="--x:15.587%"></span><span title="本轮 · 第 5 轮　8.14 MiB" style="--x:3.392%"></span><span title="本轮 · 第 6 轮　12.23 MiB" style="--x:5.096%"></span></div></div><div class="readings"><span>64.26</span><strong>25.90</strong></div><div class="change">-59.7%</div>
+<div class="state">恢复</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:29.181%"><i></i><span title="改前 · 第 1 轮　90.39 MiB" style="--x:37.663%"></span><span title="改前 · 第 2 轮　58.63 MiB" style="--x:24.429%"></span><span title="改前 · 第 3 轮　85.36 MiB" style="--x:35.567%"></span><span title="改前 · 第 4 轮　71.28 MiB" style="--x:29.700%"></span><span title="改前 · 第 5 轮　68.08 MiB" style="--x:28.367%"></span><span title="改前 · 第 6 轮　68.79 MiB" style="--x:28.663%"></span></div><div class="track now" style="--median:34.473%"><i></i><span title="本轮 · 第 1 轮　98.72 MiB" style="--x:41.133%"></span><span title="本轮 · 第 2 轮　72.74 MiB" style="--x:30.308%"></span><span title="本轮 · 第 3 轮　92.73 MiB" style="--x:38.638%"></span><span title="本轮 · 第 4 轮　111.80 MiB" style="--x:46.583%"></span><span title="本轮 · 第 5 轮　60.97 MiB" style="--x:25.404%"></span><span title="本轮 · 第 6 轮　66.79 MiB" style="--x:27.829%"></span></div></div><div class="readings"><span>70.03</span><strong>82.73</strong></div><div class="change">+18.1%</div>
+</div><p>单进程独占的驻留页，按进程组相加。</p></figure>
+<figure class="panel rss"><h3>工作集之和 · MiB</h3>
+<div class="plot"><span class="top state">状态</span><div class="scale"><span>0</span><span>160</span><span>320</span><span>480</span><span>640</span></div><span class="top">中位数</span><span class="top delta">相对变化</span>
+<div class="state">前台</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:53.520%"><i></i><span title="改前 · 第 1 轮　312.21 MiB" style="--x:48.783%"></span><span title="改前 · 第 2 轮　320.78 MiB" style="--x:50.122%"></span><span title="改前 · 第 3 轮　339.58 MiB" style="--x:53.059%"></span><span title="改前 · 第 4 轮　453.05 MiB" style="--x:70.789%"></span><span title="改前 · 第 5 轮　614.32 MiB" style="--x:95.988%"></span><span title="改前 · 第 6 轮　345.47 MiB" style="--x:53.980%"></span></div><div class="track now" style="--median:83.217%"><i></i><span title="本轮 · 第 1 轮　580.05 MiB" style="--x:90.633%"></span><span title="本轮 · 第 2 轮　605.16 MiB" style="--x:94.556%"></span><span title="本轮 · 第 3 轮　485.13 MiB" style="--x:75.802%"></span><span title="本轮 · 第 4 轮　587.12 MiB" style="--x:91.737%"></span><span title="本轮 · 第 5 轮　424.29 MiB" style="--x:66.295%"></span><span title="本轮 · 第 6 轮　279.82 MiB" style="--x:43.722%"></span></div></div><div class="readings"><span>342.52</span><strong>532.59</strong></div><div class="change">+55.5%</div>
+<div class="state">最小化</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:49.264%"><i></i><span title="改前 · 第 1 轮　340.03 MiB" style="--x:53.130%"></span><span title="改前 · 第 2 轮　344.85 MiB" style="--x:53.883%"></span><span title="改前 · 第 3 轮　320.78 MiB" style="--x:50.122%"></span><span title="改前 · 第 4 轮　259.44 MiB" style="--x:40.538%"></span><span title="改前 · 第 5 轮　309.80 MiB" style="--x:48.406%"></span><span title="改前 · 第 6 轮　295.28 MiB" style="--x:46.137%"></span></div><div class="track now" style="--median:16.769%"><i></i><span title="本轮 · 第 1 轮　127.33 MiB" style="--x:19.895%"></span><span title="本轮 · 第 2 轮　129.02 MiB" style="--x:20.159%"></span><span title="本轮 · 第 3 轮　95.17 MiB" style="--x:14.870%"></span><span title="本轮 · 第 4 轮　119.47 MiB" style="--x:18.667%"></span><span title="本轮 · 第 5 轮　59.28 MiB" style="--x:9.262%"></span><span title="本轮 · 第 6 轮　78.16 MiB" style="--x:12.213%"></span></div></div><div class="readings"><span>315.29</span><strong>107.32</strong></div><div class="change">-66.0%</div>
+<div class="state">恢复</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:41.592%"><i></i><span title="改前 · 第 1 轮　356.68 MiB" style="--x:55.731%"></span><span title="改前 · 第 2 轮　250.71 MiB" style="--x:39.173%"></span><span title="改前 · 第 3 轮　324.74 MiB" style="--x:50.741%"></span><span title="改前 · 第 4 轮　219.76 MiB" style="--x:34.337%"></span><span title="改前 · 第 5 轮　281.67 MiB" style="--x:44.011%"></span><span title="改前 · 第 6 轮　246.59 MiB" style="--x:38.530%"></span></div><div class="track now" style="--median:44.504%"><i></i><span title="本轮 · 第 1 轮　296.56 MiB" style="--x:46.337%"></span><span title="本轮 · 第 2 轮　219.78 MiB" style="--x:34.341%"></span><span title="本轮 · 第 3 轮　308.77 MiB" style="--x:48.245%"></span><span title="本轮 · 第 4 轮　323.57 MiB" style="--x:50.558%"></span><span title="本轮 · 第 5 轮　220.10 MiB" style="--x:34.391%"></span><span title="本轮 · 第 6 轮　273.09 MiB" style="--x:42.670%"></span></div></div><div class="readings"><span>266.19</span><strong>284.82</strong></div><div class="change">+7.0%</div>
+</div><p>逐进程相加，共享页可能重复计算。</p></figure>
+<figure class="panel commit"><h3>私有提交量 · MiB</h3>
+<div class="plot"><span class="top state">状态</span><div class="scale"><span>0</span><span>140</span><span>280</span><span>420</span><span>560</span></div><span class="top">中位数</span><span class="top delta">相对变化</span>
+<div class="state">前台</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:83.692%"><i></i><span title="改前 · 第 1 轮　479.57 MiB" style="--x:85.638%"></span><span title="改前 · 第 2 轮　499.05 MiB" style="--x:89.116%"></span><span title="改前 · 第 3 轮　460.36 MiB" style="--x:82.207%"></span><span title="改前 · 第 4 轮　453.63 MiB" style="--x:81.005%"></span><span title="改前 · 第 5 轮　476.99 MiB" style="--x:85.177%"></span><span title="改前 · 第 6 轮　454.88 MiB" style="--x:81.229%"></span></div><div class="track now" style="--median:79.225%"><i></i><span title="本轮 · 第 1 轮　420.16 MiB" style="--x:75.029%"></span><span title="本轮 · 第 2 轮　481.38 MiB" style="--x:85.961%"></span><span title="本轮 · 第 3 轮　469.48 MiB" style="--x:83.836%"></span><span title="本轮 · 第 4 轮　408.54 MiB" style="--x:72.954%"></span><span title="本轮 · 第 5 轮　411.84 MiB" style="--x:73.543%"></span><span title="本轮 · 第 6 轮　467.16 MiB" style="--x:83.421%"></span></div></div><div class="readings"><span>468.68</span><strong>443.66</strong></div><div class="change">-5.3%</div>
+<div class="state">最小化</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:89.114%"><i></i><span title="改前 · 第 1 轮　507.53 MiB" style="--x:90.630%"></span><span title="改前 · 第 2 轮　526.87 MiB" style="--x:94.084%"></span><span title="改前 · 第 3 轮　490.55 MiB" style="--x:87.598%"></span><span title="改前 · 第 4 轮　481.36 MiB" style="--x:85.957%"></span><span title="改前 · 第 5 轮　509.63 MiB" style="--x:91.005%"></span><span title="改前 · 第 6 轮　482.66 MiB" style="--x:86.189%"></span></div><div class="track now" style="--median:84.679%"><i></i><span title="本轮 · 第 1 轮　409.03 MiB" style="--x:73.041%"></span><span title="本轮 · 第 2 轮　508.91 MiB" style="--x:90.877%"></span><span title="本轮 · 第 3 轮　503.27 MiB" style="--x:89.870%"></span><span title="本轮 · 第 4 轮　445.49 MiB" style="--x:79.552%"></span><span title="本轮 · 第 5 轮　442.44 MiB" style="--x:79.007%"></span><span title="本轮 · 第 6 轮　502.91 MiB" style="--x:89.805%"></span></div></div><div class="readings"><span>499.04</span><strong>474.20</strong></div><div class="change">-5.0%</div>
+<div class="state">恢复</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:82.838%"><i></i><span title="改前 · 第 1 轮　467.70 MiB" style="--x:83.518%"></span><span title="改前 · 第 2 轮　484.84 MiB" style="--x:86.579%"></span><span title="改前 · 第 3 轮　456.08 MiB" style="--x:81.443%"></span><span title="改前 · 第 4 轮　445.74 MiB" style="--x:79.596%"></span><span title="改前 · 第 5 轮　513.04 MiB" style="--x:91.614%"></span><span title="改前 · 第 6 轮　460.09 MiB" style="--x:82.159%"></span></div><div class="track now" style="--median:79.410%"><i></i><span title="本轮 · 第 1 轮　428.37 MiB" style="--x:76.495%"></span><span title="本轮 · 第 2 轮　462.72 MiB" style="--x:82.629%"></span><span title="本轮 · 第 3 轮　461.02 MiB" style="--x:82.325%"></span><span title="本轮 · 第 4 轮　420.23 MiB" style="--x:75.041%"></span><span title="本轮 · 第 5 轮　426.87 MiB" style="--x:76.227%"></span><span title="本轮 · 第 6 轮　467.02 MiB" style="--x:83.396%"></span></div></div><div class="readings"><span>463.89</span><strong>444.69</strong></div><div class="change">-4.1%</div>
+</div><p>部分已提交页面可能没有驻留在物理内存中。</p></figure>
+<figure class="panel cpu"><h3>整机 CPU · %</h3>
+<div class="plot"><span class="top state">状态</span><div class="scale"><span>0.00</span><span>0.60</span><span>1.20</span><span>1.80</span><span>2.40</span></div><span class="top">中位数</span><span class="top delta">相对变化</span>
+<div class="state">前台</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:68.927%"><i></i><span title="改前 · 第 1 轮　1.3697 %" style="--x:57.071%"></span><span title="改前 · 第 2 轮　1.7169 %" style="--x:71.537%"></span><span title="改前 · 第 3 轮　1.6380 %" style="--x:68.250%"></span><span title="改前 · 第 4 轮　1.7172 %" style="--x:71.550%"></span><span title="改前 · 第 5 轮　1.1246 %" style="--x:46.858%"></span><span title="改前 · 第 6 轮　1.6705 %" style="--x:69.604%"></span></div><div class="track now" style="--median:57.010%"><i></i><span title="本轮 · 第 1 轮　0.9570 %" style="--x:39.875%"></span><span title="本轮 · 第 2 轮　0.9525 %" style="--x:39.687%"></span><span title="本轮 · 第 3 轮　1.4227 %" style="--x:59.279%"></span><span title="本轮 · 第 4 轮　1.3138 %" style="--x:54.742%"></span><span title="本轮 · 第 5 轮　1.5432 %" style="--x:64.300%"></span><span title="本轮 · 第 6 轮　1.4723 %" style="--x:61.346%"></span></div></div><div class="readings"><span>1.6542</span><strong>1.3683</strong></div><div class="change">-17.3%</div>
+<div class="state">最小化</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:1.315%"><i></i><span title="改前 · 第 1 轮　0.0241 %" style="--x:1.004%"></span><span title="改前 · 第 2 轮　0.0241 %" style="--x:1.004%"></span><span title="改前 · 第 3 轮　0.0260 %" style="--x:1.083%"></span><span title="改前 · 第 4 轮　0.0463 %" style="--x:1.929%"></span><span title="改前 · 第 5 轮　0.0371 %" style="--x:1.546%"></span><span title="改前 · 第 6 轮　0.0390 %" style="--x:1.625%"></span></div><div class="track now" style="--median:0.542%"><i></i><span title="本轮 · 第 1 轮　0.0111 %" style="--x:0.462%"></span><span title="本轮 · 第 2 轮　0.0056 %" style="--x:0.233%"></span><span title="本轮 · 第 3 轮　0.0223 %" style="--x:0.929%"></span><span title="本轮 · 第 4 轮　0.0149 %" style="--x:0.621%"></span><span title="本轮 · 第 5 轮　0.0130 %" style="--x:0.542%"></span><span title="本轮 · 第 6 轮　0.0130 %" style="--x:0.542%"></span></div></div><div class="readings"><span>0.0316</span><strong>0.0130</strong></div><div class="change">-58.8%</div>
+<div class="state">恢复</div><div class="axis" aria-hidden="true"><i class="tick" style="--x:0.000%"></i><i class="tick" style="--x:25.000%"></i><i class="tick" style="--x:50.000%"></i><i class="tick" style="--x:75.000%"></i><i class="tick" style="--x:100.000%"></i><div class="track" style="--median:58.527%"><i></i><span title="改前 · 第 1 轮　1.3326 %" style="--x:55.525%"></span><span title="改前 · 第 2 轮　1.7640 %" style="--x:73.500%"></span><span title="改前 · 第 3 轮　1.3549 %" style="--x:56.454%"></span><span title="改前 · 第 4 轮　1.4544 %" style="--x:60.600%"></span><span title="改前 · 第 5 轮　2.2440 %" style="--x:93.500%"></span><span title="改前 · 第 6 轮　1.3017 %" style="--x:54.237%"></span></div><div class="track now" style="--median:56.850%"><i></i><span title="本轮 · 第 1 轮　1.2043 %" style="--x:50.179%"></span><span title="本轮 · 第 2 轮　1.3374 %" style="--x:55.725%"></span><span title="本轮 · 第 3 轮　1.4071 %" style="--x:58.629%"></span><span title="本轮 · 第 4 轮　1.2923 %" style="--x:53.846%"></span><span title="本轮 · 第 5 轮　1.5679 %" style="--x:65.329%"></span><span title="本轮 · 第 6 轮　1.3914 %" style="--x:57.975%"></span></div></div><div class="readings"><span>1.4046</span><strong>1.3644</strong></div><div class="change">-2.9%</div>
+</div><p>进程组的 CPU 时间差除以区间时长和 28 个逻辑处理器。</p></figure>
+
+</fieldset>
+<p class="note">最小化私有驻留在 6 组中有 5 组下降，CPU 在 6 组中均下降。前台和恢复后的私有驻留中位数上升，前台逐对差中位数为 +49.54 MiB。三种状态的私有提交量中位数均下降。系统可用内存波动明显，前台工作集目标尚未达到。数据截止第 6 组。</p>
+<details><summary>查看 6 组原始区间均值和采集顺序</summary><div class="scroller" role="region" aria-label="Release 各阶段均值" tabindex="0"><table><thead><tr><th scope="col">窗口</th><th scope="col">测序</th><th scope="col">版本</th><th scope="col">进程</th><th scope="col">秒</th><th scope="col">私有驻留 MiB</th><th scope="col">总工作集 MiB</th><th scope="col">提交 MiB</th><th scope="col">CPU %</th><th scope="col">系统可用 MiB</th></tr></thead>
+<tbody>
+<tr><th scope="row">前台</th><td>1</td><td>改前</td><td>9</td><td>30.07</td><td>84.13</td><td>312.21</td><td>479.57</td><td>1.3697</td><td>1484–2208</td></tr>
+<tr><th scope="row">前台</th><td>2</td><td>本轮</td><td>9</td><td>30.09</td><td>185.12</td><td>580.05</td><td>420.16</td><td>0.9570</td><td>1856–2122</td></tr>
+<tr><th scope="row">前台</th><td>3</td><td>本轮</td><td>9</td><td>30.06</td><td>207.12</td><td>605.16</td><td>481.38</td><td>0.9525</td><td>1871–2058</td></tr>
+<tr><th scope="row">前台</th><td>4</td><td>改前</td><td>9</td><td>30.06</td><td>83.57</td><td>320.78</td><td>499.05</td><td>1.7169</td><td>219–1971</td></tr>
+<tr><th scope="row">前台</th><td>5</td><td>改前</td><td>9</td><td>30.08</td><td>73.30</td><td>339.58</td><td>460.36</td><td>1.6380</td><td>723–1189</td></tr>
+<tr><th scope="row">前台</th><td>6</td><td>本轮</td><td>9</td><td>30.08</td><td>92.52</td><td>485.13</td><td>469.48</td><td>1.4227</td><td>610–1529</td></tr>
+<tr><th scope="row">前台</th><td>7</td><td>本轮</td><td>9</td><td>30.07</td><td>180.92</td><td>587.12</td><td>408.54</td><td>1.3138</td><td>1000–1578</td></tr>
+<tr><th scope="row">前台</th><td>8</td><td>改前</td><td>9</td><td>30.06</td><td>101.06</td><td>453.05</td><td>453.63</td><td>1.7172</td><td>724–1642</td></tr>
+<tr><th scope="row">前台</th><td>9</td><td>改前</td><td>9</td><td>30.12</td><td>205.83</td><td>614.32</td><td>476.99</td><td>1.1246</td><td>1121–1598</td></tr>
+<tr><th scope="row">前台</th><td>10</td><td>本轮</td><td>9</td><td>30.09</td><td>88.71</td><td>424.29</td><td>411.84</td><td>1.5432</td><td>256–1306</td></tr>
+<tr><th scope="row">前台</th><td>11</td><td>本轮</td><td>9</td><td>30.09</td><td>80.29</td><td>279.82</td><td>467.16</td><td>1.4723</td><td>793–1233</td></tr>
+<tr><th scope="row">前台</th><td>12</td><td>改前</td><td>9</td><td>30.07</td><td>104.92</td><td>345.47</td><td>454.88</td><td>1.6705</td><td>468–1572</td></tr>
+<tr><th scope="row">最小化</th><td>1</td><td>改前</td><td>9</td><td>30.05</td><td>84.21</td><td>340.03</td><td>507.53</td><td>0.0241</td><td>1280–2053</td></tr>
+<tr><th scope="row">最小化</th><td>2</td><td>本轮</td><td>9</td><td>30.04</td><td>43.59</td><td>127.33</td><td>409.03</td><td>0.0111</td><td>2260–2445</td></tr>
+<tr><th scope="row">最小化</th><td>3</td><td>本轮</td><td>9</td><td>30.04</td><td>43.84</td><td>129.02</td><td>508.91</td><td>0.0056</td><td>2057–2289</td></tr>
+<tr><th scope="row">最小化</th><td>4</td><td>改前</td><td>9</td><td>30.06</td><td>81.31</td><td>344.85</td><td>526.87</td><td>0.0241</td><td>856–1307</td></tr>
+<tr><th scope="row">最小化</th><td>5</td><td>改前</td><td>9</td><td>30.05</td><td>51.39</td><td>320.78</td><td>490.55</td><td>0.0260</td><td>810–1623</td></tr>
+<tr><th scope="row">最小化</th><td>6</td><td>本轮</td><td>9</td><td>30.06</td><td>14.39</td><td>95.17</td><td>503.27</td><td>0.0223</td><td>931–1544</td></tr>
+<tr><th scope="row">最小化</th><td>7</td><td>本轮</td><td>9</td><td>30.05</td><td>37.41</td><td>119.47</td><td>445.49</td><td>0.0149</td><td>1216–1893</td></tr>
+<tr><th scope="row">最小化</th><td>8</td><td>改前</td><td>9</td><td>30.10</td><td>31.52</td><td>259.44</td><td>481.36</td><td>0.0463</td><td>23–1937</td></tr>
+<tr><th scope="row">最小化</th><td>9</td><td>改前</td><td>9</td><td>30.05</td><td>62.83</td><td>309.80</td><td>509.63</td><td>0.0371</td><td>1031–1266</td></tr>
+<tr><th scope="row">最小化</th><td>10</td><td>本轮</td><td>9</td><td>30.05</td><td>8.14</td><td>59.28</td><td>442.44</td><td>0.0130</td><td>611–2091</td></tr>
+<tr><th scope="row">最小化</th><td>11</td><td>本轮</td><td>9</td><td>30.06</td><td>12.23</td><td>78.16</td><td>502.91</td><td>0.0130</td><td>726–1406</td></tr>
+<tr><th scope="row">最小化</th><td>12</td><td>改前</td><td>9</td><td>30.07</td><td>65.69</td><td>295.28</td><td>482.66</td><td>0.0390</td><td>693–2333</td></tr>
+<tr><th scope="row">恢复</th><td>1</td><td>改前</td><td>9</td><td>30.15</td><td>90.39</td><td>356.68</td><td>467.70</td><td>1.3326</td><td>1528–2000</td></tr>
+<tr><th scope="row">恢复</th><td>2</td><td>本轮</td><td>9</td><td>30.07</td><td>98.72</td><td>296.56</td><td>428.37</td><td>1.2043</td><td>1991–2179</td></tr>
+<tr><th scope="row">恢复</th><td>3</td><td>本轮</td><td>9</td><td>30.04</td><td>72.74</td><td>219.78</td><td>462.72</td><td>1.3374</td><td>1141–2370</td></tr>
+<tr><th scope="row">恢复</th><td>4</td><td>改前</td><td>9</td><td>30.05</td><td>58.63</td><td>250.71</td><td>484.84</td><td>1.7640</td><td>415–1689</td></tr>
+<tr><th scope="row">恢复</th><td>5</td><td>改前</td><td>9</td><td>30.07</td><td>85.36</td><td>324.74</td><td>456.08</td><td>1.3549</td><td>1369–1786</td></tr>
+<tr><th scope="row">恢复</th><td>6</td><td>本轮</td><td>9</td><td>30.06</td><td>92.73</td><td>308.77</td><td>461.02</td><td>1.4071</td><td>1026–1606</td></tr>
+<tr><th scope="row">恢复</th><td>7</td><td>本轮</td><td>9</td><td>30.05</td><td>111.80</td><td>323.57</td><td>420.23</td><td>1.2923</td><td>1100–1663</td></tr>
+<tr><th scope="row">恢复</th><td>8</td><td>改前</td><td>9</td><td>30.04</td><td>71.28</td><td>219.76</td><td>445.74</td><td>1.4544</td><td>1606–2301</td></tr>
+<tr><th scope="row">恢复</th><td>9</td><td>改前</td><td>9</td><td>30.07</td><td>68.08</td><td>281.67</td><td>513.04</td><td>2.2440</td><td>568–1419</td></tr>
+<tr><th scope="row">恢复</th><td>10</td><td>本轮</td><td>9</td><td>30.07</td><td>60.97</td><td>220.10</td><td>426.87</td><td>1.5679</td><td>712–1413</td></tr>
+<tr><th scope="row">恢复</th><td>11</td><td>本轮</td><td>9</td><td>30.08</td><td>66.79</td><td>273.09</td><td>467.02</td><td>1.3914</td><td>658–1639</td></tr>
+<tr><th scope="row">恢复</th><td>12</td><td>改前</td><td>9</td><td>30.05</td><td>68.79</td><td>246.59</td><td>460.09</td><td>1.3017</td><td>953–1353</td></tr>
+</tbody></table></div></details>
+</section>
+<section>
+<h2><span>02</span>画布提交与解码</h2>
+<p>生产前端 · D3D11 解码 · DPR 2。每个场景每版串行三轮，每轮至少 30 秒。箭头从改前指向本轮，显示各轮指标的中位数。</p>
+<div class="scroller" role="region" aria-label="浏览器稳态绘制" tabindex="0"><table><thead><tr><th scope="col">编码 · 短边 px</th><th scope="col">绘制 fps</th><th scope="col">提交间隔 P95 ms</th><th scope="col">解码 P95 ms</th></tr></thead>
+<tbody>
+<tr><th scope="row">H.264 · 360</th><td>60.004<span>→</span><em>60.009</em></td><td>17.5<span>→</span><em>17.6</em></td><td>1.1<span>→</span><em>1.2</em></td></tr>
+<tr><th scope="row">HEVC · 360</th><td>59.977<span>→</span><em>59.956</em></td><td>17.4<span>→</span><em>17.7</em></td><td>1.0<span>→</span><em>1.3</em></td></tr>
+<tr><th scope="row">H.264 · 1080</th><td>60.008<span>→</span><em>59.996</em></td><td>17.6<span>→</span><em>17.5</em></td><td>1.0<span>→</span><em>1.0</em></td></tr>
+<tr><th scope="row">H.264 · 1080 隐藏</th><td>60.009<span>→</span><em>60.001</em></td><td>17.6<span>→</span><em>17.4</em></td><td>1.0<span>→</span><em>0.9</em></td></tr>
+<tr><th scope="row">H.264 · 1080 恢复</th><td>59.948<span>→</span><em>60.007</em></td><td>17.8<span>→</span><em>17.4</em></td><td>1.4<span>→</span><em>0.9</em></td></tr>
+<tr><th scope="row">H.264 · 1080 减少动态</th><td>59.991<span>→</span><em>59.992</em></td><td>17.5<span>→</span><em>17.4</em></td><td>1.2<span>→</span><em>0.9</em></td></tr>
+<tr><th scope="row">HEVC · 1080</th><td>59.952<span>→</span><em>60.003</em></td><td>17.6<span>→</span><em>17.5</em></td><td>1.1<span>→</span><em>1.0</em></td></tr>
+</tbody></table></div>
+<p class="note">本轮 21 段合计 37,804 次画布提交，中位数 59.996 fps，范围 59.886–60.026 fps。传输丢弃、帧替换和重新同步计数均为零。原生 WebView2 中，Compact 与四路 Studio 分别测得 60.00 和 60.00 fps。以上均为应用侧测量。长帧与各次试验见<a href="PHASE25_EVIDENCE.md">分轮记录</a>。</p>
+</section>
+<section>
+<h2><span>03</span>从点击到画面变化</h2>
+<p>每个位置每轮连续点击 16 次，单位 ms。分别测量本机 HTTP 请求往返，以及指针抬起到首次读到合成画面目标像素变化的时间。表中给出三轮中位数，单轮 P95 取第 16 项。</p>
+<div class="scroller" role="region" aria-label="回环与画面输入延迟" tabindex="0"><table><thead><tr><th scope="col">固定位置点击</th><th scope="col">回环 P50</th><th scope="col">回环 P95</th><th scope="col">画面 P50</th><th scope="col">画面 P95</th></tr></thead>
+<tbody>
+<tr><th scope="row">首次 1080×1920</th><td>1.72<span>→</span><em>2.40</em></td><td>4.47<span>→</span><em>3.40</em></td><td>43.0<span>→</span><em>30.8</em></td><td>48.0<span>→</span><em>48.0</em></td></tr>
+<tr><th scope="row">切至 360×640</th><td>1.86<span>→</span><em>2.27</em></td><td>2.55<span>→</span><em>2.61</em></td><td>30.9<span>→</span><em>30.3</em></td><td>31.8<span>→</span><em>32.0</em></td></tr>
+<tr><th scope="row">切回 1080×1920</th><td>2.00<span>→</span><em>2.29</em></td><td>2.40<span>→</span><em>2.88</em></td><td>31.9<span>→</span><em>31.1</em></td><td>48.5<span>→</span><em>46.7</em></td></tr>
+</tbody></table></div>
+<p class="note">两版都先进入手控再计时。真实手机链路、外设延迟、显示器出光时间和原版应用的性能仍待单机串行 A/B。</p>
+</section>
+</main>
+<footer><span>2026.12.26　·　离线验收</span><a href="PHASE25_EVIDENCE.md">分轮记录 ↗</a><a href="#top">回顶部 ↑</a></footer>
+</body>
+</html>

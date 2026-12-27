@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+import {createRoot} from 'react-dom/client'
+import {useEffect} from 'react'
+import {Grips,Handset} from './Handset'
+import {Approval} from './Review'
+import {Inspector,Sidebar,Titlebar,WorkspaceFooter,WorkspaceHeader,StudioTools} from './Studio'
+import {Guide} from './Guide'
+import {Tools} from './Tools'
+import {showTutorial,start,useDesk} from './desk'
+import {MotionRoot,Notifications} from './transition'
+import {layoutStyle,ThemeContext,useLayout,useTheme} from './workspace'
+import './base.css'
+import './phone.css'
+import './studio.css'
+import './pets.css'
+import './guide.css'
+
+function App(){
+  const d=useDesk(),studio=d.host.studio
+  const layout=useLayout(),theme=useTheme()
+  const overview=!studio||d.page==='overview'
+  useEffect(()=>{void start()},[])
+  useEffect(()=>{
+    if(studio&&overview&&d.initialized&&!d.moving&&d.visible&&!d.busy)void showTutorial(true)
+  },[studio,overview,d.initialized,d.moving,d.visible,d.busy])
+  return <ThemeContext.Provider value={theme}><main className={(studio?'studio':'compact')+(d.reduce||!d.visible?' reduce':'')+(d.moving?' moving':'')+(d.host.child?' child':'')}
+    style={studio?layoutStyle(layout):undefined} data-rail={layout.rail} data-page={d.page}
+    data-engine={d.host.demo?'demo':'local'} data-live={d.live} data-playing={d.presented}>
+    {studio&&<><Titlebar layout={layout} theme={theme}/><Sidebar layout={layout}/><Grips/></>}
+    <div className="stage" hidden={!overview}>
+      {studio&&<WorkspaceHeader/>}
+      <Handset/>
+      {studio&&<><StudioTools/><WorkspaceFooter/></>}
+    </div>
+    {studio&&(overview?<Inspector layout={layout}/>:<Tools/>)}
+    {d.tutorial&&d.visible&&<Guide layout={layout}/>}
+    <Notifications/>
+    {studio&&d.reviewing&&<Approval key={d.reviewing.id} request={d.reviewing}/>}
+  </main></ThemeContext.Provider>
+}
+createRoot(document.getElementById('root')!).render(<MotionRoot><App/></MotionRoot>)

@@ -1,0 +1,312 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Only the temporary, mutually authenticated loopback Companion fixture is used."""
+
+import threading
+
+import pytest
+from test_companion import ALIAS
+from test_companion import phone as local_peer  # noqa: F401
+
+from naiwa.contract import Fault
+from naiwa.desktop import Desktop
+from naiwa.gateway import Gateway
+from naiwa.pool import Pool
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("problem", ["", "stop-lost", "stop-refused"])
+def test_stop_bound_to_exclusive_desktop_mtls_session(local_peer, problem):  # noqa: F811
+    phone = local_peer
+    phone.access = False
+    target = {"device": ALIAS, "virtual": False}
+    pool = Pool([phone.load()])
+    desk = Desktop(Gateway(pool))
+    try:
+        pane = desk.command({"op": "open", "options": target})
+        item = pool.device(ALIAS).surfaces[False]
+        ready = threading.Event()
+        sub = item.video.subscribe(ready.set)
+        try:
+            assert ready.wait(3)
+            stop = dict(
+                op="stop_wireless",
+                **pane,
+                route="secure",
+                confirmed=True,
+                stream=item.video.stream,
+                epoch=item.device.desktop_epoch,
+                generation=item.video.generation,
+            )
+            for field, value, fault in (
+                ("confirmed", False, "wireless_stop_unverified"),
+                ("route", "wifi", "wireless_stop_unverified"),
+                ("route", "usb", "wireless_stop_unverified"),
+                ("epoch", -1, "stale_epoch"),
+                ("stream", "old", "display_changed"),
+                ("generation", 0, "display_changed"),
+                ("pane", "other", "display_changed"),
+            ):
+                with pytest.raises(Fault, match=fault):
+                    desk.command({**stop, field: value})
+            other = desk.command({"op": "open", "options": target})
+            with pytest.raises(Fault, match="wireless_in_use"):
+                desk.command(stop)
+            desk.command({"op": "close", "pane": other["pane"]})
+            with (
+                desk.transfers.reserve(item, scoped=True),
+                pytest.raises(Fault, match="transfer_busy"),
+            ):
+                desk.command(stop)
+            assert not any(r["op"] == "stop_wireless" for r in phone.received)
+            phone.problem = problem
+            if problem == "stop-refused":
+                with pytest.raises(Fault, match="wireless_stop_denied"):
+                    desk.command(stop)
+                assert item.online() and desk.status()["panes"] == [pane]
+                desk.command({"op": "close", "pane": pane["pane"]})
+            else:
+                assert desk.command(stop) == {"closed": True, "stopping": not problem}
+                assert phone.stop_accepted.is_set()
+            pool.maintain()
+            assert desk.status()["panes"] == desk.status()["surfaces"] == []
+            with pytest.raises(Fault, match="display_unavailable"):
+                desk.command(stop)
+            assert sum(r["op"] == "stop_wireless" for r in phone.received) == 1
+        finally:
+            sub.close()
+    finally:
+        desk.close()
+        pool.close()
+
+
+@pytest.mark.integration
+def test_desktop_companion_bound_checks_selection_and_granted_file(local_peer, tmp_path):  # noqa: F811
+    phone = local_peer
+    target = {"device": ALIAS, "virtual": False}
+    pool = Pool([phone.load()])
+    desk = Desktop(Gateway(pool))
+    try:
+        with pytest.raises(Fault, match="wireless_pairing_unavailable"):
+            desk.command({"op": "pair_qr"})
+        report = desk.command({"op": "checkup", **target})
+        assert report["brand"] == "samsung" and len(report["checks"]) == 6
+        assert report["guide"]["steps"] and report["guide"]["developer_options"]
+        assert all(row["op"] == "info" for row in phone.received)
+        pane = desk.command({"op": "open", "options": target})
+        surface = pool.device(ALIAS).surfaces[False]
+        ready = threading.Event()
+        sub = surface.video.subscribe(ready.set)
+        try:
+            assert ready.wait(3)
+            caps = desk.status()["surfaces"][0]["capabilities"]
+            assert caps == dict(
+                files=True, power=False, shortcuts=True, touch=False, control="available"
+            )
+            assert desk.command({"op": "apps", "query": "example", **target}) == {
+                "packages": ["io.example.app"],
+                "apps": [{"name": "示例笔记", "package": "io.example.app"}],
+            }
+            assert (
+                desk.command({"op": "apps", "query": "笔记", **target})["apps"][0]["name"]
+                == "示例笔记"
+            )
+            source = tmp_path / "sample.bin"
+            source.write_bytes(b"single use grant")
+            dest = tmp_path / "new.bin"
+            binding = {
+                **target,
+                "stream": surface.video.stream,
+                "generation": surface.video.generation,
+            }
+            with pytest.raises(Fault, match="stale_epoch"):
+                desk.command({**binding, "epoch": -1, "op": "file_push", "path": str(source)})
+            assert not any(r["op"] in ("put", "get") for r in phone.received)
+            binding["epoch"] = surface.device.desktop_epoch
+            assert not surface.device.gate.taken_over
+            phone.node.update(selection_start=2, selection_end=4)
+            assert desk.command({"op": "copy", **binding}) == {"text": "🙂"}
+            assert "🙂" not in str(desk.status())
+            for shortcut in ("select_all", "newline"):
+                assert desk.command(
+                    {
+                        **binding,
+                        "op": "input",
+                        "action": "shortcut",
+                        "arguments": {"name": shortcut},
+                    }
+                ) == {"dispatched": True}
+                assert phone.received[-1]["args"] == {"name": shortcut}
+            assert desk.command(
+                {
+                    **binding,
+                    "op": "input",
+                    "action": "text",
+                    "arguments": {"text": "中文选词🙂", "mode": "insert"},
+                }
+            ) == {"dispatched": True}
+            assert phone.received[-1]["args"]["text"] == "中文选词🙂"
+            assert "中文选词" not in str(desk.status())
+            push = {**binding, "op": "file_push", "path": str(source)}
+            pull = {**binding, "op": "file_pull", "path": str(dest)}
+            with pytest.raises(Fault, match="file_permission_required"):
+                desk.command(push)
+            phone.grant = True
+            assert desk.command(push) == {"bytes": source.stat().st_size}
+            assert phone.sent == source.read_bytes() and not phone.grant
+            with pytest.raises(Fault, match="file_permission_required"):
+                desk.command(push)
+            phone.problem = "corrupted"
+            with pytest.raises(Fault, match="transfer_outcome_unknown"):
+                desk.command(pull)
+            assert not dest.exists()
+            phone.problem = ""
+            assert desk.command(pull) == {"bytes": source.stat().st_size}
+            assert source.read_bytes() == dest.read_bytes()
+            with pytest.raises(Fault, match="destination_exists"):
+                desk.command(pull)
+            assert str(tmp_path) not in str(phone.received)
+            agent = desk.gateway.client()
+            try:
+                agent.call("phone_connect", target)
+                with pytest.raises(Fault, match="takeover_required"):
+                    desk.command(pull)
+                epoch = desk.command({"op": "takeover", **target})["epoch"]
+                desk.command({"op": "resume", **target})
+                with pytest.raises(Fault, match="stale_epoch"):
+                    desk.command({**pull, "epoch": epoch})
+            finally:
+                agent.disconnect()
+        finally:
+            sub.close()
+        desk.command({"op": "close", "pane": pane["pane"]})
+    finally:
+        desk.close()
+        pool.close()
+
+
+@pytest.mark.integration
+def test_secure_editor_limits_count_utf16_and_current_selection(local_peer):  # noqa: F811
+    phone = local_peer
+    target = {"device": ALIAS, "virtual": False}
+    pool = Pool([phone.load()])
+    desk = Desktop(Gateway(pool))
+    try:
+        desk.command({"op": "open", "options": target})
+        surface = pool.device(ALIAS).surfaces[False]
+        command = dict(
+            target,
+            op="input",
+            stream=surface.video.stream,
+            generation=surface.video.generation,
+            epoch=surface.device.desktop_epoch,
+            action="text",
+            arguments={"text": "🙂", "mode": "insert"},
+        )
+        phone.node.update(text="山" * 4095, selection_start=4095, selection_end=4095)
+        with pytest.raises(Fault, match="editor_length_limit"):
+            desk.command(command)
+        assert not [m for m in phone.received if m["op"] == "act"]
+        phone.node.update(selection_start=4094)
+        assert desk.command(command)["dispatched"]
+        assert phone.node["text"] == "山" * 4094 + "🙂"
+        assert phone.node["selection_start"] == phone.node["selection_end"] == 4096
+        with pytest.raises(Fault, match="editor_length_limit"):
+            desk.command({**command, "action": "shortcut", "arguments": {"name": "newline"}})
+        assert sum(m["op"] == "act" for m in phone.received) == 1
+    finally:
+        desk.close()
+        pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("problem", ["unverified", "no-readback"])
+def test_control_hint_and_unconfirmed_text_match_secure_peer(local_peer, problem):  # noqa: F811
+    phone = local_peer
+    phone.access = False
+    target = {"device": ALIAS, "virtual": False}
+    pool = Pool([phone.load()])
+    desk = Desktop(Gateway(pool))
+
+    def control():
+        return desk.status()["surfaces"][0]["capabilities"]["control"]
+
+    try:
+        desk.command({"op": "open", "options": target})
+        assert control() == "unknown"
+        desk.command({"op": "checkup", **target})
+        before = list(phone.received)
+        assert control() == "blocked" and phone.received == before
+        phone.access = True
+        desk.command({"op": "checkup", **target})
+        assert control() == "available"
+        surface = pool.device(ALIAS).surfaces[False]
+        phone.problem = problem
+        command = dict(
+            target,
+            op="input",
+            stream=surface.video.stream,
+            generation=surface.video.generation,
+            epoch=surface.device.desktop_epoch,
+            action="text",
+            arguments={"text": "电脑选词🙂", "mode": "insert"},
+        )
+        with pytest.raises(Fault, match="input_unverified"):
+            desk.command(command)
+        assert phone.node["text"] == "你好🙂电脑选词🙂"
+        assert "电脑选词" not in str(desk.status())
+        assert sum(item["op"] == "act" for item in phone.received) == 1
+    finally:
+        desk.close()
+        pool.close()
+
+
+@pytest.mark.integration
+def test_live_companion_directory_requires_grant_and_tls_lease(local_peer, tmp_path):  # noqa: F811
+    phone = local_peer
+    target = {"device": ALIAS, "virtual": False}
+    pool = Pool([phone.load()])
+    desk = Desktop(Gateway(pool))
+    try:
+        desk.command({"op": "open", "options": target})
+        surface = pool.device(ALIAS).surfaces[False]
+        bound = dict(
+            target,
+            stream=surface.video.stream,
+            generation=surface.video.generation,
+            epoch=surface.device.desktop_epoch,
+            directory="/sdcard/Download/示例",
+        )
+        listing = {**bound, "op": "file_list"}
+        with pytest.raises(Fault, match="file_permission_required"):
+            desk.command(listing)
+        phone.directory_grant = True
+        assert desk.command(listing) == {"entries": []}
+        source = tmp_path / "预览文档.txt"
+        source.write_bytes(("无线双向传输\n" * 8192).encode())
+        size = source.stat().st_size
+        result = desk.command({**bound, "op": "file_push", "path": str(source)})
+        assert result == {"bytes": size, "name": source.name}
+        assert desk.command(listing)["entries"] == [
+            {"name": source.name, "dir": False, "size": size}
+        ]
+        target_path = tmp_path / "接收.txt"
+        pull = {**bound, "op": "file_pull", "name": source.name, "path": str(target_path)}
+        phone.problem = "corrupted"
+        with pytest.raises(Fault, match="transfer_outcome_unknown"):
+            desk.command(pull)
+        assert not target_path.exists() and list(tmp_path.glob("接收*")) == []
+        phone.problem = ""
+        assert desk.command(pull) == {"bytes": size, "name": "接收.txt"}
+        assert target_path.read_bytes() == source.read_bytes()
+        assert desk.command(pull)["name"] == "接收 (1).txt"
+        assert (tmp_path / "接收 (1).txt").read_bytes() == source.read_bytes()
+        phone.directory_grant = False
+        with pytest.raises(Fault, match="file_permission_required"):
+            desk.command(pull)
+        assert set(phone.versions) == {"TLSv1.3"}
+        assert len([r for r in phone.received if r["op"] == "directory"]) == 8
+        assert source.name not in str(desk.status()) and phone.lease not in str(desk.status())
+        assert str(tmp_path) not in str(phone.received)
+    finally:
+        desk.close()
+        pool.close()

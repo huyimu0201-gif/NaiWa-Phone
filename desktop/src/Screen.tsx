@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: Apache-2.0
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import type {PointerEvent as ReactPointer} from 'react'
+import {call, message, operable, targetOf} from './api'
+import type {Key, Point} from './api'
+import {beginContact,binding, bindVideo, cancelContact, context, disconnected, get, input, inputTimes, keypress, moveContact, paint, screenPoint, sendText, sheet, toast, takeOnPress, useDesk, windowOp} from './desk'
+import {dropIds, sendBatch} from './Files'
+import {mirror} from './video'
+import type {Mirror, VideoMetrics} from './video'
+import {AppMark, Icon} from './art'
+
+type Touch={start:Point;id:number;stamp:string;pane:string;since:number;continuous:boolean;box:DOMRectReadOnly;dpr:number}
+const keys:Record<string,Key>={' ':'space',Enter:'enter',Delete:'delete',Backspace:'delete',Tab:'tab',
+  ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Escape:'back'}
+
+function accepts(){
+  const d=get()
+  return !!context()&&operable(d.surface)&&!d.sheet&&d.page==='overview'
+}
+const measured=(canvas:HTMLCanvasElement,x:number,y:number)=>
+  screenPoint(canvas.getBoundingClientRect(),x,y)
+function sameGeometry(t:Touch,el:HTMLCanvasElement){
+  const b=el.getBoundingClientRect()
+  return t.dpr===devicePixelRatio&&b.left===t.box.left&&b.top===t.box.top&&
+    b.width===t.box.width&&b.height===t.box.height
+}
+
+// Demo and Companion send their tap/swipe on release. A status update can
+// reveal Agent ownership while this press is still held. Never replay it.
+function interruptHeld(touch?:Touch){
+  if(touch&&!touch.continuous&&performance.now()-touch.since<=5000)takeOnPress(touch)
+}
+
+export function Screen(){
+  const d=useDesk()
+  const canvas=useRef<HTMLCanvasElement>(null)
+  const ime=useRef<HTMLTextAreaElement>(null)
+  const down=useRef<Touch>()
+  const draft=useRef<{key:string;trustedValue:string}>()
+  const [problem,problemSet]=useState('')
+  const [composing,compose]=useState('')
+  const [retry,restart]=useState(0)
+  const [drag,setDrag]=useState(false)
+  const stream=d.live&&d.visible&&d.pane&&d.surface?.online&&d.page==='overview'?d.surface.video.stream:''
+  const real=d.presented&&!!stream
+  useLayoutEffect(()=>{
+    const el=canvas.current!,s=get().surface
+    if(!s||!stream)return
+    let view:Mirror|undefined,stop=false,id=0,attempts=0
+    const close=()=>{
+      stop=true
+      clearTimeout(id)
+      view?.close()
+      paint()
+    }
+    // Read-only aggregate counters. No ticket or callable video client leaves this closure.
+    Object.defineProperty(el,'performanceCounters',{configurable:true,get:()=>view?.metrics()})
+    const error=(code:string)=>{
+      if(stop)return
+      paint()
+      problemSet(message(Error(code)))
+      if(code.startsWith('transport_')||code==='invalid_grant'){
+        id=window.setTimeout(start,Math.min(8000,450*2**attempts++))
+      }
+    }
+    async function start(){
+      if(stop||!s)return
+      try{
+        const grant=await call('video_ticket',targetOf(s))
+        if(stop)return
+        view=mirror({...grant,canvas:el,cue:get().host.demo,fitDisplay:true,
+          onState:msg=>{if(msg.type==='reset'||msg.type==='closed')paint()},
+          onFrame:f=>{
+            if(stop)return
+            if(!get().presented){problemSet('');attempts=0}
+            paint(f)
+          },
+          onError:error})
+      }catch(e){
+        error(String(e instanceof Error?e.message:e))
+      }
+    }
+    problemSet('')
+    bindVideo(close)
+    void start()
+    return ()=>{close();bindVideo()}
+  },[stream,retry])
+
+  useEffect(()=>{
+    const el=canvas.current!
+    let wheelDue=0
+    // A moving viewport is not a swipe. Abort the original pointer even
+    // if a second resize restores the bounds before pointerup.
+    function cancelPress(){
+      if(!down.current)return
+      down.current=undefined
+      cancelContact()
+    }
+    const wheel=(e:WheelEvent)=>{
+      e.preventDefault()
+      if(e.ctrlKey){cancelPress();void windowOp(e.deltaY>0?'zoom_out':'zoom_in');return}
+      if(!accepts()||performance.now()<wheelDue)return
+      const p=measured(el,e.clientX,e.clientY)
+      if(!p)return
+      const scale=e.deltaMode===1?40:1
+      const delta=(v:number)=>Math.sign(v)*Math.min(p.height*.4,Math.max(36,Math.abs(v)*scale*1.55))
+      const x2=Math.max(0,Math.min(p.width-1,Math.round(p.x-delta(e.deltaX))))
+      const y2=Math.max(0,Math.min(p.height-1,Math.round(p.y-delta(e.deltaY))))
+      if(x2===p.x&&y2===p.y)return
+      input({action:'swipe',arguments:{...p,x2,y2,ms:e.altKey?55:115}})
+      wheelDue=performance.now()+100
+    }
+    function drop(event:Event){
+      setDrag(false)
+      const now=get(),ids=dropIds(event)
+      if(!ids.length||now.host.child||now.sheet||now.tutorial||now.page!=='overview'||now.reviewing)return
+      if(!context())return toast('本设备正在协作，请先接管')
+      void sendBatch(ids,'/sdcard/Download')
+    }
+    function hovering(event:Event){setDrag(Boolean((event as CustomEvent<boolean>).detail)&&!get().host.child&&!get().sheet)}
+    function cancel(){down.current=undefined;cancelContact();draft.current=undefined;compose('');if(ime.current)ime.current.value=''}
+    window.addEventListener('naiwa-drag',hovering)
+    window.addEventListener('naiwa-drop',drop)
+    window.addEventListener('blur',cancel)
+    window.addEventListener('resize',cancelPress)
+    el.addEventListener('wheel',wheel,{passive:false})
+    return ()=>{
+      el.removeEventListener('wheel',wheel)
+      window.removeEventListener('naiwa-drag',hovering)
+      window.removeEventListener('naiwa-drop',drop)
+      window.removeEventListener('blur',cancel)
+      window.removeEventListener('resize',cancelPress)
+    }
+  },[])
+
+  const interactive=real&&operable(d.surface)&&!d.reviewing&&!d.sheet&&!d.tutorial
+  useLayoutEffect(()=>{
+    const touch=down.current
+    down.current=undefined
+    if(touch&&canvas.current&&sameGeometry(touch,canvas.current))interruptHeld(touch)
+    cancelContact()
+    draft.current=undefined
+    compose('')
+    if(ime.current)ime.current.value=''
+    if(interactive)ime.current?.focus({preventScroll:true})
+    else ime.current?.blur()
+  },[interactive,d.surface?.epoch,stream,d.pane?.pane])
+
+  function press(e:ReactPointer<HTMLCanvasElement>){
+    if(e.altKey){void windowOp('drag');return}
+    if(!e.isPrimary||down.current||!real||d.reviewing)return
+    const box=e.currentTarget.getBoundingClientRect()
+    const p=screenPoint(box,e.clientX,e.clientY)
+    if(!p)return
+    if(d.surface?.capabilities?.control==='blocked'){
+      toast('仅可观看 · 请在手机上允许 Companion 操控主屏后复查')
+      return
+    }
+    if(e.button===0&&takeOnPress()){
+      e.preventDefault()
+      down.current=undefined
+      return
+    }
+    const pane=get().pane
+    if(!pane||!accepts())return
+    e.preventDefault()
+    if(ime.current){
+      ime.current.style.left=Math.floor(e.clientX-box.left)+'px'
+      ime.current.style.top=Math.floor(e.clientY-box.top)+'px'
+      ime.current.focus({preventScroll:true})
+    }
+    if(e.button===2||e.button===1){keypress(e.button===2?'back':'home');return}
+    if(e.button!==0)return
+    const continuous=!!get().surface?.capabilities?.touch
+    if(continuous&&!beginContact(p)){toast('上次输入尚未完成');return}
+    down.current={id:e.pointerId,start:p,since:performance.now(),stamp:binding(),pane:pane.pane,continuous,
+      box,dpr:devicePixelRatio}
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  function release(e:ReactPointer<HTMLCanvasElement>){
+    const touch=down.current
+    if(!touch||touch.id!==e.pointerId)return
+    down.current=undefined
+    if(!sameGeometry(touch,e.currentTarget))return cancelContact()
+    if(!accepts()||binding()!==touch.stamp||get().pane?.pane!==touch.pane){
+      // Pointer-up can run before React commits the new busy snapshot.
+      interruptHeld(touch)
+      return cancelContact()
+    }
+    const p=screenPoint(touch.box,e.clientX,e.clientY)
+    if(!p)return cancelContact()
+    if(touch.continuous)return moveContact(p,true)
+    const time=Math.round(performance.now()-touch.since)
+    if(time>5000)return
+    const start=touch.start
+    if(Math.hypot(p.x-start.x,p.y-start.y)<Math.max(4,p.width*.008)){
+      input({action:'tap',arguments:{...start,ms:time<150?35:time}})
+    }else input({action:'swipe',arguments:{...start,x2:p.x,y2:p.y,ms:Math.max(30,time)}})
+  }
+  return <>
+    <canvas data-testid="mirror" aria-label="实时镜像" ref={canvas}
+      data-app={d.host.demo&&real?d.surface?.demo_view?.package:undefined}
+      onPointerDown={press} onPointerUp={release}
+      onPointerMove={e=>{
+        const gesture=down.current
+        if(!gesture||gesture.id!==e.pointerId)return
+        if(!sameGeometry(gesture,e.currentTarget)){down.current=undefined;cancelContact();return}
+        if(!gesture.continuous)return
+        const p=screenPoint(gesture.box,e.clientX,e.clientY)
+        if(p)moveContact(p)
+        else{down.current=undefined;cancelContact()}
+      }}
+      onLostPointerCapture={e=>{if(down.current?.id===e.pointerId){down.current=undefined;cancelContact()}}}
+      onPointerCancel={e=>{if(down.current?.id===e.pointerId){down.current=undefined;cancelContact()}}}
+      onContextMenu={e=>e.preventDefault()}/>
+    {real&&d.host.demo&&d.surface?.demo_view&&<>
+      {d.surface.demo_view.readout&&<output className="demo-readout" aria-label="计算结果"
+        style={{fontSize:Math.min(13,137/d.surface.demo_view.readout.length)+'cqw'}}>{d.surface.demo_view.readout}</output>}
+      {d.surface.demo_view.focused&&<div className="demo-editor" aria-label="演示编辑框">
+        {d.surface.demo_view.count?'•'.repeat(Math.min(d.surface.demo_view.count,14)):'输入文字'}
+        <i/>{d.surface.demo_view.count>0&&<small>{d.surface.demo_view.count} 字符</small>}
+      </div>}
+    </>}
+    <textarea aria-label="手机输入法" autoCorrect="off" autoCapitalize="off" autoComplete="off"
+      readOnly={!interactive} spellCheck="false" tabIndex={-1} ref={ime} rows={1} className="phone-ime"
+      onKeyDown={e=>{
+        if(!accepts()||!e.isTrusted||e.nativeEvent.isComposing||e.keyCode===229||e.altKey||e.metaKey||draft.current)return
+        if(e.ctrlKey){
+          const k=e.key.toLowerCase()
+          if(k==='c'||k==='v'||k==='a'){
+            e.preventDefault()
+            if(e.repeat||e.shiftKey)return
+            if(k==='a')input({action:'shortcut',arguments:{name:'select_all'}},e.currentTarget)
+            else input(k==='c'?'copy':'paste')
+          }
+          return
+        }
+        if(keys[e.key]){
+          e.preventDefault()
+          if(e.key==='Enter'&&e.repeat)return
+          if(e.key==='Enter'&&e.shiftKey)input({action:'shortcut',arguments:{name:'newline'}},e.currentTarget)
+          else keypress(keys[e.key],e.currentTarget)
+        }
+      }}
+      onBlur={e=>{draft.current=undefined;compose('');e.currentTarget.value=''}}
+      onCompositionStart={e=>{if(e.isTrusted&&accepts())draft.current={key:binding(),trustedValue:''}}}
+      onCompositionUpdate={e=>{if(e.isTrusted&&draft.current?.key===binding())compose(e.data)}}
+      onCompositionEnd={e=>{
+        // Chromium's final insertCompositionText input still has isComposing=true.
+        const commit=draft.current
+        draft.current=undefined
+        compose('')
+        e.currentTarget.value=''
+        // Windows IMEs can commit the converted phrase before an input event
+        // updates the last pre-edit syllables. Accept a trusted final commit or
+        // the exact last trusted composing input, never a cancelled composition.
+        if(commit&&commit.key===binding()&&accepts()&&document.activeElement===e.currentTarget&&
+           e.data&&(e.isTrusted||commit.trustedValue===e.data))sendText(e.data,e.currentTarget)
+      }}
+      onInput={e=>{
+        const event=e.nativeEvent as InputEvent
+        if(event.isComposing||draft.current){
+          if(draft.current&&e.isTrusted&&['insertCompositionText','insertFromComposition','insertText'].includes(event.inputType))
+            draft.current.trustedValue=e.currentTarget.value
+          return
+        }
+        const value=e.currentTarget.value
+        e.currentTarget.value=''
+        compose('')
+        if(event.inputType==='insertText'&&accepts()&&e.isTrusted)sendText(value,e.currentTarget)
+      }}
+      onPaste={e=>e.preventDefault()} onDrop={e=>e.preventDefault()} onContextMenu={e=>e.preventDefault()}/>
+    {composing&&interactive&&<div className="preedit">{composing}</div>}
+    {!real&&<div className="offline">
+      <AppMark size={86}/>
+      <h2>NaiWa Phone</h2>
+      <p>{d.fault||problem||(d.busy?'正在连接…':stream?'正在等待首帧':d.pane?'镜像已断开，等待恢复':
+        disconnected(d)?'镜像已断开':d.surface?.online||d.devices.some(row=>row.device===d.target?.device&&row.state==='device')?
+          '设备在线，可连接镜像':'请连接设备')}</p>
+      {problem&&stream?<button className="soft" onClick={()=>restart(v=>v+1)}>重新订阅</button>:
+        !d.host.child&&<button className="soft" disabled={d.busy} onClick={()=>sheet('connect')}><Icon name="settings"/>连接设置</button>}
+      {d.snapshot.handoffs.length>0&&<button className="text-btn" onClick={()=>sheet('activity')}>查看接管设备</button>}
+    </div>}
+    {drag&&d.presented&&<div className="drop-mask"><Icon name="upload" size={32}/>{d.surface?.capabilities?.files?'松开后发送到 Download':'当前连接不支持文件传输'}</div>}
+  </>
+}
+
+export function VideoReadout(){
+  const [sample,set]=useState<{fps:number;stats:VideoMetrics}>()
+  useEffect(()=>{
+    let num=0,then=0
+    const update=()=>{
+      const el=document.querySelector<HTMLCanvasElement & {performanceCounters?:VideoMetrics}>('canvas[data-testid="mirror"]')
+      const stats=el?.performanceCounters
+      if(!stats)return
+      const now=performance.now()
+      if(then&&stats.painted>=num)set({fps:Math.round((stats.painted-num)*1000/(now-then)),stats})
+      then=now;num=stats.painted
+    }
+    update()
+    const timer=setInterval(update,1000)
+    return ()=>clearInterval(timer)
+  },[])
+  const times=inputTimes()
+  const title=times?'输入往返 '+times.count+' 次 · P50 '+times.median+' ms · P95 '+times.p95+' ms':'每秒画布提交次数与相对积压'
+  return <span className="readout" title={title}>
+    <Icon name="activity" size={14}/>{sample?sample.fps:'–'} fps <i/> {sample?sample.stats.lagMs.toFixed(1):'–'} ms
+  </span>
+}

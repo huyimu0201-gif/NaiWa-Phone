@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.naiwa.companion;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import io.naiwa.access.TextEdit;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Only an opted-in, unlocked foreground projection may read or actuate the default display. */
+public final class SafeAccess extends AccessibilityService {
+    private static final Object CLOCK = new Object();
+    private static volatile long revision = 1;
+    private static volatile SafeAccess active;
+    // Ordinary Settings pages are applications. Keep OS consent surfaces and this app local.
+    private static final Pattern SYSTEM = Pattern.compile(
+            "(?:^|\\.)(?:permissioncontroller|packageinstaller|systemui|keyguard|"
+            + "devicepolicy|credentialmanager|securitycenter|installer|permissionmanager)(?:\\.|$)");
+
+    static boolean ready() { return active != null; }
+
+    static void changed() {
+        synchronized (CLOCK) { revision++; CLOCK.notifyAll(); }
+    }
+
+    static long await(long since, int timeout) throws InterruptedException, IOException {
+        if (timeout < 1 || timeout > 2000) throw new IOException();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+        synchronized (CLOCK) {
+            while (revision == since) {
+                long left = deadline - System.nanoTime();
+                if (left <= 0) break;
+                TimeUnit.NANOSECONDS.timedWait(CLOCK, left);
+            }
+            return revision;
+        }
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { changed(); }
+    @Override public void onInterrupt() { changed(); }
+    @Override protected void onServiceConnected() {
+        super.onServiceConnected();
+        active = this;
+        changed();
+        MirrorService.refreshPanel();
+    }
+    @Override public boolean onUnbind(Intent intent) {
+        if (active == this) active = null;
+        changed();
+        MirrorService.refreshPanel();
+        return super.onUnbind(intent);
+    }
+    @Override public void onDestroy() {
+        if (active == this) active = null;
+        changed();
+        MirrorService.refreshPanel();
+        super.onDestroy();
+    }
+
+    private static boolean allowed(String pkg) {
+        return pkg.length() <= 255 && pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
+                && !"io.naiwa.companion".equals(pkg) && !SYSTEM.matcher(pkg.toLowerCase(Locale.ROOT)).find();
+    }
+
+    static JSONArray applications(MirrorService owner) throws Exception {
+        if (!owner.canControl()) throw new IOException();
+        PackageManager manager = owner.getPackageManager();
+        Intent selector = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        JSONArray apps = new JSONArray();
+        TreeSet<String> seen = new TreeSet<>();
+        for (ResolveInfo result : manager.queryIntentActivities(selector, 0)) {
+            if (result.activityInfo == null || !result.activityInfo.exported) continue;
+            String pkg = result.activityInfo.packageName;
+            if (!allowed(pkg) || !seen.add(pkg)) continue;
+            CharSequence label = manager.getApplicationLabel(result.activityInfo.applicationInfo);
+            if (label == null || label.length() == 0 || label.length() > 100) continue;
+            apps.put(new JSONObject().put("name", label.toString()).put("package", pkg));
+            if (apps.length() == 1024) break;
+        }
+        if (!owner.canControl()) throw new IOException();
+        return apps;
+    }
+
+    static JSONArray packages(MirrorService owner, String query) throws IOException {
+        if (!owner.canControl() || query.length() > 100) throw new IOException();
+        String filter = query.toLowerCase(Locale.ROOT);
+        PackageManager manager = owner.getPackageManager();
+        Intent selector = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        TreeSet<String> found = new TreeSet<>();
+        for (ResolveInfo result : manager.queryIntentActivities(selector, 0)) {
+            if (result.activityInfo == null || !result.activityInfo.exported) continue;
+            String pkg = result.activityInfo.packageName;
+            if (allowed(pkg) && (pkg.toLowerCase(Locale.ROOT).contains(filter)
+                    || String.valueOf(result.loadLabel(manager)).toLowerCase(Locale.ROOT).contains(filter))) {
+                found.add(pkg);
+                if (found.size() == 200) break;
+            }
+        }
+        return new JSONArray(found);
+    }
+
+    private static String value(CharSequence name) throws IOException {
+        if (name == null) return "";
+        if (name.length() > EditorCommit.LIMIT) throw new IOException();
+        return name.toString();
+    }
+
+    private static JSONArray box(Rect bounds) {
+        return new JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom);
+    }
+
+    private static final class Tree implements AutoCloseable {
+        final long version = revision;
+        final Rect screen;
+        final List<Rect> hidden = new ArrayList<>();
+        final JSONArray nodes = new JSONArray();
+        final JSONArray titles = new JSONArray();
+        final SafeAccess access = active;
+        String pkg;
+        int window, visited;
+        AccessibilityNodeInfo editor;
+
+        Tree(DisplayMetrics metrics) {
+            screen = new Rect(0, 0, metrics.widthPixels, metrics.heightPixels);
+        }
+
+        void load(MirrorService owner) throws Exception {
+            if (!owner.canControl() || access == null) throw new IOException();
+            List<AccessibilityWindowInfo> windows = access.getWindows();
+            AccessibilityWindowInfo top = null;
+            try {
+                for (AccessibilityWindowInfo item : windows) {
+                    if (Build.VERSION.SDK_INT >= 30 && item.getDisplayId() != Display.DEFAULT_DISPLAY) continue;
+                    if (item.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && item.isFocused()) {
+                        if (top != null) throw new IOException();
+                        top = item;
+                    }
+                }
+                if (top == null || !top.isActive()) throw new IOException();
+                window = top.getId();
+                titles.put(value(top.getTitle()));
+                for (AccessibilityWindowInfo item : windows) {
+                    if (Build.VERSION.SDK_INT >= 30 && item.getDisplayId() != Display.DEFAULT_DISPLAY) continue;
+                    if (item == top || item.getLayer() <= top.getLayer()) continue;
+                    Rect area = new Rect();
+                    item.getBoundsInScreen(area);
+                    if (!area.intersect(screen)) continue;
+                    int type = item.getType();
+                    if (type != AccessibilityWindowInfo.TYPE_SYSTEM
+                            && type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) throw new IOException();
+                    if ((area.width() * (long) area.height() > screen.width() * (long) screen.height() / 3
+                            && type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) || hidden.size() >= 16) {
+                        throw new IOException();
+                    }
+                    titles.put(value(item.getTitle()));
+                    hidden.add(area);
+                }
+                AccessibilityNodeInfo root = top.getRoot();
+                if (root == null) throw new IOException();
+                try {
+                    pkg = value(root.getPackageName());
+                    if (!allowed(pkg)) throw new IOException();
+                    visit(root, 0);
+                } finally { root.recycle(); }
+            } finally {
+                for (AccessibilityWindowInfo item : windows) item.recycle();
+            }
+            if (!valid(owner)) throw new IOException();
+        }
+
+        boolean sameDisplay(MirrorService owner) {
+            DisplayMetrics now = owner.physical();
+            return access != null && access == active && owner.canControl()
+                    && now.widthPixels == screen.width() && now.heightPixels == screen.height();
+        }
+
+        boolean valid(MirrorService owner) {
+            return sameDisplay(owner) && version == revision;
+        }
+
+        void visit(AccessibilityNodeInfo item, int depth) throws Exception {
+            if (depth > 40 || ++visited > 512 || item.getWindowId() != window) throw new IOException();
+            if (item.isPassword() || DesktopKeyboard.secret(item.getInputType())) throw new IOException();
+            if (item.isVisibleToUser()) {
+                Rect area = new Rect();
+                item.getBoundsInScreen(area);
+                if (area.intersect(screen)) {
+                    if (!pkg.equals(value(item.getPackageName()))) throw new IOException();
+                    if (item.isEditable() && item.isFocused()) {
+                        if (editor != null) throw new IOException();
+                        editor = AccessibilityNodeInfo.obtain(item);
+                    }
+                    JSONObject row = new JSONObject().put("box", box(area)).put("window", window)
+                            .put("text", item.isShowingHintText() ? "" : value(item.getText()))
+                            .put("id", value(item.getViewIdResourceName()))
+                            .put("desc", value(item.getContentDescription())).put("hint", value(item.getHintText()))
+                            .put("error", value(item.getError())).put("tooltip", value(item.getTooltipText()))
+                            .put("input_type", item.getInputType()).put("checked", item.isChecked())
+                            .put("long_clickable", item.isLongClickable())
+                            .put("class", value(item.getClassName())).put("password", false)
+                            .put("clickable", item.isClickable()).put("editable", item.isEditable())
+                            .put("scrollable", item.isScrollable()).put("enabled", item.isEnabled())
+                            .put("focused", item.isFocused()).put("selected", item.isSelected());
+                    if (Build.VERSION.SDK_INT >= 30) row.put("state_description", value(item.getStateDescription()));
+                    if (item.isEditable() && item.isFocused()) {
+                        row.put("selection_start", item.isShowingHintText() ? 0 : item.getTextSelectionStart())
+                                .put("selection_end", item.isShowingHintText() ? 0 : item.getTextSelectionEnd());
+                    }
+                    nodes.put(row);
+                }
+            }
+            int count = item.getChildCount();
+            if (count > 512) throw new IOException();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = item.getChild(i);
+                if (child == null) throw new IOException();
+                try { visit(child, depth + 1); } finally { child.recycle(); }
+            }
+        }
+
+        JSONObject describe(JSONObject response) throws Exception {
+            JSONArray masks = new JSONArray();
+            for (Rect area : hidden) masks.put(box(area));
+            return response.put("display", 0).put("width", screen.width()).put("height", screen.height())
+                    .put("package", pkg).put("revision", version).put("complete", true)
+                    .put("sensitive", false).put("nodes", nodes).put("masks", masks).put("window_titles", titles);
+        }
+
+        byte[] fingerprint() throws Exception {
+            String model = describe(new JSONObject()).toString();
+            if (model.length() > 450_000) throw new IOException();
+            return MessageDigest.getInstance("SHA-256").digest(model.getBytes(StandardCharsets.UTF_8));
+        }
+
+        AccessibilityNodeInfo editor() throws Exception {
+            if (editor == null || !editor.refresh() || !editor.isFocused() || !editor.isEnabled()
+                    || !editor.isEditable() || !editor.isVisibleToUser() || editor.isPassword()
+                    || DesktopKeyboard.secret(editor.getInputType()) || editor.getWindowId() != window
+                    || !pkg.equals(value(editor.getPackageName()))) throw new IOException();
+            return editor;
+        }
+
+        void gesture(JSONObject args, boolean swipe, BooleanSupplier valid) throws Exception {
+            int x = args.getInt("x"), y = args.getInt("y"), ms = args.getInt("ms");
+            int x2 = swipe ? args.getInt("x2") : x, y2 = swipe ? args.getInt("y2") : y;
+            if (!screen.contains(x, y) || !screen.contains(x2, y2) || ms < 10 || ms > 5000) {
+                throw new IOException();
+            }
+            Rect pathBox = new Rect(Math.min(x, x2), Math.min(y, y2), Math.max(x, x2) + 1, Math.max(y, y2) + 1);
+            for (Rect mask : hidden) if (Rect.intersects(pathBox, mask)) throw new IOException();
+            Path path = new Path();
+            path.moveTo(x, y);
+            if (swipe) path.lineTo(x2, y2);
+            GestureDescription.Builder builder = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(path, 0, ms));
+            if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(Display.DEFAULT_DISPLAY);
+            if (!valid.getAsBoolean() || !access.dispatchGesture(builder.build(), null, null)) throw new IOException();
+        }
+
+        void key(String name, BooleanSupplier valid, JSONObject result) throws Exception {
+            int code;
+            switch (name) {
+                case "back": code = GLOBAL_ACTION_BACK; break;
+                case "home": code = GLOBAL_ACTION_HOME; break;
+                case "recent": code = GLOBAL_ACTION_RECENTS; break;
+                default:
+                    if (!name.matches("delete|tab|enter|escape|space|up|down|left|right")) throw new IOException();
+                    prepareKey(name);
+                    DesktopKeyboard.send(pkg, name, "", valid);
+                    result.put("input_route", "ime");
+                    return;
+            }
+            if (!valid.getAsBoolean() || !access.performGlobalAction(code)) throw new IOException();
+        }
+
+        void prepareKey(String name) throws Exception {
+            AccessibilityNodeInfo target = editor();
+            if ("space".equals(name) || "newline".equals(name) || "tab".equals(name) || "enter".equals(name)) {
+                String original = target.isShowingHintText() ? "" : value(target.getText());
+                EditorCommit.plan(original, original.isEmpty() ? 0 : target.getTextSelectionStart(),
+                        original.isEmpty() ? 0 : target.getTextSelectionEnd(), " ", "insert");
+            }
+        }
+
+        void edit(JSONObject args, BooleanSupplier valid, BooleanSupplier readable, JSONObject result)
+                throws Exception {
+            boolean worker = Looper.myLooper() != Looper.getMainLooper();
+            if (!worker) throw new IOException();
+            AccessibilityNodeInfo target = editor();
+            String input = args.getString("text"), mode = args.getString("mode");
+            String original = target.isShowingHintText() ? "" : value(target.getText());
+            int start = original.isEmpty() ? 0 : target.getTextSelectionStart();
+            int end = original.isEmpty() ? 0 : target.getTextSelectionEnd();
+            TextEdit plan = EditorCommit.plan(original, start, end, input, mode);
+            boolean keyboard = "insert".equals(mode) && DesktopKeyboard.available();
+            int caret = keyboard ? Math.min(start, end) + input.length() : -1;
+            String id = value(target.getViewIdResourceName()), kind = value(target.getClassName());
+            int type = target.getInputType();
+            TextEdit.Result state = plan.apply(new EditorCommit(original, caret, worker) {
+                private BooleanSupplier sameInput = () -> true;
+                private long observed;
+
+                @Override public boolean setText(String expected) {
+                    if (!valid.getAsBoolean()) return false;
+                    if (keyboard) {
+                        try { sameInput = DesktopKeyboard.send(pkg, "insert", input, valid); return true; }
+                        catch (Exception unknown) { return false; } // Never fall back after dispatch.
+                    }
+                    Bundle values = new Bundle();
+                    values.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, expected);
+                    return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, values);
+                }
+
+                @Override boolean current() {
+                    return readable.getAsBoolean() && sameInput.getAsBoolean();
+                }
+
+                @Override String read() throws Exception {
+                    observed = revision;
+                    // Refresh the original node only. Never search for another focused editor.
+                    AccessibilityNodeInfo current = editor();
+                    if (current != target || type != current.getInputType()
+                            || !id.equals(value(current.getViewIdResourceName()))
+                            || !kind.equals(value(current.getClassName()))) throw new IOException();
+                    AccessibilityWindowInfo top = current.getWindow();
+                    if (top == null) throw new IOException();
+                    try {
+                        if (top.getId() != window || !top.isFocused() || !top.isActive()
+                                || top.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
+                                || (Build.VERSION.SDK_INT >= 30 && top.getDisplayId() != Display.DEFAULT_DISPLAY)) {
+                            throw new IOException();
+                        }
+                        return current.isShowingHintText() ? "" : value(current.getText());
+                    } finally { top.recycle(); }
+                }
+
+                @Override void awaitChange(int millis) throws Exception {
+                    SafeAccess.await(observed, millis);
+                }
+
+                @Override public boolean atCaret(int offset) {
+                    return target.getTextSelectionStart() == offset && target.getTextSelectionEnd() == offset;
+                }
+
+                @Override public boolean setCaret(int offset) {
+                    if (keyboard || !valid.getAsBoolean()) return false;
+                    Bundle values = new Bundle();
+                    values.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, offset);
+                    values.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, offset);
+                    return target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, values);
+                }
+            });
+            if (state == TextEdit.Result.REJECTED) throw new IOException();
+            if (keyboard) result.put("input_route", "ime");
+            result.put("verified", state == TextEdit.Result.VERIFIED);
+        }
+
+        void launch(String target, BooleanSupplier valid) throws Exception {
+            if (!allowed(target)) throw new IOException();
+            Intent intent = access.getPackageManager().getLaunchIntentForPackage(target);
+            if (intent == null || intent.getComponent() == null
+                    || !target.equals(intent.getComponent().getPackageName()) || !valid.getAsBoolean()) {
+                throw new IOException();
+            }
+            access.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+
+        @Override public void close() { if (editor != null) editor.recycle(); }
+    }
+
+    /** The proof is private to one ordered TLS connection and consumed before any attempted write. */
+    static final class Lease {
+        private String token;
+        private byte[] fingerprint;
+        private long expiry;
+
+        JSONObject snapshot(MirrorService owner, JSONObject reply) throws Exception {
+            token = null;
+            fingerprint = null;
+            DisplayMetrics metrics = owner.physical();
+            long started = revision;
+            try (Tree tree = new Tree(metrics)) {
+                tree.load(owner);
+                fingerprint = tree.fingerprint();
+                token = Wire.token();
+                expiry = SystemClock.elapsedRealtime() + 5000;
+                return tree.describe(reply).put("proof", token);
+            } catch (Exception denied) {
+                token = null;
+                fingerprint = null;
+                // A concurrent accessibility event should trigger a fresh observation, never a write.
+                boolean moved = started != revision && owner.canControl();
+                return reply.put("display", 0).put("width", metrics.widthPixels)
+                        .put("height", metrics.heightPixels).put("revision", started)
+                        .put("complete", false).put("sensitive", !moved).put("nodes", new JSONArray());
+            }
+        }
+
+        JSONObject act(MirrorService owner, JSONObject request, JSONObject reply,
+                       BooleanSupplier connected) throws Exception {
+            String pending = token;
+            byte[] model = fingerprint;
+            token = null;
+            fingerprint = null;
+            if (pending == null || !pending.equals(request.getString("proof"))
+                    || SystemClock.elapsedRealtime() >= expiry) throw new IOException();
+            try (Tree tree = new Tree(owner.physical())) {
+                tree.load(owner);
+                if (!MessageDigest.isEqual(model, tree.fingerprint())) throw new IOException();
+                BooleanSupplier valid = () -> connected.getAsBoolean() && tree.valid(owner)
+                        && SystemClock.elapsedRealtime() < expiry;
+                JSONObject args = request.getJSONObject("args");
+                reply.put("input_route", "accessibility");
+                switch (request.getString("action")) {
+                    case "tap": tree.gesture(args, false, valid); break;
+                    case "swipe": tree.gesture(args, true, valid); break;
+                    case "key": tree.key(args.getString("name"), valid, reply); break;
+                    case "shortcut":
+                        String name = args.getString("name");
+                        if (!"select_all".equals(name) && !"newline".equals(name)) throw new IOException();
+                        tree.prepareKey(name);
+                        DesktopKeyboard.send(tree.pkg, name, "", valid);
+                        reply.put("input_route", "ime");
+                        break;
+                    case "text":
+                        // A successful write can advance the accessibility revision.
+                        // Only verification may observe this change. All writes still use valid.
+                        tree.edit(args, valid, () -> connected.getAsBoolean() && tree.sameDisplay(owner)
+                                && SystemClock.elapsedRealtime() < expiry, reply);
+                        break;
+                    case "launch": tree.launch(args.getString("package"), valid); break;
+                    default: throw new IOException();
+                }
+                return reply.put("dispatched", true);
+            }
+        }
+    }
+}

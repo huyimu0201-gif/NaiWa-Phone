@@ -1,0 +1,749 @@
+// SPDX-License-Identifier: Apache-2.0
+import {useSyncExternalStore} from 'react'
+import {agents, call, defaults, direct, empty, message, same, screenKey, targetOf} from './api'
+import type {Authority, Bound, Device, Edge, Host, Input, Key, Options, Pane, Point, Prompt, Scenario, Status, Target, WindowAction, Surface, WirelessStop} from './api'
+import type {PaintedFrame} from './video'
+import {mapPoint} from './video'
+import {beforeResize, finishResize, prepareResize} from './motion'
+
+export type Page = 'overview'|'pair'|'config'|'audit'|'guide'|'settings'
+export type Sheet = 'apps'|'files'|'connect'|'activity'|'keys'|''
+export type Choice = 'hidden'|'reduce'
+export interface State {
+  host:Host
+  visible:boolean
+  live:boolean
+  initialized:boolean
+  tutorial:boolean
+  devices:Device[]
+  disconnected:ReadonlySet<string>
+  target?:Target
+  snapshot:Status
+  surface?:Surface
+  pane?:Pane
+  reviewing?:Prompt
+  page:Page
+  sheet:Sheet
+  busy:boolean
+  moving:boolean
+  presented:boolean
+  ratio:number
+  notice:string
+  fault:string
+  task?:string
+  hidden:boolean
+  keepPets:boolean
+  reduce:boolean
+  poweredOff:boolean
+}
+
+function setting(name:Choice|'keepPets'){
+  try {return localStorage.getItem('naiwa.ui.'+name)==='1'}catch{return false}
+}
+const listeners=new Set<()=>void>()
+let state:State={
+  host:{demo:false,pinned:false,studio:false},visible:!document.hidden,live:false,initialized:false,tutorial:false,
+  devices:[],disconnected:new Set(),snapshot:empty,page:'overview',sheet:'',busy:false,moving:false,
+  presented:false,ratio:9/16,notice:'',fault:'',hidden:setting('hidden'),keepPets:setting('keepPets'),reduce:setting('reduce'),poweredOff:false,
+}
+function publish(change:Partial<State>){
+  const next={...state,...change}
+  if(next.snapshot.panes!==state.snapshot.panes){
+    const closed=new Set(next.disconnected)
+    for(const p of state.snapshot.panes)closed.add(screenKey(p))
+    for(const p of next.snapshot.panes)closed.delete(screenKey(p))
+    // Don't keep an unbounded history of devices that have left this session.
+    next.disconnected=new Set([...closed].slice(-64))
+  }
+  // Keep the same request selected until it goes away. Never reuse a press on the next one.
+  next.reviewing=next.snapshot.pending.find(p=>p.id===state.reviewing?.id)??next.snapshot.pending[0]
+  if(next.reviewing||!next.host.studio||next.page!=='overview'||next.sheet)next.tutorial=false
+  if(next.reviewing){
+    next.sheet=''
+    if(next.snapshot.panes.some(p=>same(p,next.reviewing))){
+      next.target=targetOf(next.reviewing)
+      next.page='overview'
+    }
+  }
+  next.pane=next.snapshot.panes.find(p=>same(p,next.target))
+  next.surface=next.snapshot.surfaces.find(p=>same(p,next.target))
+  const previous=state.surface
+  if(!next.visible||!next.live||!next.pane||!next.surface?.online||
+      previous?.video.stream!==next.surface?.video.stream||
+      (frame&&frame.generation<next.surface.video.generation)){
+    next.presented=false
+    frame=undefined
+  }else if(frame){
+    // A new keyframe and its matching status can arrive in either order. Do
+    // not label fresh pixels with a previous app or expose a stale review.
+    next.presented=frame.generation===next.surface.video.generation
+  }
+  if(previous?.video.stream!==next.surface?.video.stream) next.poweredOff=false
+  if(!next.presented || next.reviewing || previous?.epoch!==next.surface?.epoch ||
+      previous?.busy!==next.surface?.busy || state.pane?.pane!==next.pane?.pane ||
+      previous?.display!==next.surface?.display || previous?.route!==next.surface?.route ||
+      previous?.video.generation!==next.surface?.video.generation ||
+      state.sheet!==next.sheet || state.tutorial!==next.tutorial ||
+      state.page!==next.page || state.host.studio!==next.host.studio) invalidateInput()
+  if(state.pane?.pane!==next.pane?.pane)typingPausedUntil=0
+  state=next
+  if(typing&&!sameEditor(typing))stopTyping()
+  for(const update of listeners) update()
+}
+export const get=()=>state
+export const useDesk=()=>useSyncExternalStore(cb=>{listeners.add(cb);return ()=>{listeners.delete(cb)}},get)
+// A denied action can leave an agent connected. Conversely, completed lanes
+// may stay in the inspector after their physical lease is gone.
+function occupied(snapshot:Status,device?:string){
+  return snapshot.surfaces.some(s=>s.busy&&(!device||s.device===device))
+}
+export function agentName(snapshot:Status,device:string){
+  if(!occupied(snapshot,device))return ''
+  const names=new Set(snapshot.agents.filter(a=>a.device===device&&a.phase!=='done').map(a=>agents[a.client]))
+  return names.size>1?names.size+' 个 Agent':[...names][0]||''
+}
+export function disconnected(d:State,t=d.target){
+  return !!t&&(d.disconnected.has(screenKey(t))||d.snapshot.surfaces.some(s=>same(s,t)&&!s.online))
+}
+export function showPets(d:State){
+  return d.visible&&!d.host.child&&!d.hidden&&(d.keepPets||occupied(d.snapshot))
+}
+export function petMode(mode:'auto'|'always'|'never'){
+  const hidden=mode==='never',keepPets=mode==='always'
+  try{
+    localStorage.setItem('naiwa.ui.hidden',hidden?'1':'0')
+    localStorage.setItem('naiwa.ui.keepPets',keepPets?'1':'0')
+  }catch{ /* Session only. */ }
+  publish({hidden,keepPets})
+}
+export function preference(key:Choice){
+  if(key==='hidden'){
+    const active=occupied(state.snapshot)
+    return petMode(showPets(state)?(active?'never':'auto'):(active?'auto':'always'))
+  }
+  const value=!state[key]
+  try{localStorage.setItem('naiwa.ui.'+key,value?'1':'0')}catch{ /* Session only. */ }
+  publish({[key]:value})
+}
+export function toast(text:string){
+  publish({notice:text})
+}
+export const warn=(e:unknown)=>toast(message(e))
+export const sheet=(sheet:Sheet)=>{if(!state.reviewing) publish({sheet})}
+
+let introduced=false
+export async function showTutorial(auto=false){
+  if(state.reviewing||state.moving||state.host.child||state.tutorial)return
+  if(auto){
+    if(introduced||state.sheet||state.page!=='overview'||occupied(state.snapshot))return
+    try{if(localStorage.getItem('naiwa.ui.introduced')==='1')return}catch{ /* Session only. */ }
+  }
+  if(!state.host.studio||state.page!=='overview')await navigate('overview')
+  if(!state.host.studio||state.reviewing||state.page!=='overview')return
+  introduced=true
+  publish({tutorial:true,sheet:''})
+}
+export function dismissTutorial(){
+  if(!state.tutorial)return
+  try{localStorage.setItem('naiwa.ui.introduced','1')}catch{ /* Session only. */ }
+  publish({tutorial:false})
+}
+
+let timer=0, latest=0, pending=false, pollAgain=false, retiring=false
+let failures=0, lastStatus='', activeReview=0, reviewVersion=0
+// No video or approval queries on the animation clock. Preserve stable trees on idle snapshots.
+async function poll(){
+  clearTimeout(timer)
+  if(retiring || !state.visible || !state.initialized)return
+  if(pending){pollAgain=true;return}
+  pending=true
+  const request=latest
+  try{
+    const snapshot=await call('status')
+    if(retiring||request!==latest)return
+    failures=0
+    const stamp=JSON.stringify(snapshot,(key,value)=>
+      key==='expires_in'?Math.ceil(value):
+        ['frame','age_ms','lag_ms'].includes(key)?undefined:value)
+    if(!state.live||stamp!==lastStatus){
+      lastStatus=stamp
+      publish({snapshot,live:true,fault:''})
+    }
+  }catch(e){
+    if(!retiring&&request===latest){
+      failures++
+      publish({snapshot:empty,live:false,fault:message(e)})
+    }
+  }finally{
+    pending=false
+    if(!retiring&&state.visible){
+      const delay=pollAgain?0:failures?Math.min(8000,500*2**failures):
+        state.reviewing?350:occupied(state.snapshot)?450:state.surface?1500:2400
+      pollAgain=false
+      timer=window.setTimeout(poll,delay)
+    }
+  }
+}
+export function refresh(){
+  latest++
+  void poll()
+}
+
+export async function discover(){
+  try{
+    const {devices}=await call('devices')
+    const current=state.target
+    const target=current&&(state.pane||devices.some(d=>d.device===current.device))?current:
+      devices[0]?{device:devices[0].device,virtual:false}:undefined
+    publish({devices,target})
+    return devices
+  }catch(e){warn(e);return []}
+}
+
+let first=true
+export async function start(){
+  if(!first)return
+  first=false
+  try{
+    const host=await call('host')
+    const snapshot=await call('status')
+    const firstPane=host.child??snapshot.panes[0]
+    publish({host,initialized:true,snapshot,live:true,target:firstPane&&targetOf(firstPane)})
+    // A production startup must not enumerate ADB devices or open a display implicitly.
+    if(host.demo&&!host.child){
+      const devices=await discover()
+      if(!snapshot.panes.length&&devices.length){
+        // Avoid enlarging the small synthetic stream on high DPI displays.
+        // Never change a real screen's profile or reconnect on a monitor change.
+        const profile=window.devicePixelRatio>1?'detail':defaults.profile
+        await connect({...defaults,profile,route:'auto',device:devices[0].device,virtual:false})
+      }
+    }
+    refresh()
+  }catch(e){publish({fault:message(e),live:false});first=true}
+}
+
+let activeClose:(()=>void)|undefined
+export function bindVideo(close?:()=>void){activeClose=close}
+function visible(show:boolean){
+  if(retiring||state.visible===show)return
+  if(!show){
+    latest++
+    clearTimeout(timer)
+    activeClose?.()
+    publish({visible:false,snapshot:empty,live:false})
+  }else{
+    publish({visible:true})
+    refresh()
+  }
+}
+function shutdown(){
+  retiring=true
+  latest++
+  clearTimeout(timer)
+  invalidateInput()
+  frame=undefined
+  activeClose?.()
+}
+window.addEventListener('pagehide',shutdown)
+window.addEventListener('naiwa-close',shutdown)
+window.addEventListener('naiwa-visibility',e=>visible((e as CustomEvent<boolean>).detail&&!document.hidden))
+window.addEventListener('naiwa-peer',e=>{
+  if(retiring||!state.visible||!state.initialized)return
+  const detail=(e as CustomEvent<{device:string;authority?:Authority}>).detail
+  if(detail?.authority)commitAuthority(detail.device,detail.authority)
+  refresh()
+})
+document.addEventListener('visibilitychange',()=>visible(!document.hidden))
+window.addEventListener('blur',()=>invalidateInput())
+
+export async function windowOp(action:WindowAction,edge?:Edge,aspect?:number){
+  const resizing=action==='compact'||action==='studio'
+  if(resizing&&state.host.child)return false
+  if(resizing)beforeResize()
+  try{
+    if(action==='studio')await prepareResize()
+    const host=await call('window',{action,edge,aspect})
+    if(action==='pin')publish({host:{...state.host,pinned:host.pinned}})
+    else if(resizing)
+      publish({host,sheet:'',page:'overview'})
+    return true
+  }catch(e){warn(e);return false}
+  finally{
+    if(resizing)void finishResize().then(()=>call('window',{action:'painted'})).catch(warn)
+  }
+}
+export async function navigate(page:Page,task?:string){
+  if(state.reviewing||state.moving||state.host.child)return
+  if(!state.host.studio){
+    publish({moving:true,sheet:''})
+    const ok=await windowOp('studio')
+    publish({moving:false})
+    if(!ok)return
+  }
+  publish({page,sheet:'',task})
+}
+export async function compact(){
+  if(state.reviewing||state.moving)return
+  publish({moving:true})
+  await windowOp('compact',undefined,state.ratio)
+  publish({moving:false})
+}
+export function select(target:Target){
+  if(state.busy||state.reviewing||state.host.child)return
+  const screen=state.snapshot.surfaces.find(s=>same(s,target))
+  if(screen?.child)return warn(Error('virtual_display_busy'))
+  const video=screen?.video
+  const ratio=video?.height ? video.width/video.height : state.ratio
+  publish({target:targetOf(target),sheet:'',ratio,page:'overview'})
+}
+export async function connect(options:Options){
+  if(state.busy||state.reviewing||state.host.child)return
+  publish({busy:true})
+  try {
+    const old=state.snapshot.panes.find(p=>same(p,options))
+    const existing=state.snapshot.surfaces.find(s=>same(s,options))
+    const change=existing&&(['profile','codec','fps'] as const).some(k=>options[k]!==existing[k])
+    if(old&&change&&(existing?.owners??0)>1)throw Error('profile_in_use')
+    if(old&&change)await call('close',{pane:old.pane})
+    const pane=old&&!change?old:await call('open',{options})
+    publish({target:targetOf(pane),sheet:'',page:'overview'})
+  }catch(e){warn(e)}
+  finally{publish({busy:false});refresh()}
+}
+
+export type StopReview = Omit<WirelessStop,'confirmed'>
+export function wirelessReview():StopReview|undefined{
+  const s=state.surface,bound=context()
+  if(!s||!state.pane||!bound||state.host.child||state.page!=='overview'||
+     (s.route!=='wifi'&&s.route!=='secure'))return
+  if(s.busy||s.owners!==1||state.snapshot.surfaces.some(x=>x.device===s.device&&!same(x,s)))return
+  return {...bound,pane:state.pane.pane,route:s.route}
+}
+export async function release(pane:Pane,review?:StopReview){
+  if(state.busy||state.reviewing)return
+  if(review){
+    const active=wirelessReview()
+    if(!active||!same(active,pane)||!same(active,review)||active.pane!==pane.pane||
+        active.pane!==review.pane||active.route!==review.route||active.epoch!==review.epoch||
+        active.stream!==review.stream||active.generation!==review.generation)
+      return toast('连接或占用状态已变化，未发送停止请求')
+  }
+  publish({busy:true})
+  try{
+    if(review){
+      const reply=await call('stop_wireless',{...review,confirmed:true})
+      if(reply.closed!==true)throw Error('dispatch_outcome_unknown')
+      toast(reply.stopping!==true?'已关闭镜像，停止结果未确认，请在手机上核对':
+        review.route==='secure'?'已请求手机停止本次投屏，配对保留':'已断开本机的无线调试连接，配对保留')
+    }else await call('close',{pane:pane.pane})
+    if(same(pane,state.target)){
+      activeClose?.()
+      publish({snapshot:{...state.snapshot,panes:state.snapshot.panes.filter(p=>p.pane!==pane.pane)},sheet:''})
+    }
+  }catch(e){warn(e)}
+  finally{publish({busy:false});refresh()}
+}
+
+export async function openApp(pkg:string){
+  const bound=context()
+  if(!bound||bound.virtual||state.host.child)return
+  publish({busy:true})
+  try{
+    const pane=await call('open_app',{...bound,package:pkg})
+    if(!pane.virtual||pane.device!==bound.device)throw Error('display_changed')
+    sheet('')
+    toast('已在独立窗口打开，主屏保持不变')
+  }catch(e){toast('未能打开独立窗口 · '+message(e))}
+  finally{publish({busy:false});refresh()}
+}
+
+// During review the only navigation allowed is to the exact requested surface.
+export async function revealRequest(){
+  const q=state.reviewing
+  if(!q||state.busy)return
+  const surface=state.snapshot.surfaces.find(s=>same(s,q)&&s.display===q.display)
+  if(surface?.child&&!state.host.child){
+    publish({busy:true})
+    try{await call('show_review',{device:q.device,id:q.id})}catch(e){warn(e)}
+    finally{publish({busy:false});refresh()}
+    return
+  }
+  if(state.host.child){refresh();return}
+  if(surface?.online&&!state.snapshot.panes.some(p=>same(p,q))){
+    publish({busy:true})
+    try{
+      const {codec,profile,fps,route}=surface
+      await call('open',{options:{...targetOf(q),codec,profile,fps,route}})
+    }catch(e){warn(e)}
+    finally{publish({busy:false})}
+  }
+  refresh()
+}
+
+export function reviewMatches(q:Prompt){
+  const s=state.surface
+  return state.reviewing?.id===q.id&&q.current===true&&same(s,q)&&s?.display===q.display&&
+    s.online&&state.live&&state.visible&&state.presented&&state.page==='overview'&&!!state.pane&&
+    frame?.stream===s.video.stream&&frame.generation===s.video.generation&&
+    (!state.host.demo||s.demo_view?.package===q.package)
+}
+
+function commitAuthority(device:string,result:Authority){
+  if(!state.live||!Number.isSafeInteger(result.epoch)||typeof result.human!=='boolean'||
+     typeof result.busy!=='boolean'||!state.snapshot.surfaces.some(s=>s.device===device&&s.epoch<=result.epoch))return
+  latest++
+  const held=new Set(state.snapshot.handoffs)
+  if(result.human)held.add(device);else held.delete(device)
+  publish({snapshot:{...state.snapshot,handoffs:[...held],surfaces:state.snapshot.surfaces.map(s=>
+    s.device===device&&result.epoch>=s.epoch?{...s,human:result.human,epoch:result.epoch,busy:result.busy}:s)}})
+}
+export async function transfer(device:string,human:boolean,press?:Bound,urgent=false){
+  if(activeReview&&!(urgent&&human))return
+  const request=activeReview=++reviewVersion
+  invalidateInput()
+  try{
+    const result=press?await call('intercept',press):await call(human?'takeover':'resume',{device})
+    if(request!==activeReview)return
+    // Commit the confirmed epoch before the next pointer-down. Never replay its trigger.
+    commitAuthority(device,result)
+    if(press&&!result.human)return toast(result.busy?'控制权已变化，请重新点击':'本设备已空闲，可直接操控')
+    if(human&&!press){
+      const local=state.snapshot.surfaces.filter(s=>s.device===device&&state.snapshot.panes.some(p=>same(s,p)))
+      const target=local.find(s=>s.display===state.reviewing?.display)??local.find(s=>same(s,state.target))??local[0]
+      if(target)publish({target:targetOf(target),sheet:same(target,state.target)?state.sheet:'',page:'overview'})
+    }
+    const name=agentName(state.snapshot,device)
+    toast(human?(name?'已接管本设备，Agent 已暂停':'已接管本设备'):
+      name?'本设备已交还，'+name+' 需重新观察':'已结束本设备的接管')
+  }catch(e){if(request===activeReview)warn(e)}
+  finally{if(request===activeReview){activeReview=0;refresh()}}
+}
+
+// Emergency handoff never waits for a pending decision or active input stream.
+export function emergencyStop(){
+  dismissTutorial()
+  if(retiring||!state.visible||!state.initialized)return
+  const device=state.reviewing?.device??state.surface?.device??state.target?.device
+  if(!device)return toast('请先选择要接管的设备')
+  return transfer(device,true,undefined,true)
+}
+export async function decide(request:Prompt,allow:boolean){
+  if(activeReview||state.reviewing?.id!==request.id||!state.live)return
+  if(allow&&!reviewMatches(state.reviewing)){refresh();return toast('目标已变化，请刷新画面')}
+  const version=activeReview=++reviewVersion
+  try{
+    const result=await call('decide',{id:request.id,device:request.device,allow})
+    if(version!==activeReview)return
+    toast(!result.accepted?'此请求已失效':allow?'本次操作已通过复核':'已拒绝本次请求')
+  }catch(e){if(version===activeReview)warn(e)}
+  finally{if(version===activeReview){activeReview=0;refresh()}}
+}
+export async function rehearse(scenario:Scenario){
+  if(!state.host.demo||state.busy||state.reviewing)return
+  publish({busy:true})
+  try{
+    const target=state.target??{device:'demo-1',virtual:false}
+    if(scenario!=='stop'&&!state.snapshot.panes.some(p=>same(p,target))){
+      const current=state.snapshot.surfaces.find(s=>same(s,target))
+      const quality=current?{codec:current.codec,profile:current.profile,fps:current.fps}:defaults
+      await call('open',{options:{...target,...quality,route:'auto'}})
+    }
+    await call('rehearse',{scenario,...(scenario==='stop'?{}:targetOf(target))})
+    if(scenario!=='stop') publish({target,sheet:'',page:'overview'})
+    else toast('演示会话已停止')
+  }catch(e){warn(e)}
+  finally{publish({busy:false});refresh()}
+}
+
+let frame:PaintedFrame|undefined
+export function screenPoint(rect:Pick<DOMRectReadOnly,'left'|'top'|'width'|'height'>,x:number,y:number){
+  return state.presented&&frame?mapPoint(rect,frame.width,frame.height,x,y):null
+}
+export function paint(f?:PaintedFrame){
+  if(!f){
+    frame=undefined
+    if(state.presented)publish({presented:false})
+    return
+  }
+  if(f.stream!==state.surface?.video.stream||!state.visible||!state.live)return
+  const changed=frame?.generation!==f.generation
+  frame=f
+  if(changed||state.ratio!==f.width/f.height){
+    const ratio=f.width/f.height
+    if(ratio!==state.ratio)void windowOp('aspect',undefined,ratio)
+    publish({ratio})
+    if(changed&&!state.presented)refresh()
+  }
+}
+
+export function context():Bound|undefined{
+  const s=state.surface
+  if(!s?.online||!state.pane||!state.presented||!frame||!state.live||!state.visible||state.reviewing||state.tutorial||
+      !direct(s)||activeReview||s.video.stream!==frame.stream||
+      s.video.generation!==frame.generation||state.busy||state.moving)return
+  return {...targetOf(s),generation:frame.generation,stream:frame.stream,epoch:s.epoch}
+}
+function inputStamp(b:Bound){
+  return screenKey(b)+'/'+b.stream+'/'+b.generation+'/'+b.epoch
+}
+export function takeOnPress(held?:{pane:string;stamp:string}){
+  const s=state.surface
+  if(!s?.busy||s.human||state.reviewing||!state.visible||!state.live||!state.presented||
+     state.sheet||state.page!=='overview'||s.capabilities?.control==='blocked'||
+     state.busy||state.moving||!state.pane||!s.online||s.video.stream!==frame?.stream||
+     s.video.generation!==frame.generation)return false
+  const bound={...targetOf(s),generation:frame.generation,stream:frame.stream,epoch:s.epoch}
+  if(held&&(held.pane!==state.pane.pane||held.stamp!==inputStamp(bound)))return false
+  if(!activeReview)void transfer(s.device,true,bound)
+  return true
+}
+function inputFailure(e:unknown){
+  warn(e)
+  refresh()
+}
+export function binding(){
+  const b=context()
+  return b?inputStamp(b):''
+}
+
+// Aggregate device round trips only. Never retain keys, coordinates or clipboard content.
+let elapsed:number[]=[]
+let measuredStream=''
+function measure(stamp:string,start:number){
+  if(binding()!==stamp)return
+  if(measuredStream!==stamp){measuredStream=stamp;elapsed=[]}
+  if(elapsed.length===120)elapsed.shift()
+  elapsed.push(performance.now()-start)
+}
+export function inputTimes(){
+  if(measuredStream!==binding()||!elapsed.length)return null
+  const samples=[...elapsed].sort((a,b)=>a-b)
+  const percentile=(q:number)=>samples[Math.ceil(samples.length*q)-1].toFixed(1)
+  return {count:samples.length,median:percentile(.5),p95:percentile(.95)}
+}
+
+let inputEpoch=0,queued=0
+let copying=false
+let tail:Promise<unknown>=Promise.resolve()
+function invalidateInput(){cancelContact();inputEpoch++;queued=0;copying=false;tail=Promise.resolve()}
+
+type Segment={phase:'down'|'move'|'up'|'cancel';point:Point}
+interface Gesture {
+  bound:Bound
+  pane:string
+  id:string
+  stamp:string
+  last:Point
+  waiting:Segment[]
+  busy:boolean
+  ending:boolean
+  released?:number
+  timeout:number
+}
+let contact:Gesture|undefined
+
+// Only the focused mirror's own keyboard events can bridge an outstanding UP.
+// A tap, clipboard request or handoff is never part of this short-lived burst.
+type EditorInput=Extract<Input,{action:'text'|'key'|'shortcut'}>
+interface Typing {
+  id:string
+  bound:Bound
+  pane:string
+  stamp:string
+  editor:HTMLTextAreaElement
+  deadline:number
+  timer:number
+  pending:EditorInput[]
+  sending:boolean
+}
+let typing:Typing|undefined
+let typingPausedUntil=0
+function sameEditor(k:Typing){
+  return typing===k&&performance.now()<k.deadline&&document.hasFocus()&&!document.hidden&&
+    k.editor.isConnected&&!k.editor.readOnly&&document.activeElement===k.editor&&
+    !state.sheet&&state.page==='overview'&&state.pane?.pane===k.pane&&binding()===k.stamp&&
+    state.surface?.capabilities?.touch===true&&state.surface.capabilities.control!=='blocked'
+}
+function editorBlur(){stopTyping()}
+function stopTyping(notify=true){
+  const k=typing
+  if(!k)return
+  typing=undefined
+  clearTimeout(k.timer)
+  k.editor.removeEventListener('blur',editorBlur)
+  if(contact?.id===k.id)contact.released=undefined
+  const skipped=k.pending.length
+  // Never downgrade the rest of a failed burst to unbound keystrokes.
+  if(skipped||k.sending||!notify)typingPausedUntil=k.deadline
+  k.pending.length=0
+  // May run during publication of a different pane. Do not re-enter publish.
+  if(skipped&&notify)queueMicrotask(()=>{
+    if(!retiring&&state.visible)toast('等待中的按键未发送，请核对手机输入框')
+  })
+}
+async function sendTyping(k:Typing){
+  if(k.sending||contact||typing!==k)return
+  k.sending=true
+  try{
+    while(typing===k&&k.pending.length){
+      if(!sameEditor(k))return stopTyping()
+      const start=performance.now()
+      const result=await call('input',{...k.bound,after_touch:k.id,...k.pending.shift()!})
+      if(result.dispatched!==true)throw Error('dispatch_outcome_unknown')
+      if(typing===k)measure(k.stamp,start)
+    }
+  }catch(e){
+    if(typing===k){stopTyping(false);inputFailure(e)}
+  }finally{k.sending=false}
+}
+function typeAfterUp(data:EditorInput,editor:HTMLTextAreaElement){
+  let k=typing
+  if(!k){
+    const g=contact
+    if(!g?.ending||g.released===undefined)return toast('触控尚未确认，按键未发送')
+    const deadline=g.released+1000
+    k=typing={id:g.id,bound:g.bound,pane:g.pane,stamp:g.stamp,editor,deadline,
+      pending:[],sending:false,timer:0}
+    editor.addEventListener('blur',editorBlur)
+    k.timer=window.setTimeout(()=>{
+      if(!typing||typing!==k)return
+      const unknown=typing.sending&&!typing.pending.length
+      stopTyping()
+      if(unknown)warn(Error('dispatch_outcome_unknown'))
+    },Math.max(0,deadline-performance.now()))
+  }
+  if(k.editor!==editor||!sameEditor(k)||k.pending.length>=12){
+    stopTyping(false)
+    return toast('按键未发送，请核对手机输入框')
+  }
+  k.pending.push(data)
+  if(!contact)void sendTyping(k)
+}
+
+// One in flight, the first and most recent pending move, then a single terminator.
+// A CANCEL is addressed to the original pane, never to whatever is selected now.
+async function pump(g:Gesture){
+  if(g.busy||!g.waiting.length)return
+  g.busy=true
+  try{
+    while(g.waiting.length){
+      const segment=g.waiting.shift()!
+      const phase=segment.phase==='cancel'||g.stamp===binding()?segment.phase:'cancel'
+      const start=performance.now()
+      const result=await call('input',{...g.bound,action:'touch',
+        arguments:{...segment.point,id:g.id,pane:g.pane,phase}})
+      if(result.dispatched!==true)throw Error('dispatch_outcome_unknown')
+      if(phase!=='cancel')measure(g.stamp,start)
+      if(phase==='up'||phase==='cancel'){
+        clearTimeout(g.timeout)
+        if(contact===g){
+          contact=undefined
+          if(phase==='up'&&typing?.id===g.id)void sendTyping(typing)
+          else stopTyping()
+        }
+        break
+      }
+    }
+  }catch(e){
+    clearTimeout(g.timeout)
+    if(contact===g){contact=undefined;stopTyping(false);inputFailure(e)}
+  }finally{g.busy=false}
+}
+export function beginContact(point:Point){
+  const sending=typing?.sending
+  stopTyping()
+  const bound=context()
+  if(!bound||!state.pane||contact||sending||queued||!state.surface?.capabilities?.touch)return false
+  typingPausedUntil=0
+  contact={bound,pane:state.pane.pane,id:crypto.randomUUID(),stamp:binding(),last:point,
+    waiting:[{phase:'down',point}],busy:false,ending:false,timeout:window.setTimeout(cancelContact,4800)}
+  void pump(contact)
+  return true
+}
+export function moveContact(point:Point,up=false){
+  const g=contact
+  if(!g||g.ending)return
+  if(g.stamp!==binding())return cancelContact()
+  g.last=point
+  g.ending=up
+  if(up)g.released=performance.now()
+  if(!up&&g.waiting.length===2)g.waiting.pop()
+  g.waiting.push({point,phase:up?'up':'move'})
+  void pump(g)
+}
+export function cancelContact(){
+  stopTyping()
+  const g=contact
+  if(!g)return
+  contact=undefined
+  clearTimeout(g.timeout)
+  g.ending=true
+  g.waiting=[{phase:'cancel',point:g.last}]
+  void pump(g)
+}
+export function input(data:Input|'copy'|'paste',editor?:HTMLTextAreaElement){
+  if(state.surface?.capabilities?.control==='blocked')return toast('请在手机上允许 Companion 操控主屏，再复查设备能力')
+  if(editor&&performance.now()<typingPausedUntil)return toast('按键未发送，请重新点按手机输入框')
+  if(contact||typing){
+    if(editor&&typeof data!=='string'&&(data.action==='text'||data.action==='key'||data.action==='shortcut'))
+      return typeAfterUp(data,editor)
+    const sending=typing?.sending
+    stopTyping()
+    if(contact||sending)return
+  }
+  if(typeof data==='string'&&copying)return warn(Error('clipboard_busy'))
+  const bound=context()
+  if(!bound){warn(Error(state.surface?.busy&&!state.surface.human?'takeover_required':'no_frame'));return}
+  if(queued>=12){invalidateInput();warn(Error('input_busy'));return}
+  const key=binding(),epoch=inputEpoch
+  const pane=state.pane?.pane
+  if(typeof data==='string')copying=true
+  queued++
+  tail=tail.then(async()=>{
+    if(epoch!==inputEpoch||binding()!==key)return
+    try{
+      if(typeof data==='string'){
+        await call(data,bound)
+        if(data==='copy'&&epoch===inputEpoch&&binding()===key)toast('已复制手机选区')
+        return
+      }
+      const start=performance.now()
+      await call('input',{...bound,...data})
+      // A launch can deliver its new keyframe before the IPC reply. The old
+      // frame binding must stay invalid, but the successful launch still closes
+      // its own app list and requests the new display generation.
+      if(data.action==='launch'&&state.pane?.pane===pane){
+        if(state.sheet==='apps')sheet('')
+        refresh()
+        return
+      }
+      if(epoch===inputEpoch&&binding()===key){
+        measure(key,start)
+        if(data.action==='power')publish({poweredOff:!data.arguments.on})
+        if(state.host.demo)refresh()
+      }
+    }catch(e){
+      if(epoch===inputEpoch){invalidateInput();inputFailure(e)}
+    }
+  }).finally(()=>{
+    if(epoch===inputEpoch){
+      queued--
+      if(typeof data==='string')copying=false
+    }
+  })
+}
+export const keypress=(name:Key,editor?:HTMLTextAreaElement)=>input({action:'key',arguments:{name}},editor)
+export function sendText(text:string,editor?:HTMLTextAreaElement){
+  if(text.length>4096){toast('文字过长，最多 4096 个字符');return}
+  if(text)input({action:'text',arguments:{text,mode:'insert'}},editor)
+}
+export async function transferFile(push:boolean,id?:string){
+  const bound=context()
+  if(!bound)return toast('本设备正在协作，请先接管')
+  if(!state.surface?.capabilities?.files)return toast('请连接已授权文件的 Companion')
+  try{
+    const r=push?await call('file_push',{...bound,id}):await call('file_pull',bound)
+    toast((push?'已发送':'已取回')+' · '+r.bytes.toLocaleString()+' B')
+  }catch(e){warn(e)}
+}
