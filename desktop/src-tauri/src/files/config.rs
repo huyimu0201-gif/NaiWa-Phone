@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A preview authorizes a replacement of exactly one user-selected version.
-//! No discovery of installed clients. Paths and preserved content stay native.
+//! A preview authorizes a replacement of exactly one file version.
+//! Paths and preserved content stay native.
 use super::*;
 
 const FAILED: &str = "config_write_failed";
@@ -10,6 +10,12 @@ pub struct Undo {
     backup: PathBuf,
     original: String,
     applied: String,
+}
+
+impl Undo {
+    pub(super) fn same_target(&self, other: &Self) -> bool {
+        self.target == other.target
+    }
 }
 
 pub fn matches_client(client: Client, path: &Path) -> bool {
@@ -98,7 +104,7 @@ fn stage(source: &Path, data: &str) -> HostResult<NamedTempFile> {
     Ok(temp)
 }
 
-fn version(path: &Path, expected: &str) -> HostResult<fs::File> {
+fn regular_file(path: &Path) -> HostResult<fs::File> {
     check_path(path, false)?;
     let mut options = fs::File::options();
     options.read(true);
@@ -113,9 +119,9 @@ fn version(path: &Path, expected: &str) -> HostResult<fs::File> {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    let mut f = options.open(path).map_err(|_| "source_changed")?;
+    let f = options.open(path).map_err(|_| "source_changed")?;
     let metadata = f.metadata().map_err(|_| "source_changed")?;
-    if !plain(&metadata) || !metadata.is_file() || metadata.len() != expected.len() as u64 {
+    if !plain(&metadata) || !metadata.is_file() {
         return Err("source_changed".into());
     }
     #[cfg(windows)]
@@ -137,6 +143,27 @@ fn version(path: &Path, expected: &str) -> HostResult<fs::File> {
         if metadata.nlink() != 1 {
             return Err("invalid_file".into());
         }
+    }
+    Ok(f)
+}
+
+// Check link count on the open handle *before* touching the first byte.
+pub(super) fn read_local(path: &Path) -> HostResult<String> {
+    let file = regular_file(path)?;
+    let mut text = String::new();
+    file.take(131073)
+        .read_to_string(&mut text)
+        .map_err(|_| "invalid_file")?;
+    if text.len() > 131072 || text.contains('\0') {
+        return Err("invalid_file".into());
+    }
+    Ok(text)
+}
+
+fn version(path: &Path, expected: &str) -> HostResult<fs::File> {
+    let mut f = regular_file(path)?;
+    if f.metadata().map_err(|_| "source_changed")?.len() != expected.len() as u64 {
+        return Err("source_changed".into());
     }
     let mut bytes = Vec::with_capacity(expected.len());
     (&mut f)

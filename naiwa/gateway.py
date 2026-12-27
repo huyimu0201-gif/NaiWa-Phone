@@ -17,6 +17,7 @@ from .contract import CATALOG, Fault, action_of, validated
 from .demo import DemoProvider
 from .engine.input import LaunchConflict, LaunchUnverified
 from .lease import Lease, View
+from .playbooks import Trace
 from .pool import LocalReview, Pool
 from .safety import Policy, SafetyError
 from .safety.mode import ApprovalMode
@@ -124,6 +125,7 @@ class Gateway:
 
     def journal(self) -> Journal:
         journal = Journal(self.audit_dir)
+        journal.trace = Trace()
         with self._lock:
             self._journals[journal.task] = journal
             while len(self._journals) > 128:
@@ -164,6 +166,18 @@ class Gateway:
                     lane, end = event
                     if not end and lane["device"] == device:
                         lane.update(action=action, phase="working", steps=journal.total)
+
+    def reusable(self, task):
+        with self._lock:
+            journal = self._journals.get(task)
+            if (
+                not journal
+                or not journal.total
+                or journal.failed
+                or journal.summary()["phase"] != "done"
+            ):
+                raise Fault("no_reusable_task")
+            return journal.trace.build(task)
 
     def report(self, task):
         with self._lock:
@@ -207,6 +221,7 @@ class Client:
         self._sent = False
         self._kind = "agent"
         self.rehearsal_review = False
+        self.local_playbook = False
 
     def identify(self, name: object):
         self._kind = client_kind(name)
@@ -256,6 +271,7 @@ class Client:
         if self._serial.acquire(blocking=False):
             try:
                 self._activity("close", "done")
+                self.audit.trace.finished = True
                 self._release()
             finally:
                 self._serial.release()
@@ -317,6 +333,7 @@ class Client:
                 status == "blocked" and isinstance(exc, SafetyError) and exc.code == "human_control"
             )
             if self._sent:
+                self.audit.trace.invalid = True
                 # Failure after entering the device write boundary is never a retry instruction.
                 raise Fault("dispatch_outcome_unknown") from None
             raise _error(exc) from None
@@ -334,6 +351,7 @@ class Client:
                 )
                 if name == "phone_close":
                     self._activity(action, "done")
+                    self.audit.trace.finished = True
                     self.audit = self.gateway.journal()
                 elif owner_blocked and not self.audit.failed:
                     self._activity(action, "handoff")
@@ -429,6 +447,7 @@ class Client:
             }[action]
             with lease.surface.device.io:
                 result = lease.expose(lease.inspect(), mode, query=fields.get("query", ""))
+                self.audit.trace.observe(lease.surface.target.virtual, lease.latest)
                 if mode == "connect":
                     result["task"] = self.audit.task
                 elif lease.failures >= 2 and not result["protected"]:
@@ -571,8 +590,12 @@ class Client:
                 args = lease.target(args, before)
             risk = lease.policy.classify(before.scene, op, args, strict=lease.strict())
             self._risk = risk or "none"
-            review = self.gateway.approval.required(risk, before.scene.source) or (
-                self.rehearsal_review and type(surface.target.provider) is DemoProvider and risk
+            review = (
+                (self.local_playbook and risk)
+                or self.gateway.approval.required(risk, before.scene.source)
+                or (
+                    self.rehearsal_review and type(surface.target.provider) is DemoProvider and risk
+                )
             )
             # A request consumes this observation even when the user declines.
             lease.latest = None
@@ -596,6 +619,36 @@ class Client:
                 self._review.ready.set()
                 data, elapsed = self._dispatch(lease, current, op, args)
         response = lease.feedback(current, op, args, data, mode, wait_ms, self.live)
+        # Capture only stable, projected identifiers. Never persist a screen label,
+        # typed value, review ticket or pixel coordinate in a reusable task.
+        scene = before.scene
+        node = args.get("node")
+        if op in ("text", "tap"):
+            candidates = [
+                n
+                for n in scene.nodes
+                if n["enabled"]
+                and (
+                    (op == "text" and n["editable"] and n["focused"])
+                    or (
+                        op == "tap"
+                        and (n["clickable"] or n["editable"])
+                        and n["box"][0] <= args["x"] < n["box"][2]
+                        and n["box"][1] <= args["y"] < n["box"][3]
+                    )
+                )
+            ]
+            node = candidates[0] if len(candidates) == 1 else None
+        self.audit.trace.record(
+            op,
+            args["package"] if op == "launch" else scene.package,
+            node,
+            ready=response["ready"],
+            safe=not risk
+            and scene.source == "access"
+            and not args.get("expected_title")
+            and (op != "text" or (scene.matches_text("") and args.get("mode") != "clear")),
+        )
         response["dispatch_ms"] = round(elapsed, 2)
         return response
 

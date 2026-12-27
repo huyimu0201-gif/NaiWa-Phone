@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type {PlaybookOps} from './playbookTypes'
 import type { Codec } from './video'
 
 export type Route = 'auto' | 'usb' | 'wifi' | 'secure'
@@ -72,6 +73,19 @@ export type Input =
   | {action:'power';arguments:{on:boolean}}
 
 type Ops = {
+  enroll_companion:[{request:import('./enrollment').EnrollmentRequest},import('./enrollment').EnrollmentReply]
+  mcp_scan:[{},{clients:{client:Client;status:'connected'|'detected'|'missing';blocked:boolean}[]}]
+  mcp_preview:[{client:Client},{client:Client;id:string;diff:string;path:string;addition:string}]
+  mcp_write:[{id:string;confirm:true},{backup:string;verified:boolean}]
+  mcp_undo:[{backup:string;confirm:true},{restored:true}]
+  playbook_list:PlaybookOps['playbook_list']
+  playbook_save:PlaybookOps['playbook_save']
+  playbook_import:PlaybookOps['playbook_import']
+  playbook_export:PlaybookOps['playbook_export']
+  playbook_start:PlaybookOps['playbook_start']
+  playbook_advance:PlaybookOps['playbook_advance']
+  playbook_status:PlaybookOps['playbook_status']
+  playbook_cancel:PlaybookOps['playbook_cancel']
   host:[{},Host]
   confirm_local:[{id:string;allow:boolean},{accepted:true}]
   window:[{action:WindowAction;edge?:Edge;aspect?:number},Host]

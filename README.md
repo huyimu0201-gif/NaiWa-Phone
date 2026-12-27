@@ -1,27 +1,31 @@
-# NaiWa Phone
+# NaiWa Phone — Let your AI work on your phone
+
+**Local-first · Open Source · Agent-agnostic**
+
+Connect your Android phone, choose a screen, and decide which apps your AI can use. Next time, open a saved playbook, change the search term or meeting outline, and check each result. The playbook pauses when a decision is yours.
+
+**NaiWa uploads nothing to the cloud in local mode.** Your chosen client and its settings determine what a third-party agent or model receives. NaiWa runs on Windows and controls Android devices only.
+
+**Try it offline**　Launch with `--demo` and choose **任务剧本 → 查找阅读资料** in Studio. No account, phone or AI client required. [Playbook format and examples](docs/PLAYBOOKS.md)
 
 [简体中文](README_CN.md) · [Windows installation](#install-on-windows) · [Build from source](#build-from-source) · [Screenshot gallery](docs/PHASE3B_GALLERY.html)
 
 ![NaiWa Phone Studio showing four-device collaboration in dark and light themes](docs/media/hero.png)
 
-Mirror an Android phone on Windows, type with your keyboard, or let several AI agents work on separate phones. **Press F8 in the foreground NaiWa window to take back the current phone.** The other phones keep running.
-
-Windows hosts the app. NaiWa controls only Android devices and provides no Windows desktop control. You can mirror a phone without an AI client, cloud connection or Companion APK.
-
 ## Install on Windows
 
-Open this repository’s **Releases** page and find **0.3.0 → Assets**. Download `SHA256SUMS.txt` and one Windows x64 package. The app uses the Microsoft Edge WebView2 Runtime on your PC.
+These are the 0.4.0 filenames. Once published, open **Releases → 0.4.0 → Assets** and download `SHA256SUMS.txt` and one Windows x64 package. The app uses the Microsoft Edge WebView2 Runtime on your PC.
 
 | Download | How to start |
 | --- | --- |
-| `NaiWa-Phone-0.3.0-setup.exe` | Run the per-user installer (.NET Framework 4.8), then open NaiWa Phone from Start. |
-| `NaiWa-Phone-0.3.0-windows-x64.zip` | Extract the entire ZIP to a local folder. Keep its files together and double-click `naiwa-phone-desktop.exe`. |
+| `NaiWa-Phone-0.4.0-setup.exe` | Run the per-user installer (.NET Framework 4.8), then open NaiWa Phone from Start. |
+| `NaiWa-Phone-0.4.0-windows-x64.zip` | Extract the entire ZIP to a local folder. Keep its files together and double-click `naiwa-phone-desktop.exe`. |
 
 Before opening the download, compare its SHA-256 with the matching line in the release checksum file. In PowerShell, open the download folder and run the command for your file.
 
 ```powershell
-Get-FileHash .\NaiWa-Phone-0.3.0-setup.exe -Algorithm SHA256
-Get-FileHash .\NaiWa-Phone-0.3.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.4.0-setup.exe -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.4.0-windows-x64.zip -Algorithm SHA256
 ```
 
 Both packages include Python, its dependencies, ADB and the official `scrcpy-server-v5.2`. You don’t need to set up a development environment or change `PATH`. Launching normally opens the real-device workspace. To try four simulated phones without starting ADB, run `.\naiwa-phone-desktop.exe --demo` from the app folder.
@@ -34,6 +38,12 @@ Both packages include Python, its dependencies, ADB and the official `scrcpy-ser
 
 For Android 11 and newer, you can also put both devices on the same trusted Wi-Fi network, select **无线配对** in Studio and scan the one-time QR code from Android’s **Wireless debugging** settings. See the [Android connection guide](docs/ENGINE.md) for pairing codes and Android 10–17 capability limits.
 
+### Save a task for next time
+
+- Open **审计回放** (Audit), select a completed task and click **保存为剧本**. In **任务剧本** (Playbooks), fill in fresh inputs, check the device, screen, apps and success criteria, then advance one step at a time. An uncertain write can only be rechecked. Import and export local JSON to move a playbook.
+- Under **无线配对 → Companion**, create a passphrase-protected local identity, exchange `desktop.crt` and `phone.crt` and compare both full SHA-256 fingerprints. Enter the LAN address and port, save and connect to the encrypted main display. Screen capture and accessibility still require approval on Android.
+- **MCP 配置** checks seven standard client locations. Review the proposed change for one client. On confirmation, Studio creates a `.bak` backup, writes the registration and checks the stdio handshake and tool list. Undo is available for five minutes in the same session if neither file has changed.
+
 ## Choose a starting point
 
 The first Studio tour offers four paths. Press **Esc** to skip it and **?** in the title bar to reopen it.
@@ -41,7 +51,7 @@ The first Studio tour offers four paths. Press **Esc** to skip it and **?** in t
 | Path | First steps |
 | --- | --- |
 | [Free Mirroring](docs/screenshots/phase3b/25-mirror.png) | Use USB or wireless debugging. Hover over the top edge of the compact mirror for controls. Press **Alt+D** for apps and files. |
-| [Local AI](docs/screenshots/phase3b/26-local.png) | Keep the real-device workspace open. In **MCP 配置**, choose a client, review its configuration and save a copy. Reload your client and call `phone_list_devices` to verify the connection. |
+| [Local AI](docs/screenshots/phase3b/26-local.png) | Keep the real-device workspace open. In **MCP 配置**, choose one of the detected clients, review the diff and confirm backup and registration. Reload your client and call `phone_list_devices` to verify the connection. |
 | [Cloud Muse](docs/screenshots/phase3b/27-cloud.png) | Use MuseLink to delegate a task to a local agent. For a direct connection, follow [Muse channel B](docs/MUSE.md) with a dedicated HTTPS endpoint and separate Bearer credential. Remote access is off by default. Never forward the Studio port. |
 | [Developer CLI](docs/screenshots/phase3b/28-dev.png) | From the app folder run `.\runtime\python.exe -I -B -X utf8 .\app\run.py --help`. The [Android skill](skills/naiwa-phone/SKILL.md) covers display selection, the MCP tools and handoff. |
 
@@ -53,14 +63,14 @@ These loops show real desktop captures from the offline demo with simulated phon
 
 ## Who can see and act
 
-- **Owner** — You retain 100% of manual control. Agent filters never black out your mirror or require approval for your own actions. Android’s capture restrictions, permissions and checks on the active screen and input focus still apply.
+- **Owner** — You can control the phone directly through an authorized mirror. Agent filters never black out your mirror or require approval for your own actions. Android’s capture restrictions, permissions and checks on the active screen and input focus still apply.
 - **Agents** — By default, `payments-only` lets agents act on verified non-payment screens. On a detected payment page, agents see a black image and no controls. Writes are blocked even with approval. Detection depends on screen evidence and may miss custom interfaces. Agents receive filtered controls and redrawn images. Raw video stays on the authorized human channel.
-- **Takeover** — During an agent task, press **F8** with NaiWa in front or click the mirror. The first click only pauses the agents on that phone. The next click reaches Android. Only you can select **继续** (Resume). Agents must observe the phone again.
+- **Takeover** — During an agent task, press **F8** with NaiWa in front or click the mirror. Takeover immediately freezes new dispatches and invalidates old leases on that phone. Actions already sent may finish. The click that triggers takeover is consumed. Only you can select **继续** (Resume). Agents must observe the phone again.
 - **Review** — Enable `strict` in Preferences for one-time review of risky actions. Requests expire after 30 seconds by default. See [safety and privacy](docs/SAFETY.md) for restrictions, app exclusions and audit behavior.
 
 ### Optional Companion
 
-For encrypted mirroring on a trusted LAN, pair [NaiWa Companion](docs/COMPANION.md) with your computer. It supports the main display, an optional input method, accessibility controls and file grants. You approve each screen-sharing session on the phone.
+Desktop 0.4.0 continues to use Companion 0.3.0. For encrypted mirroring on a trusted LAN, pair [NaiWa Companion](docs/COMPANION.md) with your computer. It supports the main display, an optional input method, accessibility controls and file grants. You approve each screen-sharing session on the phone.
 
 When the release includes a maintainer-signed APK, open the **USB main display**, finish any agent tasks, then choose **连接 → 一键安装 Companion**. Studio prefers an existing `%LOCALAPPDATA%\NaiWa-Companion-0.3.0.apk` over the bundled copy. Alternatively, download `NaiWa-Companion-0.3.0.apk` from the release and install it directly on Android.
 

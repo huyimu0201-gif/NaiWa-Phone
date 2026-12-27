@@ -6,6 +6,10 @@ use tauri::WebviewWindow;
 
 #[derive(Clone, Copy)]
 pub enum FileDialog {
+    OpenPhoneCert,
+    SaveDesktopCert,
+    OpenBook,
+    SaveBook,
     OpenCopy,
     SaveCopy,
     Send,

@@ -1,9 +1,9 @@
 {
   "locks": {
-    "desktop/package.json": "8da42b2187d1fe9b6dbb51e4d006396c8f5ed950a59554bbe399fd1b067e73ff",
-    "desktop/package-lock.json": "661918c52edb44b95ec29a7cadc5cd66bbb2f140826024b8928aad07333d908c",
-    "desktop/src-tauri/Cargo.toml": "18983ec5d4eb90472734599771e530ec932364c1906b63a0a68b1f24f8b57acd",
-    "desktop/src-tauri/Cargo.lock": "c5ec583a3cc87531283e7cf418dccbbce0c89ad90804917ae03abfe443f43b94"
+    "desktop/package.json": "aad47e42149c9ebde5af962be1f5342e483ef907ca4288a282b8d3c11e8f62d4",
+    "desktop/package-lock.json": "083a9170a8f81733c18855ce590ae6232b9e2d6075c032732b2fc9afd0f34537",
+    "desktop/src-tauri/Cargo.toml": "146e47794e7308340794a463f83d5656c2afc87e530e4a94d54680561c9efae2",
+    "desktop/src-tauri/Cargo.lock": "e474e9ea988d82808373cca558ee295bd6dcf234336c6d14b0dca02236ee60bb"
   },
   "npm": {
     "framer-motion 15.0.3": "MIT",

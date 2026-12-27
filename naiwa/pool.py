@@ -265,11 +265,26 @@ class Pool:
         self._lock = threading.RLock()
         self._stopped = False
 
+    def enroll(self, alias: str, provider: Provider, prior: Provider | None) -> None:
+        """Publish a verified Companion identity without disturbing leases or handoffs."""
+        with self._lock:
+            if self._stopped:
+                raise Fault("service_closed")
+            if prior is None:
+                if alias in self._aliases or alias in self._devices:
+                    raise Fault("ambiguous_device")
+                self.providers = (*self.providers, provider)
+            else:
+                if prior not in self.providers or self._tracks.get(alias, ("", 0))[1]:
+                    raise Fault("companion_busy")
+                self.providers = tuple(provider if p is prior else p for p in self.providers)
+
     def inventory(self) -> list[tuple[dict, Provider]]:
         found = []
         aliases = set()
         failed = 0
-        for provider in self.providers:
+        providers = self.providers
+        for provider in providers:
             try:
                 rows = provider.list_devices()
             except (OSError, RuntimeError, ValueError):
@@ -281,7 +296,7 @@ class Pool:
                     raise Fault("ambiguous_device")
                 aliases.add(alias)
                 found.append((row, provider))
-        if failed and failed == len(self.providers):
+        if failed and failed == len(providers):
             raise Fault("discovery_unavailable")
         return found
 
@@ -416,6 +431,13 @@ class Pool:
 
     def acquire(self, owner: str, fields: dict, *, human=False) -> Surface:
         return self._attach(owner, self.select(fields), human)
+
+    def join(self, owner: str, surface: Surface) -> Surface:
+        """Join an existing pane without discovery, fallback or opening another display."""
+        with surface.device.io:
+            if surface.device.surfaces.get(surface.target.virtual) is not surface:
+                raise Fault("display_unavailable")
+            return self._attach(owner, surface.target, False)
 
     def acquire_side(self, owner: str, source: Surface) -> Surface:
         """Pin a new desktop surface to the verified primary's provider and profile.

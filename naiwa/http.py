@@ -190,6 +190,7 @@ class Server:
         while True:
             await asyncio.sleep(0.4)
             self.desktop.pairing.sweep()
+            self.desktop.enrollment.sweep()
             self.desktop.transfers.sweep()
             for sessions in (self.sessions, self._remote_sessions):
                 for sid, session in list(sessions.items()):

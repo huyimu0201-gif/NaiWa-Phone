@@ -103,7 +103,7 @@ def test_no_renderer_control_channel(value):
 
 
 def test_scan_covers_sources_and_generated_inputs_are_not_deliverables(tree):
-    assert desktop_contract(tree) == 40
+    assert desktop_contract(tree) == 53
     assert {
         "desktop/src/main.tsx",
         "desktop/src/phone.css",

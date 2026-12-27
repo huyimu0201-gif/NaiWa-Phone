@@ -39,6 +39,28 @@ fn rows(source: &Value, keys: &str) -> HostResult<Value> {
         .map(Value::Array)
 }
 
+fn book_run(source: &Value) -> HostResult<Value> {
+    let mut out = fields(source, "id book device virtual index revision state error")?;
+    out["apps"] = strings(&source["apps"])?;
+    Ok(out)
+}
+
+fn book(source: &Value) -> HostResult<Value> {
+    let mut out = fields(source, "id version goal official")?;
+    let scope = &source["permissions"];
+    out["permissions"] = fields(scope, "screen confirmation")?;
+    out["permissions"]["apps"] = strings(&scope["apps"])?;
+    out["steps"] = rows(
+        &source["steps"],
+        "action app success checkpoint parameter selector note",
+    )?;
+    out["parameters"] = json!({});
+    for (key, param) in source["parameters"].as_object().ok_or(BAD)? {
+        out["parameters"][key] = fields(param, "type label default")?;
+    }
+    Ok(out)
+}
+
 fn guide(source: &Value) -> HostResult<Value> {
     let mut g = fields(
         source,
@@ -191,6 +213,17 @@ pub fn public(req: &Request, reply: &Value, port: u16) -> HostResult<Value> {
         }
         FileList { .. } => Ok(json!({"entries":rows(&reply["entries"],"name dir size")?})),
         FilePush { .. } | FilePull(_) => fields(reply, "bytes name"),
+        PlaybookList {} => {
+            let mut out = json!({"books":reply["books"].as_array().ok_or(BAD)?
+                .iter().map(book).collect::<HostResult<Vec<_>>>()?});
+            if let Some(run) = reply.get("run") {
+                out["run"] = book_run(run)?;
+            }
+            Ok(out)
+        }
+        PlaybookStart { .. } | PlaybookAdvance { .. } | PlaybookStatus { .. } => book_run(reply),
+        PlaybookCancel { .. } => fields(reply, "cancelled"),
+        PlaybookSave { .. } => fields(reply, "id"),
         ConfigPreview { .. } => fields(reply, "client name changed preview diff"),
         Report { .. } => fields(reply, "html"),
         Rehearse { .. } => fields(reply, "started"),
@@ -201,6 +234,13 @@ pub fn public(req: &Request, reply: &Value, port: u16) -> HostResult<Value> {
         | ShowReview { .. }
         | Window { .. }
         | ConfigApply { .. }
+        | McpScan {}
+        | McpPreview { .. }
+        | McpWrite { .. }
+        | McpUndo { .. }
+        | EnrollCompanion { .. }
+        | PlaybookImport {}
+        | PlaybookExport { .. }
         | ConfigWrite { .. }
         | ConfigRollback { .. }
         | GifSave { .. }

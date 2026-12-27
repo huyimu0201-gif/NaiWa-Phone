@@ -75,8 +75,8 @@ function Snippet({text,label,prose=false}:{text:string;label:string;prose?:boole
   </div>
 }
 
-// Examples only. Do not probe the home directory or ask the host to open a
-// path on behalf of the user. The file picker is the sole grant for a merge.
+// The picker also supports non-default locations. These hints never become
+// native path arguments. The host owns its independent fixed allowlist.
 const locations:Record<Client,[string,string]>={
   codex:['%USERPROFILE%\\.codex\\config.toml','如设置了 CODEX_HOME，请选该目录的 config.toml。'],
   'claude-code':['%USERPROFILE%\\.claude.json','这是用户级配置。若只用于当前项目，选项目内的 .mcp.json。'],
@@ -157,7 +157,7 @@ function Local(){
   const [client,select]=useState<Client>('codex')
   const [portable,choose]=useState(false)
   return <>
-    <p>保持真机工作台运行。把下面这段发给能编辑本机配置的 Agent。也可点下方「打开 MCP 配置」，按客户端提示自己设置。</p>
+    <p>保持真机工作台运行。点下方「打开 MCP 配置」，在检测到的客户端旁点「接入」，核对变更后确认备份和写入。重启客户端后可请它调用 phone_list_devices。也可把下面这段发给能编辑本机配置的 Agent。</p>
     <Snippet label="复制给 Agent" text={agentRequest} prose/>
     <Segments className="route-tabs" role="group" aria-label="其他接入方式">
       {['PowerShell 预览','手动设置'].map((title,i)=>

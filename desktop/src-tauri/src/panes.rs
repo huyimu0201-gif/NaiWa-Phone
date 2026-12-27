@@ -63,7 +63,13 @@ impl Pane {
             Copy(b) | Paste(b) | Intercept(b) | InstallCompanion(b) => {
                 self.matches(&b.device, b.isolated)
             }
-            Apps {
+            PlaybookStart {
+                device, isolated, ..
+            }
+            | PlaybookAdvance {
+                device, isolated, ..
+            }
+            | Apps {
                 device, isolated, ..
             }
             | OpenApp {
@@ -221,6 +227,8 @@ impl Registry {
             }
             Close { .. }
             | StopWireless(_)
+            | PlaybookStart { .. }
+            | PlaybookAdvance { .. }
             | InstallCompanion(_)
             | VideoTicket(_)
             | Intercept(_)

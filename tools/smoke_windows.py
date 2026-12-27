@@ -25,8 +25,8 @@ if __package__:
 else:
     from probe_release_window import function, main_window, still_owned
 
-PORTABLE = "NaiWa-Phone-0.3.0-windows-x64.zip"
-INSTALLER = "NaiWa-Phone-0.3.0-setup.exe"
+PORTABLE = "NaiWa-Phone-0.4.0-windows-x64.zip"
+INSTALLER = "NaiWa-Phone-0.4.0-setup.exe"
 SUMS = "SHA256SUMS.txt"
 HOST = "naiwa-phone-desktop.exe"
 PYTHON = "runtime/python.exe"
@@ -223,7 +223,7 @@ def preflight(root: Path, env) -> None:
     python = (root / PYTHON, "-I", "-B", "-X", "utf8")
     if invoke(env, *python, "-c", IMPORT_CHECK, root).strip() != b"ready":
         raise RuntimeError("Embedded Python import test failed")
-    if invoke(env, *python, root / "app/run.py", "--version").strip() != b"0.3.0":
+    if invoke(env, *python, root / "app/run.py", "--version").strip() != b"0.4.0":
         raise RuntimeError("Unexpected NaiWa version")
     version = invoke(env, root / ADB, "version")
     if not re.search(rb"(?m)^Version 36\.0\.2(?:-|\s|$)", version):
@@ -231,7 +231,7 @@ def preflight(root: Path, env) -> None:
     if digest(root / SERVER) != SERVER_SHA256:
         raise RuntimeError("Unexpected scrcpy server digest")
     print(
-        "Clean PATH: Python 3.13.16 + dependencies, NaiWa 0.3.0, adb 36.0.2, scrcpy 5.2 SHA-256 OK"
+        "Clean PATH: Python 3.13.16 + dependencies, NaiWa 0.4.0, adb 36.0.2, scrcpy 5.2 SHA-256 OK"
     )
 
 

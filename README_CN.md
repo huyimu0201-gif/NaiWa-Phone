@@ -1,27 +1,31 @@
-# NaiWa Phone
+# NaiWa Phone — 让你的 AI，在你的手机上工作
+
+**本地优先 · 开源 · 自由选择 Agent**
+
+第一次，连上 Android 手机，选好屏幕和应用。下次，在 Studio 打开保存的任务剧本，换个关键词或一份提纲，逐步核对结果。需要本人决定的地方，剧本会停下来等你。
+
+**NaiWa 本机模式零云端上传。** 第三方 Agent 和模型的数据流向由所选客户端及其配置决定。Windows 只承载应用，NaiWa 仅操控 Android。
+
+**先试一遍**　用 `--demo` 打开离线演示，在「任务剧本」选择「查找阅读资料」。无需账号、真机或 AI 客户端。[查看剧本格式与示例](docs/PLAYBOOKS.md)
 
 [English](README.md) · [Windows 安装](#在-windows-上安装) · [从源码构建](#从源码构建) · [完整截图页](docs/PHASE3B_GALLERY.html)
 
 ![NaiWa Phone Studio 深浅双主题与奶蛙四机协作](docs/media/hero.png)
 
-把 Android 手机投到 Windows 上，用电脑键盘打字，也可以让多个 AI Agent 分别操作不同的手机。**在 NaiWa 窗口处于前台时按 F8，即可接管当前手机。** 其他手机上的任务继续运行。
-
-Windows 只承载应用。NaiWa 仅操控 Android 设备，不提供 Windows 桌面控制能力。只想投屏时，无需 AI 客户端、云端连接或 Companion APK。
-
 ## 在 Windows 上安装
 
-在本仓库的 **Releases** 页面找到 **0.3.0 → Assets**，下载 `SHA256SUMS.txt` 和下面任一 Windows x64 包。应用使用电脑上的 Microsoft Edge WebView2 运行时。
+以下是 0.4.0 的文件名。发布后，从仓库 **Releases → 0.4.0 → Assets** 下载 `SHA256SUMS.txt` 和下面任一 Windows x64 包。应用使用电脑上的 Microsoft Edge WebView2 运行时。
 
 | 文件 | 启动方式 |
 | --- | --- |
-| `NaiWa-Phone-0.3.0-setup.exe` | 运行安装程序（需 .NET Framework 4.8），为当前用户安装后，从开始菜单打开 NaiWa Phone。 |
-| `NaiWa-Phone-0.3.0-windows-x64.zip` | 将整个压缩包解压到本地文件夹，保留原目录结构，双击 `naiwa-phone-desktop.exe`。 |
+| `NaiWa-Phone-0.4.0-setup.exe` | 运行安装程序（需 .NET Framework 4.8），为当前用户安装后，从开始菜单打开 NaiWa Phone。 |
+| `NaiWa-Phone-0.4.0-windows-x64.zip` | 将整个压缩包解压到本地文件夹，保留原目录结构，双击 `naiwa-phone-desktop.exe`。 |
 
 打开下载的文件前，先核对它的 SHA-256 是否与发布清单中对应的值一致。在下载目录打开 PowerShell，按文件名选一条命令运行。
 
 ```powershell
-Get-FileHash .\NaiWa-Phone-0.3.0-setup.exe -Algorithm SHA256
-Get-FileHash .\NaiWa-Phone-0.3.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.4.0-setup.exe -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.4.0-windows-x64.zip -Algorithm SHA256
 ```
 
 两种包均含 Python、所需依赖、ADB 和官方 `scrcpy-server-v5.2`，无需另配开发环境或修改 `PATH`。默认打开真机工作台。想先试用四台模拟手机，可在应用目录运行 `.\naiwa-phone-desktop.exe --demo`，不启动 ADB。
@@ -34,6 +38,12 @@ Get-FileHash .\NaiWa-Phone-0.3.0-windows-x64.zip -Algorithm SHA256
 
 Android 11 及以上还可把手机和电脑连到同一可信 Wi-Fi，在 Studio 选择「无线配对」，用手机「无线调试」扫描一次性二维码。配对码和 Android 10–17 的分级能力见 [Android 连接指南](docs/ENGINE.md)。
 
+### 把任务留给下一次
+
+- 在「审计回放」中选择已完成的任务，点「保存为剧本」。在「任务剧本」填写参数，确认当前设备、屏幕、应用和每步判据后逐步执行。原输入需重新填写，执行结果不明时只重新核验。可导入或导出本地 JSON。
+- 在「无线配对 → Companion」生成受口令保护的本机证书，交换 `desktop.crt` 与 `phone.crt`，逐位核对两组 SHA-256 指纹。填写局域网地址和端口，保存后连接加密主屏。录屏和无障碍仍需在手机上授权。
+- 在「MCP 配置」查看本机检测结果。确认单个客户端的变更后，Studio 创建 `.bak` 备份并验证 stdio 握手和工具清单。可在本次会话写入后 5 分钟内撤销，原文件或备份发生变化时停止恢复。
+
 ## 选择上手方式
 
 首次进入 Studio 时可选择四条引导路线。按 **Esc** 跳过，点标题栏的 **?** 可重新打开。
@@ -41,7 +51,7 @@ Android 11 及以上还可把手机和电脑连到同一可信 Wi-Fi，在 Studi
 | 路线 | 第一步 |
 | --- | --- |
 | [免费投屏](docs/screenshots/phase3b/25-mirror.png) | 选 USB 或无线调试。鼠标移近悬浮机身顶边即可唤出控制胶囊。按 **Alt+D** 打开应用和文件抽屉。 |
-| [本机 AI](docs/screenshots/phase3b/26-local.png) | 保持真机工作台运行。进入「MCP 配置」，选择客户端，预览后另存副本。重载客户端，用 `phone_list_devices` 核对连接。 |
+| [本机 AI](docs/screenshots/phase3b/26-local.png) | 保持真机工作台运行。进入「MCP 配置」，在七个默认位置的检测结果中选择一个客户端，核对差异后确认备份并接入。重载客户端，用 `phone_list_devices` 核对连接。 |
 | [云端 Muse](docs/screenshots/phase3b/27-cloud.png) | 通过 MuseLink 派单给本机 Agent。需要云端直连时，按 [Muse 通道 B](docs/MUSE.md) 配置专用 HTTPS 入口和独立 Bearer 凭据。远程入口默认关闭，切勿转发工作台端口。 |
 | [开发者 CLI](docs/screenshots/phase3b/28-dev.png) | 在应用目录运行 `.\runtime\python.exe -I -B -X utf8 .\app\run.py --help`。选屏、MCP 工具和接管见 [Android 技能](skills/naiwa-phone/SKILL.md)。 |
 
@@ -53,14 +63,14 @@ Android 11 及以上还可把手机和电脑连到同一可信 Wi-Fi，在 Studi
 
 ## 谁能看，谁能操作
 
-- **机主**保留 100% 的手动操控权。Agent 的支付黑屏和审批规则不影响本人查看或操作。Android 的录屏限制、系统授权、当前屏幕和输入焦点校验仍然生效。
+- **机主**可以在授权镜像中直接操控手机。Agent 的支付黑屏和审批规则不影响本人查看或操作。Android 的录屏限制、系统授权、当前屏幕和输入焦点校验仍然生效。
 - **Agent** 默认使用 `payments-only`，可在已核验的非支付界面自动操作。识别到支付页时，只有 Agent 会看到黑屏和空控件，任何写入都无法审批放行。识别依赖页面证据，可能漏掉自绘界面。Agent 仅接收筛选过的控件和重绘图片，原始视频仅提供给获授权的人工端。
-- **接管**时，在 NaiWa 前台按 **F8** 或点击正在执行任务的镜像。第一次点击仅暂停该手机上的 Agent，下一次点击才发往手机。只有机主可以点「继续」，恢复后 Agent 必须重新观察。
+- **接管**时，在 NaiWa 前台按 **F8** 或点击正在执行任务的镜像。接管会立即冻结新派发并作废旧租约，已发往手机的动作仍可能完成。触发接管的那次点击不会发往手机。只有机主可以点「继续」，恢复后 Agent 必须重新观察。
 - **逐次复核**可在「偏好设置」开启 `strict`。高风险请求需单次审批，默认 30 秒过期。限制条件、应用屏蔽和审计规则见[安全与隐私](docs/SAFETY.md)。
 
 ### 可选的 Companion
 
-要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
+桌面端 0.4.0 继续兼容 Companion 0.3.0。要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
 
 发布包附带维护者签名版时，连接 **USB 主屏**，结束占用该手机的 Agent 任务，再点「连接 → 一键安装 Companion」。若本机已有 `%LOCALAPPDATA%\NaiWa-Companion-0.3.0.apk`，Studio 会优先使用该文件。也可从发布页下载 `NaiWa-Companion-0.3.0.apk`，直接在 Android 上安装。
 

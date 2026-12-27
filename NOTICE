@@ -68,7 +68,7 @@ Desktop sources and separately resolved dependencies
   base64 0.23.1 (MIT OR Apache-2.0), webview2-com 0.39.1 (MIT).
   TypeScript (Apache-2.0), esbuild and the React type packages (MIT) are
   development tools. No reference UI component is redistributed.
-  Tauri, tauri-runtime, tauri-build, tray-icon, Rust serde, serde_json,
+  Tauri, tauri-runtime, tauri-build, tray-icon, Rust serde, serde_json, toml,
   getrandom, tempfile and windows bindings use MIT and/or Apache-2.0.
   Optional Qt for Python is used only for independent local verification
   of the supplied icon layers. No Qt libraries are bundled.
@@ -80,8 +80,8 @@ Desktop sources and separately resolved dependencies
   Microsoft Edge WebView2 is a separately supplied Windows runtime.
   This source tree and Python wheel do not distribute an installer or WebView.
 
-Windows x64 distribution, version 0.3.0
-  naiwa-phone-desktop.exe and NaiWa-Phone-0.3.0-setup.exe are NaiWa Phone
+Windows x64 distribution, version 0.4.0
+  naiwa-phone-desktop.exe and NaiWa-Phone-0.4.0-setup.exe are NaiWa Phone
   components under Apache-2.0. The installer embeds the portable archive.
   The Windows build contains the official scrcpy server v5.2 and only the
   AOSP adb.exe, AdbWinApi.dll and AdbWinUsbApi.dll from Platform Tools

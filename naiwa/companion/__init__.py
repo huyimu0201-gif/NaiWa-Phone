@@ -52,6 +52,12 @@ class CompanionProvider:
             raise ValueError("unknown companion")
         return self._peers[device]
 
+    def conflicts(self, peer: Peer) -> bool:
+        return peer.device in self._peers or any(p.pin == peer.pin for p in self._peers.values())
+
+    def matches(self, peer: Peer) -> bool:
+        return peer.device in self._peers and self._peers[peer.device].pin == peer.pin
+
     def _info(self, peer: Peer) -> tuple[dict, dict, ControlStatus]:
         public = {"device": peer.device, "route": "secure", "state": "offline", "brand": "generic"}
         started = time.monotonic()

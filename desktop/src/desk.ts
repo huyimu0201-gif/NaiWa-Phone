@@ -6,7 +6,7 @@ import type {PaintedFrame} from './video'
 import {mapPoint} from './video'
 import {beforeResize, finishResize, prepareResize} from './motion'
 
-export type Page = 'overview'|'pair'|'config'|'audit'|'guide'|'settings'
+export type Page = 'overview'|'playbooks'|'pair'|'config'|'audit'|'guide'|'settings'
 export type Sheet = 'apps'|'files'|'connect'|'activity'|'keys'|''
 export type Choice = 'hidden'|'reduce'
 export interface State {

@@ -23,6 +23,18 @@ _FILE = {**_FRAME, "path": str}
 
 # Required fields, optional fields. No forwarding by arbitrary operation name.
 COMMANDS = {
+    "enroll_companion": ({"request": dict}, {}),
+    "playbook_list": ({}, {}),
+    "playbook_save": ({"task": str}, {}),
+    "playbook_import": ({"content": str}, {}),
+    "playbook_export": ({"id": str}, {}),
+    "playbook_start": (
+        {**_FRAME, "id": str, "values": dict, "mappings": dict, "confirm": bool},
+        {},
+    ),
+    "playbook_advance": ({**_FRAME, "id": str, "revision": int, "confirm": bool}, {}),
+    "playbook_status": ({"id": str}, {}),
+    "playbook_cancel": ({"id": str}, {}),
     "devices": ({}, {}),
     "status": ({}, {}),
     "open": ({}, {"options": dict}),

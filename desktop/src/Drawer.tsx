@@ -207,7 +207,7 @@ export function Settings(){
         }catch(e){warn(e)}finally{saveMode(false)}
       }}>严格模式</Switch>
       <p>{d.snapshot.approval_mode==='strict'?'发送、删除等操作需在 30 秒内逐次确认。':'极速直通 · 默认自动执行，无需逐次审批。'}
-        支付页对 Agent 黑屏并禁止操作。点画面或按 F8 随时接管。</p>
+        识别到支付页后对 Agent 黑屏并阻止操作。前台按 F8 立即冻结新派发并作废旧租约。</p>
     </section>
     <section>
       <h3>外观</h3>

@@ -16,7 +16,7 @@ import {AgentBar,move} from './Handset'
 import {VideoReadout} from './Screen'
 
 
-const nav:[Page,Glyph,string][]=[['overview','studio','工作台'],['guide','health','设备体检'],['pair','qr','无线配对'],['config','mcp','MCP 配置'],['audit','replay','审计回放']]
+const nav:[Page,Glyph,string][]=[['overview','studio','工作台'],['playbooks','book','任务剧本'],['guide','health','设备体检'],['pair','qr','无线配对'],['config','mcp','MCP 配置'],['audit','replay','审计回放']]
 export function Titlebar({layout,theme}:{layout:Layout;theme:Theme}){
   const {host,live,page,presented,sheet,reviewing,surface}=useDesk()
   const primary=page==='overview'&&presented&&!sheet&&!reviewing&&!surface?.busy&&!surface?.human

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! PC paths originate in native pickers or drop events. The sole byte export is a
-//! bounded, validated GIF written to a new .gif file chosen in a native dialog.
+//! Native pickers, drop events and fixed local destinations. The WebView never
+//! supplies a host filesystem path.
+pub mod books;
 mod config;
+pub mod enrollment;
 mod gif;
+mod mcp;
 mod staging;
 pub const MAX_GIF: usize = gif::LIMIT;
 use std::{
@@ -60,7 +63,15 @@ fn check_path(path: &Path, save: bool) -> HostResult<()> {
             }
         }
     }
-    for p in path.ancestors().skip(1) {
+    // Inspect each parent before traversing it. A junction higher up must
+    // not cause even metadata probes inside a redirected profile.
+    for p in path
+        .ancestors()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
         let meta = p.symlink_metadata().map_err(|_| invalid)?;
         if !meta.is_dir() || !plain(&meta) {
             return Err(invalid.into());
@@ -254,6 +265,7 @@ fn receive_path(path: PathBuf) -> HostResult<PathBuf> {
 
 #[derive(Default)]
 pub struct Selections {
+    mcp: mcp::Connections,
     preview: Mutex<Option<Grant<Preview>>>,
     undo: Mutex<Option<Grant<config::Undo>>>,
     dropped: Mutex<Drops>,
@@ -262,6 +274,7 @@ pub struct Selections {
 
 impl Selections {
     pub fn expire(&self) {
+        self.mcp.expire();
         forget_expired(&self.preview);
         forget_expired(&self.undo);
         if let Ok(mut dropped) = self.dropped.lock() {
@@ -270,6 +283,7 @@ impl Selections {
     }
 
     pub fn clear(&self) {
+        self.mcp.clear();
         self.staging.close();
         if let Ok(mut preview) = self.preview.lock() {
             *preview = None;
@@ -324,6 +338,9 @@ impl Selections {
     ) -> HostResult<Value> {
         use Request::*;
         match req {
+            McpScan {} | McpPreview { .. } | McpWrite { .. } | McpUndo { .. } => {
+                self.mcp.execute(window, daemon, req)
+            }
             ConfigPreview { client, pick, .. } => {
                 self.preview.lock().map_err(|_| "client_busy")?.take();
                 let mut body = req.wire()?;

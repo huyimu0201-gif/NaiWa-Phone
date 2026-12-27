@@ -31,9 +31,11 @@ from .studio import (
     selection,
 )
 from .studio_demo import Rehearsal
+from .studio_enroll import Enrollment
 from .studio_files import Transfers
 from .studio_install import install_companion
 from .studio_pair import Pairing
+from .studio_playbooks import Playbooks
 from .studio_touch import TouchReceipt, prepare_touch, touch
 from .video import VideoHub
 
@@ -55,8 +57,14 @@ class Desktop:
         self._opening: dict[Device, tuple[dict, VideoHub]] = {}
         self._grants: dict[str, Grant] = {}
         self.pairing = Pairing(gateway.pool)
+        self.enrollment = Enrollment(gateway.pool)
+        self.playbooks = Playbooks(gateway, self._attached)
         self.rehearsal = Rehearsal(gateway)
         self.transfers = Transfers()
+
+    def _attached(self, surface: Surface) -> bool:
+        with self._guard:
+            return surface in self._panes.values() and not self._closing.is_set()
 
     def _issue(self, surface: Surface):
         now = time.monotonic()
@@ -268,6 +276,10 @@ class Desktop:
             raise Fault("client_disconnected")
         op = operation(data)
         pool = self.gateway.pool
+        if op == "enroll_companion":
+            return self.enrollment.handle(data["request"], connected)
+        if op.startswith("playbook_"):
+            return self.playbooks.handle(data, connected, self._frame)
         if op == "status":
             return self.status()
         if op == "devices":
@@ -331,6 +343,7 @@ class Desktop:
                 surface = self._panes.pop(data["pane"], None)
             if not surface:
                 raise Fault("unknown_pane")
+            self.playbooks.detached(surface)
             contact = surface.device.contact
             if contact and contact.pane == data["pane"]:
                 contact.cancel()
@@ -740,6 +753,8 @@ class Desktop:
                 contact.cancel()
         self.transfers.invalidate()
         self.pairing.close()
+        self.enrollment.close()
+        self.playbooks.close()
         self.rehearsal.close()
         with self._guard:
             self._grants.clear()

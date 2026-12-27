@@ -260,7 +260,21 @@ impl Host {
                 }
                 return Ok(info);
             }
-            ConfigPreview { .. }
+            EnrollCompanion { request } => {
+                foreground()?;
+                let _exclusive = self.dialog.try_lock().map_err(|_| "client_busy")?;
+                return crate::files::enrollment::run(window, &self.daemon, request);
+            }
+            PlaybookImport {} | PlaybookExport { .. } => {
+                foreground()?;
+                let _exclusive = self.dialog.try_lock().map_err(|_| "client_busy")?;
+                return crate::files::books::exchange(window, &self.daemon, &request);
+            }
+            McpScan {} => return self.selections.execute(window, &self.daemon, &request),
+            McpPreview { .. }
+            | McpWrite { .. }
+            | McpUndo { .. }
+            | ConfigPreview { .. }
             | ConfigApply { .. }
             | ConfigWrite { .. }
             | ConfigRollback { .. }
@@ -342,6 +356,9 @@ impl Host {
                 ..
             } => {}
             Input { .. }
+            | PlaybookSave { .. }
+            | PlaybookStart { .. }
+            | PlaybookAdvance { .. }
             | Takeover { .. }
             | Intercept(_)
             | Apps { .. }
@@ -386,6 +403,11 @@ impl Host {
                 }
                 None
             }
+            PlaybookStart { device, isolated, .. } if !demo => Some((
+                "授权本次剧本",
+                format!("仅限 {device} 的{}。请核对已预览的应用和参数。每一步需手动推进，F8 会冻结新派发并作废旧租约。", if *isolated {"独立屏"} else {"主屏"}),
+                "授权运行",
+            )),
             PairQr {} if !demo => Some((
                 "创建配对二维码",
                 "请确认电脑与手机位于同一可信局域网。单次二维码仅供本机配对，请勿分享。".to_owned(),

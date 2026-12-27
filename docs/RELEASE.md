@@ -1,4 +1,4 @@
-# Releasing NaiWa Phone 0.3.0 for Windows x64
+# Releasing NaiWa Phone 0.4.0 for Windows x64
 
 The ZIP and the installer share one payload. The Tauri host resolves the embedded interpreter, app and USB files relative to the executable. A normal launch waits for the user to discover devices and open a screen. `--demo` starts the existing four-device demo. A source launch via `desktop/launch.ps1` still defaults to that demo.
 
@@ -55,6 +55,6 @@ The packager reads the existing reviewed unsigned APK only for signing. It never
 
 ## GitHub review
 
-[CI](../.github/workflows/ci.yml) runs without signing secrets on pull requests, branch pushes and calls from [Release](../.github/workflows/release.yml). A matching tag such as `v0.3.0` runs CI before packaging. Configure `NAIWA_APK_KEYSTORE_B64`, `NAIWA_APK_PASSWORD` and `NAIWA_APK_CERT_SHA256` only for releases with an established identity. Protect release tags. The signing step alone receives those values.
+[CI](../.github/workflows/ci.yml) runs without signing secrets on pull requests, branch pushes and calls from [Release](../.github/workflows/release.yml). A matching tag such as `v0.4.0` runs CI before packaging. Configure `NAIWA_APK_KEYSTORE_B64`, `NAIWA_APK_PASSWORD` and `NAIWA_APK_CERT_SHA256` only for releases with an established identity. Protect release tags. The signing step alone receives those values.
 
 The build uploads the verified downloads as an Actions artifact. A separate job has permission to create a **draft** GitHub release. Review the checksums, certificate fingerprint, permissions and hardware results before publishing the draft manually. Never stage the cache, runtime directory, signed files or a signing identity.

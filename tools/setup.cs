@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("NaiWa Phone Setup")]
 [assembly: AssemblyProduct("NaiWa Phone")]
-[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 static class Setup
@@ -28,7 +28,7 @@ static class Setup
     const string App = "naiwa-phone-desktop.exe";
     const string Removal = "Uninstall.exe";
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NaiWaPhone";
-    const string Title = "NaiWa Phone 0.3.0";
+    const string Title = "NaiWa Phone 0.4.0";
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
     static readonly string Home = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -192,7 +192,7 @@ static class Setup
             using (var key = Registry.CurrentUser.CreateSubKey(Key))
             {
                 key.SetValue("DisplayName", "NaiWa Phone");
-                key.SetValue("DisplayVersion", "0.3.0");
+                key.SetValue("DisplayVersion", "0.4.0");
                 key.SetValue("DisplayIcon", app);
                 key.SetValue("InstallLocation", Home);
                 key.SetValue("ShortcutHash", checksum);

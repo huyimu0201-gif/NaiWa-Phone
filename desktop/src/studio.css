@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+.pair-track{display:flex;margin-bottom:16px}
 .studio{
   --header:56px;--pane-pad:22px;
   position:relative;margin:8px;width:calc(100% - 16px);height:calc(100% - 16px);display:grid;

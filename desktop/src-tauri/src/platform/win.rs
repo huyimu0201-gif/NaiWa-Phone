@@ -441,6 +441,10 @@ fn native_shell_object_exposes_a_file_drop_without_dragging_or_using_the_clipboa
 pub fn select(w: &WebviewWindow, kind: FileDialog, suggested: &str) -> HostResult<PathBuf> {
     use FileDialog::*;
     let (save, title) = match kind {
+        OpenPhoneCert => (false, "选择手机导出的公开证书 phone.crt"),
+        SaveDesktopCert => (true, "另存电脑公开证书 desktop.crt · 仅新建"),
+        OpenBook => (false, "导入本地任务剧本"),
+        SaveBook => (true, "导出任务剧本 · 仅新建"),
         OpenCopy => (false, "选择客户端配置以预览变更 · 确认前不会写入"),
         SaveCopy => (true, "另存为新副本 · 保留原有文件"),
         Send => (false, "选择单个文件发送到已授权的手机"),
@@ -449,6 +453,8 @@ pub fn select(w: &WebviewWindow, kind: FileDialog, suggested: &str) -> HostResul
     };
     let title = wide(title);
     let filter = wide(match kind {
+        OpenBook | SaveBook => "任务剧本\0*.json\0",
+        OpenPhoneCert | SaveDesktopCert => "公开证书\0*.crt\0",
         OpenCopy => "客户端配置\0*.json;*.jsonc;*.toml;*.yaml;*.yml\0",
         Gif => "操作复盘 GIF\0*.gif\0",
         _ => "文件\0*.*\0",

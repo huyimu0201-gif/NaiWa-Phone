@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "naiwa-phone-desktop"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
@@ -14,7 +14,8 @@ tauri-build = { version = "2", features = [] }
 base64 = "=0.23.1"
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-runtime = "2"
 tempfile = "3"

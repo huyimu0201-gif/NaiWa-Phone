@@ -630,6 +630,10 @@ def desktop_contract(files):
     local = {
         "host",
         "window",
+        "mcp_scan",
+        "mcp_preview",
+        "mcp_write",
+        "mcp_undo",
         "config_apply",
         "config_write",
         "config_rollback",

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Own exactly one child, one support channel and one isolated demo directory.
+//! Own the long-lived daemon, its support channel and isolated demo directory.
 //! No daemon discovery, generic HTTP client, proxies, redirects, request retries or shell.
 use serde_json::{json, Value};
 use std::{
@@ -17,6 +17,9 @@ use std::{
 use tempfile::TempDir;
 
 use crate::HostResult;
+
+mod stdio;
+pub(crate) use stdio::StdioProbe;
 
 pub fn nonce() -> HostResult<String> {
     let mut bytes = [0; 32];
@@ -235,6 +238,7 @@ struct Owner {
 pub struct Daemon {
     pub demo: bool,
     pub port: u16,
+    pub(crate) stdio: StdioProbe,
     token: String,
     owner: Mutex<Owner>,
 }
@@ -311,6 +315,7 @@ impl Daemon {
         let daemon = Self {
             demo,
             port,
+            stdio: StdioProbe::new(settings.executable, settings.entry),
             token,
             owner: Mutex::new(Owner {
                 child: Some(child),
@@ -386,7 +391,7 @@ impl Daemon {
             "file_pull" | "file_push" => 180,
             "install_companion" => 90,
             "open" | "open_app" | "checkup" | "devices" | "file_list" | "apps"
-            | "stop_wireless" => 40,
+            | "stop_wireless" | "playbook_start" => 40,
             "status" => 5,
             _ => 15,
         };

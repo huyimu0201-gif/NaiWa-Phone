@@ -9,6 +9,9 @@ import {Choices,Settings,Shortcuts,Switch} from './Drawer'
 import {checkLabels,good,outcomes,useCheck} from './Studio'
 import {describeStep,reportSteps} from './report'
 import {ExportGif} from './ExportGif'
+import {Playbooks,SavePlaybook} from './Playbooks'
+import {CompanionWizard} from './CompanionWizard'
+import {McpConnect} from './McpConnect'
 import {ConfigLocation} from './GuideRoutes'
 import * as m from 'motion/react-m'
 import {useStill} from './transition'
@@ -102,6 +105,7 @@ function Matrix({rows}:{rows:string[]}){
 const pairingText={waiting:'等待配对',paired:'已配对，请输入连接地址',connected:'已连接',error:'连接失败',cancelled:'已取消',expired:'已过期'}
 export function Pairing(){
   const {host,visible}=useDesk()
+  const [companion,track]=useState(false)
   const [mode,pick]=useState<PairMode>('qr')
   const [job,update]=useState<Pair>()
   const [pending,busy]=useState(false)
@@ -161,8 +165,10 @@ export function Pairing(){
     }catch(e){if(n===gen.current)fail(message(e))}
     finally{if(n===gen.current){starting.current=false;busy(false)}}
   }
-  return <Page title="无线配对" note="Android 11 及以上 · 电脑和手机需连接同一个可信 Wi-Fi。">
-    <div className="tool-split pair-content">
+  return <Page title="无线配对" note={companion?'使用公开证书配对，仅连接 Android 主屏。':'Android 11 及以上 · 电脑和手机需连接同一个可信 Wi-Fi。'}>
+    <div className="pair-track"><Choices label="连接方式" values={[[false,'无线调试'],[true,'Companion']]} value={companion}
+      change={v=>{choose('qr');track(v)}}/></div>
+    {companion?<CompanionWizard/>:<div className="tool-split pair-content">
       <section className="panel">
         <Choices values={[['qr','二维码'],['code','配对码'],['connect','已配对']]} value={mode} change={choose} label="配对方式"/>
         <form ref={form} className="pair-form" key={mode} autoComplete="off" onSubmit={e=>{
@@ -199,7 +205,7 @@ export function Pairing(){
         {host.demo&&<p className="callout">离线演示只生成无效样码，不联系手机。请勿输入真实配对信息。</p>}
         <button className="text-btn" onClick={()=>navigate('guide')}>查找品牌设置入口 <Icon name="right" size={14}/></button>
       </section>
-    </div>
+    </div>}
   </Page>
 }
 
@@ -309,7 +315,8 @@ export function Config(){
     }
   }
   const type=configType(client)
-  return <Page title="MCP 配置" note="选择客户端和配置文件，核对预览后确认写入。原文件仅在本机处理，写入前自动创建 .bak 备份。">
+  return <Page title="MCP 配置" note="仅在本机检查常用配置位置。逐个核对变更并确认后，才会备份和写入。">
+    <McpConnect/>
     <div className="tool-split config">
       <section className="panel">
         <h3>客户端</h3>
@@ -413,6 +420,7 @@ export function Audit(){
           <small>{selected?.brand&&brands[selected.brand]} {selected?.device} · {localTime(report?.time)} · {count} 步
             {count&&count>steps.length?' · 节选 '+steps.length+' 步':''}</small>
           {added>0&&<button className="text-btn" onClick={()=>read(n=>n+1)}><Icon name="refresh" size={14}/>更新 {added} 步</button>}
+          <SavePlaybook key={'book-'+task} task={selected}/>
           <ExportGif key={task} steps={steps}/>
         </div>}
         {!task||!html?<p>{error||(!task?'还没有可回放的任务。':'正在读取…')}
@@ -442,7 +450,7 @@ export function Audit(){
 export function Tools(){
   const d=useDesk()
   return d.page==='guide'?<CheckPage key={d.target?.device}/>:d.page==='pair'?<Pairing/>:
-    d.page==='config'?<Config/>:d.page==='audit'?<Audit/>:
+    d.page==='playbooks'?<Playbooks/>:d.page==='config'?<Config/>:d.page==='audit'?<Audit/>:
     <Page title="偏好设置" note="镜像参数在应用连接设置后生效。显示偏好只保存在本机。">
       <div className="tool-split"><section className="panel"><Settings key={get().target?.device}/></section>
         <section className="panel">

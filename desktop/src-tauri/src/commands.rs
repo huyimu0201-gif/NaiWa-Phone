@@ -599,6 +599,58 @@ pub enum Request {
     PairCancel {
         id: String,
     },
+    EnrollCompanion {
+        request: crate::files::enrollment::Enrollment,
+    },
+    McpScan {},
+    McpPreview {
+        client: Client,
+    },
+    McpWrite {
+        id: String,
+        confirm: bool,
+    },
+    McpUndo {
+        backup: String,
+        confirm: bool,
+    },
+    PlaybookList {},
+    PlaybookImport {},
+    PlaybookExport {
+        id: String,
+    },
+    PlaybookSave {
+        task: String,
+    },
+    PlaybookStatus {
+        id: String,
+    },
+    PlaybookCancel {
+        id: String,
+    },
+    PlaybookStart {
+        id: String,
+        device: String,
+        #[serde(rename = "virtual")]
+        isolated: bool,
+        epoch: u64,
+        stream: String,
+        generation: u32,
+        values: std::collections::BTreeMap<String, Value>,
+        mappings: std::collections::BTreeMap<String, String>,
+        confirm: bool,
+    },
+    PlaybookAdvance {
+        id: String,
+        device: String,
+        #[serde(rename = "virtual")]
+        isolated: bool,
+        epoch: u64,
+        stream: String,
+        generation: u32,
+        revision: u32,
+        confirm: bool,
+    },
     ConfigPreview {
         client: Client,
         name: ServiceName,
@@ -763,7 +815,59 @@ impl Request {
             Self::ConfirmLocal { id, .. } => {
                 id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
             }
-            Self::ConfigWrite { id, confirm }
+            Self::EnrollCompanion { request } => !demo && request.valid(),
+            Self::PlaybookStart {
+                device,
+                stream,
+                generation,
+                id,
+                values,
+                mappings,
+                confirm,
+                ..
+            } => {
+                *confirm
+                    && valid_word(id, 64)
+                    && valid_word(device, 96)
+                    && valid_word(stream, 128)
+                    && *generation > 0
+                    && values.len() <= 16
+                    && mappings.len() <= 3
+                    && values.iter().all(|(k, v)| {
+                        valid_word(k, 32)
+                            && (v.as_u64().is_some_and(|x| x <= 999)
+                                || v.as_str().is_some_and(|s| {
+                                    !s.trim().is_empty()
+                                        && s.chars().count() <= 256
+                                        && !s.chars().any(char::is_control)
+                                }))
+                    })
+                    && mappings
+                        .iter()
+                        .all(|(k, v)| valid_word(k, 255) && valid_word(v, 255))
+            }
+            Self::PlaybookAdvance {
+                device,
+                stream,
+                generation,
+                id,
+                ..
+            } => {
+                valid_word(id, 64)
+                    && valid_word(device, 96)
+                    && valid_word(stream, 128)
+                    && *generation > 0
+            }
+            Self::PlaybookStatus { id }
+            | Self::PlaybookCancel { id }
+            | Self::PlaybookExport { id }
+            | Self::PlaybookSave { task: id } => valid_word(id, 64),
+            Self::McpWrite { id, confirm }
+            | Self::McpUndo {
+                backup: id,
+                confirm,
+            }
+            | Self::ConfigWrite { id, confirm }
             | Self::ConfigRollback {
                 backup: id,
                 confirm,
@@ -793,6 +897,13 @@ impl Request {
                 | Self::Paste(_)
                 | Self::FileDrag { .. }
                 | Self::FileStage(_)
+                | Self::McpScan {}
+                | Self::McpPreview { .. }
+                | Self::McpWrite { .. }
+                | Self::McpUndo { .. }
+                | Self::EnrollCompanion { .. }
+                | Self::PlaybookImport {}
+                | Self::PlaybookExport { .. }
                 | Self::ConfigApply { .. }
                 | Self::ConfigWrite { .. }
                 | Self::ConfigRollback { .. }

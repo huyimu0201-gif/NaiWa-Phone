@@ -70,6 +70,18 @@ def _local_file(root: Path, name: str) -> Path:
     return path
 
 
+def client_context(client: Path, key: Path, password: bytes | str) -> ssl.SSLContext:
+    """Unlock just once. The GUI never puts the passphrase in the environment."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    # The phone's address may change. Its pinned certificate identifies the peer.
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    context.load_cert_chain(client, key, password=password)
+    return context
+
+
 @dataclass(frozen=True, repr=False)
 class Peer:
     device: str
@@ -106,14 +118,8 @@ class Peer:
         ):
             raise ValueError("expected one peer certificate and an encrypted client key")
         der = ssl.PEM_cert_to_DER_cert(phone)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.minimum_version = ssl.TLSVersion.TLSv1_3
-        # The phone's address may change. Its pinned certificate identifies the peer.
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_REQUIRED
-        context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+        context = client_context(client, key, password)
         context.load_verify_locations(cadata=der)
-        context.load_cert_chain(client, key, password=password)
         return cls(device, (host, port), context, hashlib.sha256(der).digest())
 
     def connect(self, deadline: float) -> ssl.SSLSocket:
