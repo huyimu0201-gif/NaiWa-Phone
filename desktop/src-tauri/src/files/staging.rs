@@ -410,7 +410,10 @@ mod tests {
             let result = stage
                 .drag(id, &bound(), |p| {
                     let source = platform::read_shell_drop(p);
-                    assert_eq!(source, p);
+                    assert_eq!(
+                        fs::canonicalize(&source).unwrap(),
+                        fs::canonicalize(p).unwrap()
+                    );
                     sources.push(source);
                     Ok(true)
                 })

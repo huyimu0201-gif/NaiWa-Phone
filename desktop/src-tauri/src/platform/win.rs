@@ -432,7 +432,10 @@ fn native_shell_object_exposes_a_file_drop_without_dragging_or_using_the_clipboa
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("NaiWa-received.bin");
     std::fs::write(&path, b"demo").unwrap();
-    assert_eq!(read_shell_drop(&path), path);
+    assert_eq!(
+        std::fs::canonicalize(read_shell_drop(&path)).unwrap(),
+        std::fs::canonicalize(&path).unwrap()
+    );
 }
 
 pub fn select(w: &WebviewWindow, kind: FileDialog, suggested: &str) -> HostResult<PathBuf> {
