@@ -41,7 +41,9 @@ public final class Loopback {
                     .generatePrivate(new PKCS8EncodedKeySpec(pkcs8)), password,
                     new X509Certificate[]{certificate(source)});
         } finally { Arrays.fill(pkcs8, (byte) 0); }
-        PinnedTls tls = new PinnedTls(store, password, certificate(source));
+        X509Certificate clientCertificate = PairingChecks.parseClient(block(source));
+        String saved = java.util.Base64.getEncoder().encodeToString(clientCertificate.getEncoded());
+        PinnedTls tls = new PinnedTls(store, password, PairingChecks.savedClient(saved));
         try (SSLServerSocket server = tls.bind(new InetSocketAddress("127.0.0.1", 0))) {
             server.setSoTimeout(10000);
             System.out.println(server.getLocalPort());

@@ -250,7 +250,21 @@ class Lease:
                 if action == "launch":
                     ready = scene.package == args["package"] and scene.source == "access"
                 elif action == "text":
-                    ready = scene.matches_edit(before.scene, args["text"], args["mode"])
+                    ready = scene.matches_edit(
+                        before.scene,
+                        args["text"],
+                        args["mode"],
+                        resized_search=dispatch.get("resized_search")
+                        if dispatch.get("verified") is True
+                        and (
+                            dispatch.get("input_route") == "accessibility"
+                            or (
+                                self.surface.target.route == "secure"
+                                and dispatch.get("input_route") == "ime"
+                            )
+                        )
+                        else None,
+                    )
                     # A device acknowledgement can precede an intervening focus change.
                     # Require an exact read-back of the same editor for confirmation.
                 else:

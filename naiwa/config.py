@@ -271,7 +271,13 @@ def _cordis(source: str, name: str, spec: dict, nl: str) -> str:
     ):
         raise Conflict("existing_registration")
     trimmed = re.sub(r"(?m)^\s*#.*$", "", source).lstrip()
-    if trimmed and (not trimmed.startswith("- ") or re.search(r"(?m)^(?:---|\.\.\.)", trimmed)):
+    # A new DSH profile can contain a literal empty sequence. Appending a block
+    # sequence to it would create invalid YAML. Preserve comments, BOM and EOLs.
+    if re.fullmatch(r"\[[ \t]*\](?:[ \t]+#[^\r\n]*)?\s*", trimmed):
+        source, removed = re.subn(r"(?m)^([ \t]*)\[[ \t]*\]", r"\1", source, count=1)
+        if not removed:
+            raise Conflict("expected_cordis_patch_sequence")
+    elif trimmed and (not trimmed.startswith("- ") or re.search(r"(?m)^(?:---|\.\.\.)", trimmed)):
         raise Conflict("expected_cordis_patch_sequence")
     return source + (nl if source and not source.endswith("\n") else "") + block
 

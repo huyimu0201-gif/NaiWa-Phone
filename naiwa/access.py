@@ -130,11 +130,20 @@ class Access:
         result = self._send("edit", display=display, editor=ticket[1], text=text, mode=mode)
         if result.get("dispatched") is not True:
             raise PermissionError("edit_not_accepted")
-        return {
+        receipt = {
             "dispatched": True,
             "verified": result.get("verified") is True,
             "input_route": "accessibility",
         }
+        bounds = result.get("resized_search")
+        if (
+            receipt["verified"]
+            and isinstance(bounds, list)
+            and len(bounds) == 4
+            and all(type(c) is int for c in bounds)
+        ):
+            receipt["resized_search"] = tuple(bounds)
+        return receipt
 
     def wait_change(self, since: int, timeout: float) -> bool:
         if timeout <= 0:

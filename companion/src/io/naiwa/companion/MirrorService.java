@@ -17,6 +17,10 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -25,7 +29,7 @@ import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Surface;
 import java.io.IOException;
-import java.net.InetAddress;
+import java.net.BindException;
 
 /** One projection grant per foreground session. No boot receiver or automatic restart. */
 public final class MirrorService extends Service {
@@ -37,7 +41,9 @@ public final class MirrorService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object displayLock = new Object();
     private boolean control;
-    private volatile String stoppedMessage = "已停止。若未能启动，请检查通知、录屏许可、证书和局域网。";
+    private volatile String stoppedMessage;
+    private Pairing.Lan lan;
+    private ConnectivityManager connectivity;
     volatile boolean selectingFile;
     private volatile ProjectionGuard scope = new ProjectionGuard(false, true);
     private volatile CompanionServer server;
@@ -47,9 +53,7 @@ public final class MirrorService extends Service {
     private boolean observing;
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent event) {
-            scope.revoke();
-            files.cancel();
-            stopSelf();
+            stopSharing("手机熄屏，投屏已停止。解锁后请重新确认投屏。");
         }
     };
 
@@ -64,7 +68,7 @@ public final class MirrorService extends Service {
     }
 
     private final MediaProjection.Callback revoked = new MediaProjection.Callback() {
-        @Override public void onStop() { scope.revoke(); files.cancel(); stopSelf(); }
+        @Override public void onStop() { stopSharing("系统已结束录屏。请重新确认投屏许可。"); }
 
         // Added to the public API in 34. Keep this callback compilable with API 31 stubs.
         public void onCapturedContentResize(int width, int height) {
@@ -75,6 +79,34 @@ public final class MirrorService extends Service {
         public void onCapturedContentVisibilityChanged(boolean visible) {
             scope.visibility(visible);
             SafeAccess.changed();
+        }
+    };
+
+    // A grant belongs to the original LAN only. Do not migrate a live listener to another network.
+    private final ConnectivityManager.NetworkCallback networkChanges = new ConnectivityManager.NetworkCallback() {
+        private void lost(String reason) {
+            if (running == MirrorService.this) stopSharing("投屏已停止，配对已保留。" + reason);
+        }
+
+        @Override public void onAvailable(Network network) {
+            if (!lan.network.equals(network)) lost(PairingChecks.CHANGED);
+        }
+
+        @Override public void onLost(Network network) {
+            if (lan.network.equals(network)) lost(PairingChecks.NETWORK);
+        }
+
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+            if (!lan.network.equals(network)) return;
+            try { Pairing.checkTransport(caps); }
+            catch (PairingChecks.Issue issue) { lost(issue.getMessage()); }
+        }
+
+        @Override public void onLinkPropertiesChanged(Network network, LinkProperties link) {
+            if (!lan.network.equals(network)) return;
+            try {
+                if (!lan.address.equals(Pairing.address(link))) lost(PairingChecks.CHANGED);
+            } catch (PairingChecks.Issue issue) { lost(issue.getMessage()); }
         }
     };
 
@@ -121,6 +153,11 @@ public final class MirrorService extends Service {
     }
 
     void stopSharing() {
+        stopSharing("投屏已停止，配对已保留。");
+    }
+
+    private void stopSharing(String reason) {
+        if (stoppedMessage == null) stoppedMessage = reason;
         scope.revoke();
         files.cancel();
         stopSelf();
@@ -132,16 +169,19 @@ public final class MirrorService extends Service {
             return START_NOT_STICKY;
         }
         if (running != null) return START_NOT_STICKY;
+        String failure = "未能启动投屏，请重新确认录屏许可。";
         try {
             Intent grant = request.getParcelableExtra("consent");
             if (grant == null) throw new SecurityException();
             control = request.getBooleanExtra("control", false);
             if (control && !SafeAccess.ready()) {
-                stoppedMessage = "无障碍服务已断开，未启动投屏。请重新授权并确认本次操控。";
+                failure = "无障碍服务已断开，未启动投屏。请重新授权并确认本次操控。";
                 throw new SecurityException();
             }
             scope = new ProjectionGuard(control, Build.VERSION.SDK_INT >= 34);
+            failure = "无法显示投屏通知，请检查通知权限和「加密投屏」通知类别。";
             showNotification();
+            failure = "未能建立录屏，请重新确认录屏许可。";
             projection = getSystemService(MediaProjectionManager.class)
                     .getMediaProjection(Activity.RESULT_OK, grant);
             if (projection == null) throw new SecurityException();
@@ -149,30 +189,46 @@ public final class MirrorService extends Service {
             getSystemService(DisplayManager.class).registerDisplayListener(changes, main);
             registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
             observing = true;
+            failure = PairingChecks.UNKNOWN;
+            lan = Pairing.lan(this);
+            ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+            manager.registerDefaultNetworkCallback(networkChanges, main);
+            connectivity = manager;
             running = this;
             update("正在建立本地加密通道…");
             new Thread(this::listen, "NaiWa TLS").start();
+        } catch (PairingChecks.Issue issue) {
+            stopSharing(issue.getMessage());
         } catch (RuntimeException unavailable) {
-            stopSelf();
+            stopSharing(failure);
         }
         return START_NOT_STICKY;
     }
 
     private void listen() {
         try {
-            InetAddress local = Pairing.lan(this);
             try { files.recover(); }
             catch (Exception unavailable) { /* A failed cleanup blocks only future receives. */ }
-            CompanionServer endpoint = new CompanionServer(this, local, new Pairing(this).client());
+            Pairing.Lan current = Pairing.lan(this);
+            if (!current.network.equals(lan.network) || !current.address.equals(lan.address)) {
+                throw new PairingChecks.Issue(PairingChecks.CHANGED);
+            }
+            CompanionServer endpoint = new CompanionServer(this, lan.address, new Pairing(this).client());
             server = endpoint;
-            if (running != this) { endpoint.close(); return; }
+            if (running != this || stoppedMessage != null) { endpoint.close(); return; }
             main.post(() -> {
-                if (running == this) update((control ? "允许本次操控" : "只读投屏")
-                        + "  ·  " + local.getHostAddress() + "  ·  " + CompanionServer.PORT);
+                if (running == this && stoppedMessage == null) update((control ? "允许本次操控" : "只读投屏")
+                        + "  ·  " + lan.address.getHostAddress() + "  ·  " + CompanionServer.PORT
+                        + "\n请在电脑连接主屏。此页受保护，切到普通应用后才能看到画面。");
             });
             endpoint.serve();
+        } catch (PairingChecks.Issue issue) {
+            if (stoppedMessage == null) stoppedMessage = issue.getMessage();
+        } catch (BindException unavailable) {
+            if (stoppedMessage == null) stoppedMessage = "无法监听手机局域网地址。请检查网络和端口占用，再重新确认投屏。";
         } catch (Exception error) {
             // Local, redacted failure only. Never log network coordinates or certificate material.
+            if (stoppedMessage == null) stoppedMessage = "加密通道不可用，请核对两端证书和网络后重新确认投屏。";
         } finally {
             main.post(() -> { if (running == this) stopSelf(); });
         }
@@ -226,7 +282,7 @@ public final class MirrorService extends Service {
     }
 
     boolean usable() {
-        return running == this && !getSystemService(KeyguardManager.class).isDeviceLocked();
+        return running == this && stoppedMessage == null && !getSystemService(KeyguardManager.class).isDeviceLocked();
     }
 
     boolean canControl() {
@@ -241,6 +297,7 @@ public final class MirrorService extends Service {
         files.cancel();
         SafeAccess.changed();
         if (observing) unregisterReceiver(screenOff);
+        if (connectivity != null) connectivity.unregisterNetworkCallback(networkChanges);
         getSystemService(DisplayManager.class).unregisterDisplayListener(changes);
         CompanionServer current = server;
         if (current != null) new Thread(current::close, "NaiWa close").start();
@@ -254,7 +311,7 @@ public final class MirrorService extends Service {
             }
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
-        update(stoppedMessage);
+        update(stoppedMessage != null ? stoppedMessage : "投屏已停止，配对已保留。");
         super.onDestroy();
     }
 }

@@ -60,13 +60,19 @@ function environment() {
   return { win, jobs }
 }
 
-async function session() {
+async function session(noMirror=false) {
   const { win, jobs } = environment()
   const ui = await controller('desk')
   const calls = []
   const state = {
     pending: [], agents: [], tasks: [], handoffs: ['demo-1'], panes: [{...target, pane: 'this-pane'}],
     surfaces: [{...target, online: true, epoch: 1, human: true, video: frame, capabilities: {touch:true}}]
+  }
+  if(noMirror){
+    state.panes=[]
+    state.handoffs=[]
+    state.agents=[{...target,client:'agy',phase:'working'}]
+    Object.assign(state.surfaces[0],{busy:true,human:false,profile:'detail',route:'usb',codec:'h265',fps:90})
   }
   const ctx = { ui, state, calls, win, override: undefined,
     async poll() {
@@ -910,4 +916,98 @@ test('audit sampler keeps first, last, denial, recovery and handoff while limiti
   assert.deepEqual(replayFrames([]),[])
   assert.throws(()=>replayFrames(parsed,49),/invalid_limit/)
   assert.deepEqual(reportSteps('<tbody><tr><img src=invalid></tr></tbody>'),[])
+})
+
+
+test('virtual launch failure keeps the drawer, never retries, explicit main view only opens a mirror',async()=>{
+  const ctx=await session()
+  const {ui,calls,state,poll}=ctx
+  Object.assign(state.surfaces[0],{route:'usb',profile:'balanced',codec:'h264',fps:60,waiting_for_app:true})
+  await poll()
+  ui.sheet('apps')
+  let done
+  ctx.override=()=>new Promise(resolve=>done=resolve)
+  const launch=ui.openApp('org.example.notes',false)
+  await ui.openApp('org.example.notes',false)
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].virtual,true)
+  done({error:'package_active_on_another_display'})
+  assert.match(await launch,/其他屏幕.*未启动/)
+  assert.equal(ui.get().sheet,'apps')
+  assert.equal(ui.get().target.virtual,true)
+  assert.equal(calls.length,1)
+  ctx.override=()=>({...target,virtual:false,pane:'main'})
+  await ui.viewMain()
+  assert.deepEqual(calls[1],{op:'open',options:{...target,virtual:false,route:'usb',profile:'balanced',codec:'h264',fps:60}})
+  assert.equal(calls.length,2)
+  assert.equal(ui.get().target.virtual,false)
+})
+
+test('no decoded picture after hello closes the subscription and surfaces a bounded error',async()=>{
+  const {win}=environment()
+  let socket
+  const timers=new Map(),errors=[]
+  win.setTimeout=(fn,ms)=>{timers.set(ms,fn);return ms}
+  win.clearTimeout=id=>timers.delete(id)
+  globalThis.WebSocket=class {
+    static OPEN=1
+    readyState=1
+    constructor(){socket=this}
+    send(){}
+    close(){this.readyState=3}
+  }
+  globalThis.VideoDecoder=class {}
+  globalThis.EncodedVideoChunk=class {}
+  const canvas=Object.assign(new EventTarget(),{getContext(){return {clearRect(){}}}})
+  video.mirror({canvas,port:3141,ticket:'x'.repeat(32),onError:e=>errors.push(e)})
+  socket.onopen()
+  socket.onmessage({data:JSON.stringify({type:'hello',protocol:'NWV1',stream:'s'})})
+  await flush()
+  assert.deepEqual([...timers.keys()],[8000])
+  timers.get(8000)()
+  assert.deepEqual(errors,['frame_timeout'])
+  assert.equal(socket.readyState,3)
+  assert.equal(timers.size,0)
+})
+
+test('diagnostics distinguish preflight, uncertain launch, missing frames and pairing steps',async()=>{
+  const {message}=await controller('api')
+  for(const [code,expected] of Object.entries({
+    display_tasks_unverified:/未启动/,app_launch_unconfirmed:/不会重发/,frame_timeout:/重新订阅/,
+    touch_unavailable:/触控/,separate_connect_port_on_same_phone_required:/配对端口/,
+    wireless_identity_changed:/停止重连/,pairing_expired:/新配对码/,unmapped_private_error:/检查手机/
+  })){
+    assert.match(message(Error(code)),expected)
+    assert.ok(!message(code).includes(code))
+  }
+})
+
+
+test('F8 catches the sole occupied device before discovery without opening a mirror',async()=>{
+  const {ui,calls,state,poll}=await session(true)
+  assert.equal(ui.get().target,undefined)
+  assert.equal(ui.agentScreens(ui.get()).length,1)
+  assert.deepEqual(calls,[])
+  state.surfaces.push({...state.surfaces[0],virtual:false})
+  await poll()
+  await ui.emergencyStop()
+  assert.deepEqual(calls,[{op:'takeover',device:target.device}])
+})
+
+test('no guessed device or screen for a second phone or changed stream',async()=>{
+  const {ui,calls,state,poll}=await session(true)
+  const first=ui.agentScreens(ui.get())[0]
+  state.surfaces.push({...state.surfaces[0],device:'second'})
+  state.agents.push({...state.agents[0],device:'second'})
+  await poll()
+  await ui.emergencyStop()
+  await ui.watchAgent(first)
+  assert.deepEqual(calls,[])
+  state.surfaces.pop()
+  state.surfaces[0].video={...frame,stream:'next'}
+  await poll()
+  await ui.watchAgent(first)
+  assert.deepEqual(calls,[])
+  await ui.watchAgent(ui.agentScreens(ui.get())[0])
+  assert.deepEqual(calls,[{op:'open',options:{...target,profile:'detail',route:'usb',codec:'h265',fps:90}}])
 })

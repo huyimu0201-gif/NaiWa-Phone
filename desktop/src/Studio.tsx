@@ -39,7 +39,6 @@ function Unit({row,i,leave}:{row:Device;i:number;leave:()=>void}){
   const d=useDesk()
   const panes=d.snapshot.panes.filter(p=>p.device===row.device)
   const surface=d.snapshot.surfaces.find(s=>s.device===row.device&&s.online&&!s.child)
-  const hasChild=d.snapshot.surfaces.some(s=>s.device===row.device&&s.child)
   const handoff=d.snapshot.handoffs.includes(row.device)
   const selected=d.target?.device===row.device
   const viewing=panes.some(p=>d.snapshot.surfaces.some(s=>same(s,p)&&s.online))
@@ -51,7 +50,7 @@ function Unit({row,i,leave}:{row:Device;i:number;leave:()=>void}){
     if(!target&&surface&&d.host.demo){
       const {codec,profile,fps,route}=surface
       void connect({...targetOf(surface),codec,profile,fps,route})
-    }else select(target??(surface?targetOf(surface):{device:row.device,virtual:!hasChild&&row.route!=='secure'}))
+    }else select(target??(surface?targetOf(surface):{device:row.device,virtual:false}))
   }
   return <button className={'device tone-'+i%4} aria-pressed={selected} disabled={d.busy}
     title={label(row)+' · '+text} aria-label={label(row)+' · '+text} onClick={choose}>
@@ -203,8 +202,8 @@ function Health({target}:{target?:Target}){
     <div className="row between part-title"><h2>设备能力</h2><button className="text-btn" onClick={()=>navigate('guide')}>体检详情<Icon name="right" size={13}/></button></div>
     {paused?<div className="muted-box">人工接管中，体检已暂停</div>:<>
       <div className="summary row">
-        <div><b>{loading?'正在体检':!rows.length?'连接前体检':n+' / 6 项可用'}</b>
-          <small>{rows.length?rows.some(r=>r.status==='blocked')?'存在受限项目':(6-n)+' 项待核验':'只读检查'}</small>
+        <div><b>{loading?'正在体检':!rows.length?'连接前体检':n+' / '+rows.length+' 项可用'}</b>
+          <small>{rows.length?rows.some(r=>r.status==='blocked')?'存在受限项目':(rows.length-n)+' 项待核验':'只读检查'}</small>
         </div>
         <div className="spring"/>
         <button className="soft" disabled={!target||loading} onClick={run}><Icon name="refresh" size={14}/>{rows.length?'重新体检':'开始体检'}</button>

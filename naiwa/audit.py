@@ -30,6 +30,7 @@ _OUTCOMES = {
     "resumed",
 }
 _DECISIONS = {"none", "allowed", "denied", "revoked", "pending"}
+_FAILURES = {"denied": "denied", "error": "error", "unknown": "error", "blocked": "error"}
 _ACTIONS = {
     "read",
     "tap",
@@ -145,6 +146,7 @@ class Journal:
         self._client = "agent"
         self.total = 0
         self.failed = False
+        self._owner_blocked = False
 
     @property
     def rows(self):
@@ -162,22 +164,15 @@ class Journal:
     def summary(self, phase: str | None = None) -> dict:
         with self._lock:
             last = self._recent[-1]
-            # Keep the close event in the journal, but never turn a rejected
-            # action into a successful task just because its owner hung up.
-            if (
-                last.outcome == "closed"
-                and len(self._recent) > 1
-                and self._recent[-2].outcome == "denied"
-            ):
-                phase = "denied"
-            elif not phase:
-                phase = {
-                    "denied": "denied",
-                    "handoff": "handoff",
-                    "error": "error",
-                    "unknown": "error",
-                    "blocked": "error",
-                }.get(last.outcome, "done")
+            # Closing a lease never confirms a failed, denied or uncertain action.
+            if self._owner_blocked and not self.failed:
+                phase = "handoff"
+            elif last.outcome == "closed" and len(self._recent) > 1:
+                phase = _FAILURES.get(self._recent[-2].outcome, phase)
+            if not phase:
+                phase = _FAILURES.get(
+                    last.outcome, "handoff" if last.outcome == "handoff" else "done"
+                )
             return dict(
                 task=self.task,
                 steps=self.total,
@@ -199,6 +194,7 @@ class Journal:
         risk="none",
         decision="none",
         input_length=None,
+        owner_blocked=False,
     ):
         with self._lock:
             row = {
@@ -219,6 +215,10 @@ class Journal:
                 raise ValueError("invalid_audit_row")
             self.total += 1
             self._recent.append(_Recent(**row))
+            # Only a trusted pre-dispatch rejection identifies a takeover.
+            # Preserve the original blocked event on disk and across lease cleanup.
+            if outcome != "closed":
+                self._owner_blocked = outcome == "blocked" and owner_blocked is True
             if self.path and not self.failed:
                 try:
                     self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

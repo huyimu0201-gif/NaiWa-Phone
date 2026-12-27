@@ -103,7 +103,7 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 
 - `panes[]` 为原生端已持有的镜像窗口，每项与 `open` 响应同形。原生端重启或丢失开窗回执时，可按该清单恢复或释放旧窗口。HTTP 断线会撤销仍在等待的输入并回收迟到的窗口。
 - `surfaces[]` 含 `device,virtual,display,human,busy,epoch,online,owners,video,route,profile,codec,fps,capabilities`。离线时 `display` 可为 `null`。`video` 结构与下述视频统计相同。`capabilities` 提供 `files,power,shortcuts,touch` 布尔值，反映通道能力，`control` 为 `available,blocked,unknown`，分别表示可操控、只读和待核验。只读仍可使用单独授权的文件通道。实际操作需通过实时校验。`busy` 来自设备的存活 Agent 租约，`human` 表示显式接管。`demo_view` 只包含演示应用包名、计算结果、编辑框焦点和长度。`handoffs[]` 为受接管的设备别名，即使所有窗都关闭也要保留本地恢复入口。
-- `agents[]` 含 `task,client,device,virtual,phase,steps,action`，只登记已获得实际租约的任务。`client` 是 MCP 初始化时自报的显示提示，归一到 `codex,claude,cursor,dsh,agy,agent`，未知客户端统一为 `agent`。stdio 也只转发归一值。任何名字均不授予权限。`working` 表示持有租约、可继续，`approval_pending` 关联本次待决任务，`handoff` 覆盖整台设备，`denied` 表示用户已拒绝，`error` 表示调用失败，`done` 在关闭或断开后保留约 6 秒。最多保留 128 条，界面按 `task` 关联审批和审计，不能使用显示名作为身份或批准依据。
+- `agents[]` 含 `task,client,device,virtual,phase,steps,action`，只登记已获得实际租约的任务。`client` 是 MCP 初始化时自报的显示提示，归一到 `codex,claude,cursor,dsh,agy,muse,agent`。按完整产品前缀识别名称，例如 `google-antigravity` 和 `antigravity-ide` 都归为 `agy`。未知客户端统一为 `agent`。stdio 也只转发归一值。任何名字均不授予权限。`working` 表示持有租约、可继续，`approval_pending` 关联本次待决任务，`handoff` 覆盖整台设备，`denied` 表示用户已拒绝，`error` 表示调用失败，`done` 在关闭或断开后保留约 6 秒。若最后一次操作被拒绝、失败或结果不明，关闭时移除该活动项，审计保留拒绝或错误状态。最多保留 128 条，界面按 `task` 关联审批和审计，不能使用显示名作为身份或批准依据。
 - `pending[]` 含 `device,virtual,display,current,operation,package,task,id,binding,reason,expires_in`，可有 `target`。`current` 由服务端核对实时目标。`expires_in` 是单调时钟上的剩余秒数。`target` 可为筛选后的按钮标签、坐标、键名或包名，不含输入正文。`binding` 由本次动作和证据加随机密钥计算，不能作为批准凭证。用户只对选中的 `id` 回答一次。批准后网关仍会复核客户端存活、窗口指纹、完整目标、显示代次及风险类别。
 - `tasks[]` 含 `task,steps,storage_failed,device,brand,client,time,phase`。默认持久化到运行目录的 `tasks/<task>.jsonl`。记录含序号、UTC 时间、设备别名、固定品牌、客户端类别、工具、动作、结果、风险、决定和耗时。记录人工接管与恢复，不含原始硬件标识、画面、票据或输入正文。内存索引最多 128 个任务，每任务最多 1024 行紧凑记录。持久化失败阻止该任务后续写入。完整报告从逐行验证的文件读取，最多 16 MiB。
 
@@ -152,7 +152,7 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 
 ### MCP 配置预览、写入与回滚
 
-`config_preview.client` 可选 `codex,claude-code,claude-desktop,cursor,dsh,agy`，`name` 默认 `naiwa_phone`，兼容 `nova_phone`。`source,replace` 是默认关闭的布尔值。`original` 是宿主从用户明确选中的文件读取的 UTF-8 原文，可含 BOM，省略时从空白内容生成。请求仍受 131072 字节 JSON 上限约束。守护进程只调用 [无损合并函数](../naiwa/config.py)，不查找或写入配置文件。冲突默认拒绝，明确替换仍只更新可安全合并的自有字段。
+`config_preview.client` 可选 `codex,claude-code,claude-desktop,cursor,dsh,agy,muse-code`，`name` 默认 `naiwa_phone`，兼容 `nova_phone`。`source,replace` 是默认关闭的布尔值。`original` 是宿主从用户明确选中的文件读取的 UTF-8 原文，可含 BOM，省略时从空白内容生成。请求仍受 131072 字节 JSON 上限约束。守护进程只调用 [无损合并函数](../naiwa/config.py)，不查找或写入配置文件。冲突默认拒绝，明确替换仍只更新可安全合并的自有字段。
 
 `preview` 从空白输入独立生成，`diff` 仅展示本注册项的变化，源码模式用 `<Python>` 和 `<checkout>/run.py` 隐去绝对路径。`merged` 含保留原文的完整文件，只留在原生层。WebView 只接收安全摘要和 300 秒单次引用。`config_apply` 另存副本，仅新建文件。`config_write` 需要用户明确确认，重读核对原文，独占创建 `.bak`，重名依次使用 `.1.bak` 等新名称，再用同目录临时文件原子替换。`config_rollback` 需再次确认，仅限最近一次写入的有效引用，300 秒内核对现文件和备份后逐字节恢复。复核卡始终绑定成功回执中的客户端、注册名和时间，临时隐藏其他客户端的预览。保留备份，遇到并发修改或备份字节变化就停止。无配置目录扫描，守护进程与 MCP 均无写文件接口。测试只用临时目录。
 
@@ -228,9 +228,9 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 
 [动效入口](../desktop/src/transition.tsx) 使用 Motion 15 的 `LazyMotion`、`domAnimation` 和 `motion/react-m`，只改变 `transform`、`opacity`。模式变形先铺窗口底色，等待浏览器提交后改变原生尺寸，复用同一个视频画布并按首尾几何位置做弹簧过渡。完成后恢复透明边缘。系统减少动效、应用偏好或窗口隐藏都停用动效。
 
-[浮条](../desktop/src/Pets.tsx) 与视频同属一个可缩放的窗口，始终位于视频像素边界外。桌宠开关不重建画布或改变命中坐标。默认跟随活跃租约出现，空闲自动收起。`Alt+M` 和设置可以改为常显或隐藏，任务由 `agents[]` 驱动，按客户端归并展示至多四项。同客户端取优先级最高的状态，依次为待确认、交接、出错、已拒绝、工作中，已完成仅留在 Studio。Studio 仍按任务逐条显示。卡片上角色提示绝不参与授权，审批弹窗用 `task` 查找对应角色。纯演示可为前四台合成设备各建立一个租约，当前设备沿用所选屏幕，依次使用 `codex`、`claude`、`dsh`、`agy`，限定真实网关及演示提供方。
+[浮条](../desktop/src/Pets.tsx) 与视频同属一个可缩放的窗口，始终位于视频像素边界外。桌宠开关不重建画布或改变命中坐标。默认跟随活跃租约出现，空闲自动收起。`Alt+M` 和设置可以改为常显或隐藏，任务由 `agents[]` 驱动，按客户端归并展示至多四项。同客户端取优先级最高的状态，依次为待确认、交接、出错、已拒绝、工作中，已完成仅留在 Studio。Studio 仍按任务逐条显示。接管条展示本设备实际租用的屏幕，区分同客户端的多个租约。卡片上角色提示绝不参与授权，审批弹窗用 `task` 查找对应角色。纯演示可为前四台合成设备各建立一个租约，当前设备沿用所选屏幕，依次使用 `codex`、`claude`、`dsh`、`agy`，限定真实网关及演示提供方。
 
-[样式](../desktop/src/pets.css) 把每张透明纹理、独立 SVG 状态层与角色轮廓分离。Codex 的龙翼、龙角、背鳍和尾棘叠加本地[珠光 SVG](../desktop/pets/dragon-pearl.svg)，与原画共用坐标系及 CSS 关键帧，避免先合成小纹理再缩放。DSH 以鲸尾、喷水和气泡轮廓增强小尺寸辨识度。持续动效仅出现在工作态，其余事件有限次播放。空闲不创建定时器，隐藏浮条卸载角色，系统或应用减少动画时禁止全部动效，最小化撤销订阅。Studio 泳道头像始终静止。原图及本机导出均固定摘要，浮条不载入品牌三视图。
+[样式](../desktop/src/pets.css) 把每张透明纹理、独立 SVG 状态层与角色轮廓分离。Codex 的龙翼、龙角、背鳍和尾棘叠加本地[珠光 SVG](../desktop/pets/dragon-pearl.svg)，与原画共用坐标系及 CSS 关键帧，避免先合成小纹理再缩放。DSH 以鲸尾、喷水和气泡轮廓增强小尺寸辨识度。Cursor 与 Muse 分别使用内置矢量小狐和小兔。持续动效仅出现在工作态，其余事件有限次播放。空闲不创建定时器，隐藏浮条卸载角色，系统或应用减少动画时禁止全部动效，最小化撤销订阅。Studio 泳道头像始终静止。原图及本机导出均固定摘要，浮条不载入品牌三视图。
 
 ## Tauri、WebView 与原生窗口
 

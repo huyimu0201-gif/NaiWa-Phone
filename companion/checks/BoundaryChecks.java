@@ -7,11 +7,40 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.util.Arrays;
 
 /** Host JVM checks of consent, production framing, path validation, and frame backpressure. */
 public final class BoundaryChecks {
     private static void check(boolean ok) {
         if (!ok) throw new AssertionError();
+    }
+
+    private interface PairingAttempt { void run() throws PairingChecks.Issue; }
+
+    private static void denied(String hint, PairingAttempt attempt) {
+        try { attempt.run(); throw new AssertionError(); }
+        catch (PairingChecks.Issue issue) { check(hint.equals(issue.getMessage())); }
+    }
+
+    private static void pairing() throws Exception {
+        denied(PairingChecks.MISSING, () -> PairingChecks.savedClient(null));
+        denied(PairingChecks.INVALID, () -> PairingChecks.savedClient("*"));
+        denied(PairingChecks.INVALID, () -> PairingChecks.parseClient(new byte[16_385]));
+        denied(PairingChecks.INVALID, () -> PairingChecks.parseClient(new byte[]{1, 2, 3}));
+        denied(PairingChecks.NETWORK, () -> PairingChecks.transport(false, false, false));
+        denied(PairingChecks.VPN, () -> PairingChecks.transport(true, true, false));
+        denied(PairingChecks.VPN, () -> PairingChecks.transport(true, false, true));
+        PairingChecks.transport(false, true, false);
+        PairingChecks.transport(false, false, true);
+        InetAddress v6 = InetAddress.getByName("fd00::1");
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        InetAddress external = InetAddress.getByName("192.0.2.1");
+        denied(PairingChecks.IPV4, () -> PairingChecks.address(Arrays.asList(v6, loopback, external)));
+        for (String ip : new String[]{"10.0.0.1", "172.18.0.1", "192.168.1.1"}) {
+            InetAddress local = InetAddress.getByName(ip);
+            check(PairingChecks.address(Arrays.asList(v6, external, local)).equals(local));
+        }
     }
 
     private static final class Receipt extends EditorCommit {
@@ -43,8 +72,35 @@ public final class BoundaryChecks {
     }
 
     private static void editorReceipts() {
+        String search = "android:id/search_src_text";
+        int[] wide = {40, 75, 270, 140}, narrow = {40, 75, 140, 140};
+        check(EditorCommit.resizedSearch(search, true, false, wide, narrow));
+        check(EditorCommit.resizedSearch(search, false, true, narrow, wide));
+        check(!EditorCommit.resizedSearch("android:id/other", true, false, wide, narrow));
+        check(!EditorCommit.resizedSearch(search, true, true, wide, narrow));
+        check(!EditorCommit.resizedSearch(search, false, false, wide, narrow));
+        check(!EditorCommit.resizedSearch(search, false, true, wide, narrow));
+        check(!EditorCommit.resizedSearch(search, true, false, narrow, wide));
+        for (int[] changed : new int[][]{
+                wide, {41, 75, 140, 140}, {40, 76, 140, 140}, {40, 75, 140, 141},
+                {40, 75, 139, 140}, {40, 75, 40, 140}}) {
+            check(!EditorCommit.resizedSearch(search, true, false, wide, changed));
+        }
         String near = "汉".repeat(4094), full = near + "🙂";
         check(full.length() == EditorCommit.LIMIT);
+        check(EditorCommit.selectionEnd("奶蛙🙂", "奶蛙🙂", 4, 4) == 4);
+        check(EditorCommit.selectionEnd(full, full, 4096, 0) == 4096);
+        for (Runnable invalid : new Runnable[]{
+                () -> EditorCommit.selectionEnd("", "", 0, 0),
+                () -> EditorCommit.selectionEnd("甲", "乙", 1, 1),
+                () -> EditorCommit.selectionEnd("甲", "甲", -1, -1),
+                () -> EditorCommit.selectionEnd("甲", "甲", 0, 2),
+                () -> EditorCommit.selectionEnd("🙂", "🙂", 1, 2),
+                () -> EditorCommit.selectionEnd("\ud800", "\ud800", 0, 1),
+                () -> EditorCommit.selectionEnd(full + "字", full + "字", 0, 0)}) {
+            try { invalid.run(); throw new AssertionError(); }
+            catch (SecurityException expected) {}
+        }
         EditorCommit.plan(near, 4094, 4094, "🙂", "insert");
         EditorCommit.plan(full, 4096, 4094, "中文", "insert");
         EditorCommit.plan(full, 0, 0, full, "replace");
@@ -126,6 +182,7 @@ public final class BoundaryChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        pairing();
         capturePrompts();
         editorReceipts();
         ProjectionGuard singleApp = new ProjectionGuard(false, true);

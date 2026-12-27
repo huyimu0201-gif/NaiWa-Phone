@@ -72,6 +72,11 @@ public final class DesktopKeyboard extends InputMethodService {
     static boolean available() { return visible != null; }
 
     static BooleanSupplier send(String pkg, String name, String text, BooleanSupplier valid) throws Exception {
+        return send(pkg, name, text, -1, valid);
+    }
+
+    static BooleanSupplier send(String pkg, String name, String text, int selectionEnd, BooleanSupplier valid)
+            throws Exception {
         if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException();
         DesktopKeyboard ime = visible;
         if (ime == null) throw new IOException();
@@ -91,7 +96,9 @@ public final class DesktopKeyboard extends InputMethodService {
             if ("insert".equals(name)) return input.commitText(text, 1);
             int code;
             switch (name) {
-                case "select_all": return input.performContextMenuAction(android.R.id.selectAll);
+                // The context-menu action can open floating application panels over the editor.
+                case "select_all": return selectionEnd > 0 && selectionEnd <= EditorCommit.LIMIT
+                        && input.setSelection(0, selectionEnd);
                 case "newline": return input.commitText("\n", 1);
                 case "delete": code = KeyEvent.KEYCODE_DEL; break;
                 case "tab": code = KeyEvent.KEYCODE_TAB; break;

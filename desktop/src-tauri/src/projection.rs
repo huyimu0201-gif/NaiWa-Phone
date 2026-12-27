@@ -86,6 +86,9 @@ pub fn status(v: &Value, demo: bool) -> HostResult<Value> {
             s,
             "device virtual display human epoch online owners profile route codec fps busy",
         )?;
+        if s["virtual"] == true && s["waiting_for_app"] == true {
+            surface["waiting_for_app"] = json!(true);
+        }
         surface["video"] = fields(
             &s["video"],
             "stream codec width height generation frame age_ms lag_ms subscribers dropped",
@@ -249,7 +252,7 @@ mod tests {
     #[test]
     fn secrets_and_unknown_fields_do_not_cross_the_bridge() {
         let private = json!({
-            "panes":[], "surfaces":[{"device":"test","private":"hidden",
+            "panes":[], "surfaces":[{"device":"test","private":"hidden","virtual":true,"waiting_for_app":true,
                 "capabilities":{"power":true,"unknown":"hidden"},"video":{"stream":"frame","field":"hidden"}}],
             "pending":[{"binding":"hidden","id":"point"}],"handoffs":[],"tasks":[{"brand":"pixel","secret":"hidden"}],
             "agents":[{"client":"codex","session":"hidden"}],
@@ -258,6 +261,7 @@ mod tests {
         });
         let safe = status(&private, false).unwrap();
         assert!(!safe.to_string().contains("hidden"));
+        assert_eq!(safe["surfaces"][0]["waiting_for_app"], true);
         assert_eq!(safe["pending"][0]["id"], "point");
         assert_eq!(
             safe["remote"],

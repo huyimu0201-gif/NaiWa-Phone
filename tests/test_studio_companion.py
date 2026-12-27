@@ -202,6 +202,19 @@ def test_secure_editor_limits_count_utf16_and_current_selection(local_peer):  # 
             action="text",
             arguments={"text": "🙂", "mode": "insert"},
         )
+        for problem in ("moving", "sensitive"):
+            phone.problem = problem
+            with pytest.raises(Fault, match="companion_focus_unavailable"):
+                desk.command(command)
+            with pytest.raises(Fault, match="companion_focus_unavailable"):
+                desk.command(
+                    {
+                        k: v
+                        for k, v in dict(command, op="copy").items()
+                        if k not in ("action", "arguments")
+                    }
+                )
+        phone.problem = ""
         phone.node.update(text="山" * 4095, selection_start=4095, selection_end=4095)
         with pytest.raises(Fault, match="editor_length_limit"):
             desk.command(command)
@@ -309,4 +322,64 @@ def test_live_companion_directory_requires_grant_and_tls_lease(local_peer, tmp_p
         assert str(tmp_path) not in str(phone.received)
     finally:
         desk.close()
+        pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ime",
+        "accessibility",
+        "missing",
+        "wrong_box",
+        "window",
+        "unverified",
+        "invalid",
+        "wide",
+        "other",
+        "wrong_value",
+    ],
+)
+def test_secure_search_resize_is_only_post_edit_evidence(local_peer, monkeypatch, case):  # noqa: F811
+    import test_companion as peer
+
+    phone = local_peer
+    phone.node.update(
+        id="io.example.app:id/search_src_text", text="", selection_start=0, selection_end=0
+    )
+    original = peer._reply
+
+    def reply(sock, seq, **data):
+        if data.get("dispatched"):
+            box = [100, 400, 700, 640] if case != "wide" else [100, 400, 200, 640]
+            phone.node.update(box=box)
+            if case == "window":
+                phone.node["window"] += 1
+            if case == "wrong_value":
+                phone.node["text"] = "他处"
+            data["input_route"] = case if case in ("accessibility", "other") else "ime"
+            data["verified"] = case != "unverified"
+            if case != "missing":
+                data["resized_search"] = {
+                    "wrong_box": [100, 400, 701, 640],
+                    "invalid": [True, 0, 1, 1],
+                }.get(case, box)
+        return original(sock, seq, **data)
+
+    monkeypatch.setattr(peer, "_reply", reply)
+    pool = Pool([phone.load()])
+    client = Gateway(pool).client()
+    try:
+        start = client.call("phone_connect", {"device": ALIAS, "virtual": False, "route": "secure"})
+        result = client.call(
+            "phone_text", dict(session=start["session"], text="奶蛙", mode="insert", wait_ms=0)
+        )
+        success = case in ("ime", "accessibility")
+        assert result["verified"] is success and result["ready"] is success
+        assert result["write_status"] == ("verified" if success else "unknown")
+        assert "resized_search" not in result and not result["replay_safe"]
+        assert sum(row["op"] == "act" for row in phone.received) == 1
+    finally:
+        client.disconnect()
         pool.close()

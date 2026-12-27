@@ -7,6 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ..contract import Fault
 from ..engine.registry import brand_for
 from .endpoint import ControlHint, ControlStatus, Endpoint, Video
 from .files import FileShare
@@ -131,9 +132,14 @@ class CompanionProvider:
     ) -> Endpoint:
         if virtual is not False:
             raise ValueError("companion requires an explicit main-display request")
-        return Endpoint(
-            self._select(device), profile, codec, fps, video, hint=self._control[device]
-        )
+        try:
+            return Endpoint(
+                self._select(device), profile, codec, fps, video, hint=self._control[device]
+            )
+        except PermissionError:
+            # CompanionServer refuses open while its sole capture slot is held.
+            # Never close the existing lease or retry through another route.
+            raise Fault("companion_busy") from None
 
     def files(self, device: str) -> FileShare:
         """Only for a local user interface. Deliberately excluded from the MCP tools."""

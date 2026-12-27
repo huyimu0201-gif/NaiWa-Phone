@@ -4,7 +4,7 @@ import type {PointerEvent} from 'react'
 import {call,message} from './api'
 import type {Entry,FileResult} from './api'
 import {Action,Icon} from './art'
-import {binding,context,get,toast,transfer,transferFile,useDesk,warn} from './desk'
+import {binding,context,get,singleFileFailure,toast,transfer,transferFile,useDesk,warn} from './desk'
 
 const roots=['Download','Pictures','DCIM','Documents']
 const root=(name:string)=>'/sdcard/'+name
@@ -139,8 +139,10 @@ function Single({busy}:{busy:boolean}){
     const b=context()
     if(!b||busy)return
     void exclusive(async()=>{
-      const file=await call('file_stage',b)
-      if(binding()===stamp)stage({...file,stamp})
+      try{
+        const file=await call('file_stage',b)
+        if(binding()===stamp)stage({...file,stamp})
+      }catch(e){toast(singleFileFailure(e,false))}
     })
   }
   function drag(){
@@ -154,7 +156,11 @@ function Single({busy}:{busy:boolean}){
   }
   return <details className="single">
     <summary>单次文件授权 · 32 MiB</summary>
-    <p>{get().host.demo?'内存副本保留 90 秒，可取回一次。':'在手机上选择文件或接收位置，90 秒内使用一次。'}</p>
+    <p>{get().host.demo?'内存副本保留 90 秒，可取回一次。':<>
+      每次在手机 Companion 单独授权，90 秒内使用一次。<br/>
+      发送到手机 · 点「允许电脑传入一个文件」，文件将存入 Download/NaiWa。<br/>
+      取回或拖出 · 点「选择发往电脑的文件」，选好后再在电脑操作。
+    </>}</p>
     <div className="row">
       <button className="soft" disabled={busy} onClick={()=>exclusive(()=>transferFile(true))}>发送文件</button>
       <button className="soft" disabled={busy} onClick={()=>exclusive(()=>transferFile(false))}>取回文件</button>
@@ -227,7 +233,7 @@ export function Files(){
       <Icon name="back" size={13}/><bdi>{dir.slice(8)}</bdi>
     </button>}
     <p>每项最多 256 MiB。拖入和另存时重名自动编号，拖到电脑的副本自带唯一编号。</p>
-    {companion&&<p className="callout">先在 Companion 授权文件夹。Download 可选子目录或使用单次授权。</p>}
+    {companion&&<p className="callout">投屏时，在手机 Companion 点「文件互传与授权」，或向下滑到「本次投屏共享目录」。浏览和批量传输请点「选择授权目录」。Download 可选子目录或「允许本应用的下载项互传」。只传一个文件可用下方「单次文件授权」。</p>}
     {batch.length>0&&<div className="batch scroll" role="status">{batch.map((r,i)=>
       <p key={i} className={r.ok?'mint':'amber'}><bdi>{r.label}</bdi></p>)}</div>}
     {problem?<p className="muted-box">{problem}</p>:<div className="files">

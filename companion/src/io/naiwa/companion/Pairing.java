@@ -12,19 +12,17 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigInteger;
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
@@ -88,22 +86,9 @@ final class Pairing {
         return "-----BEGIN CERTIFICATE-----\n" + text + "\n-----END CERTIFICATE-----\n";
     }
 
-    static X509Certificate parseClient(byte[] input) throws Exception {
-        if (input.length == 0 || input.length > 16_384) throw new IOException();
-        X509Certificate certificate = (X509Certificate) CertificateFactory.getInstance("X.509")
-                .generateCertificate(new ByteArrayInputStream(input));
-        certificate.checkValidity();
-        certificate.verify(certificate.getPublicKey());
-        List<String> usage = certificate.getExtendedKeyUsage();
-        if (certificate.getBasicConstraints() >= 0 || usage == null
-                || !usage.contains("1.3.6.1.5.5.7.3.2")) throw new IOException();
-        return certificate;
-    }
-
-    X509Certificate client() throws Exception {
-        String current = state.getString("client", null);
-        if (current == null) throw new IOException();
-        return parseClient(Base64.getDecoder().decode(current));
+    X509Certificate client() throws PairingChecks.Issue {
+        try { return PairingChecks.savedClient(state.getString("client", null)); }
+        catch (RuntimeException unavailable) { throw new PairingChecks.Issue(PairingChecks.INVALID); }
     }
 
     void confirm(X509Certificate certificate) throws Exception {
@@ -123,19 +108,37 @@ final class Pairing {
         return new PinnedTls(keys(), null, client);
     }
 
-    static InetAddress lan(Context context) throws IOException {
-        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
-        Network network = manager.getActiveNetwork();
-        if (network == null) throw new IOException();
-        NetworkCapabilities caps = manager.getNetworkCapabilities(network);
-        LinkProperties link = manager.getLinkProperties(network);
-        if (caps == null || link == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                || !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) throw new IOException();
-        for (LinkAddress address : link.getLinkAddresses()) {
-            InetAddress value = address.getAddress();
-            if (value instanceof Inet4Address && value.isSiteLocalAddress()) return value;
+    static final class Lan {
+        final Network network;
+        final InetAddress address;
+
+        Lan(Network network, InetAddress address) {
+            this.network = network;
+            this.address = address;
         }
-        throw new IOException();
+    }
+
+    static void checkTransport(NetworkCapabilities caps) throws PairingChecks.Issue {
+        if (caps == null) throw new PairingChecks.Issue(PairingChecks.UNKNOWN);
+        PairingChecks.transport(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+    }
+
+    static InetAddress address(LinkProperties link) throws PairingChecks.Issue {
+        if (link == null) throw new PairingChecks.Issue(PairingChecks.UNKNOWN);
+        List<InetAddress> addresses = new ArrayList<>();
+        for (LinkAddress address : link.getLinkAddresses()) addresses.add(address.getAddress());
+        return PairingChecks.address(addresses);
+    }
+
+    static Lan lan(Context context) throws PairingChecks.Issue {
+        try {
+            ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+            Network network = manager.getActiveNetwork();
+            if (network == null) throw new PairingChecks.Issue(PairingChecks.NETWORK);
+            checkTransport(manager.getNetworkCapabilities(network));
+            return new Lan(network, address(manager.getLinkProperties(network)));
+        } catch (RuntimeException unavailable) { throw new PairingChecks.Issue(PairingChecks.UNKNOWN); }
     }
 }

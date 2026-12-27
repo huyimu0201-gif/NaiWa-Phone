@@ -27,6 +27,15 @@
 .offline,.drop-mask{display:flex;flex-flow:column;justify-content:center;align-items:center;text-align:center;
   padding:0 24px;gap:12px;position:absolute;inset:0;background:var(--surface)}
 .drop-mask{background:var(--material);box-shadow:inset 0 0 0 2px var(--mint);border-radius:var(--corner);z-index:14;pointer-events:none}
+.virtual-welcome{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+  width:min(88%,300px);max-height:80%;padding:22px 16px 14px;border-radius:20px;background:var(--material);
+  box-shadow:var(--float);text-align:center;display:grid;justify-items:center;gap:8px}
+.virtual-welcome .icon-btn{position:absolute;right:4px;top:4px}
+.virtual-welcome h3{padding-inline:16px;font-size:16px}
+.virtual-welcome p{font-size:13px;max-width:18em}
+.virtual-welcome .primary{margin-top:6px}
+.launch-error{background:var(--fill);border-radius:12px;padding:10px;margin:4px 0;max-height:48%;flex:none}
+.launch-error p{color:var(--amber);margin-bottom:6px}
 .offline h2{font-size:22px;letter-spacing:-.5px}
 .offline p{max-width:25ch;color:var(--body)}
 .offline .soft{margin-top:16px;border-radius:18px;padding:8px 16px}

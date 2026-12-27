@@ -19,7 +19,7 @@ const labels:Record<Point,string>={
 }
 const routes:{route:Route;icon:Glyph;name:string;example:string;title:string}[]=[
   {route:'mirror',icon:'phone',name:'我只想免费投屏',example:'无需 AI，USB 免装或无线扫码',title:'把手机投到电脑'},
-  {route:'local',icon:'mcp',name:'我有本机 AI 客户端',example:'Codex、Claude、Cursor、Windsurf、agy、Cherry Studio',title:'一句话接入 Agent'},
+  {route:'local',icon:'mcp',name:'我有本机 AI 客户端',example:'Codex、Claude、Cursor、agy、DSH、Muse Code',title:'一句话接入 Agent'},
   {route:'cloud',icon:'cloud',name:'我用网页或手机上的 AI',example:'Meta Muse、MuseLink 与云端直连',title:'让 Muse 连接手机'},
   {route:'dev',icon:'terminal',name:'我是开发者',example:'命令行、双模式 MCP 和工具清单',title:'从命令行开始'},
 ]
@@ -39,12 +39,12 @@ const basics:Note={title:'用鼠标和键盘操控',tips:[
 const apps:Note={title:'让两个应用并排用',tips:[
   {point:'apps',heading:'开一个独立副窗',key:'Alt + D',body:'在 USB 主屏或演示主屏打开「应用」，点应用旁的「独立窗口」。例如主屏看笔记，副窗用计算器。'},
   {point:'files',heading:'传照片和文档',body:'打开「文件」选目录，再把文件拖入。直接拖到镜像会发往 Download。需要授权时先在手机上确认。'},
-  {point:'connect',heading:'切换连接与画质',body:'在「连接」选择主屏或独立屏。展开高级编码参数可调帧率上限。Companion 只支持主屏。'},
+  {point:'connect',heading:'切换主屏与独立屏',body:'独立屏刚连接时可能是空的，点「应用」选择要打开的应用。若已在主屏使用，请先保存并关闭它，或手动切回主屏。Companion 只支持主屏。'},
 ]}
 const companion:Note={title:'用好 Companion',tips:[
-  {point:'connect',heading:'从 USB 主屏安装',body:'可选功能。使用含签名 APK 的发布版，或按指南准备本地签名包。连接 USB 主屏，在「连接」点「一键安装 Companion」。'},
-  {point:'connect',heading:'切换手机输入法',body:'在手机端点「启用 NaiWa 电脑键盘」，启用后点「切换输入法」，在系统列表里选 NaiWa。'},
-  {point:'guide',heading:'授权操控与投屏',body:'先配对电脑。要操控时点「开启无障碍权限」，授权并勾选本次操控。点「开始加密投屏」，本人确认共享。仅观看可跳过键盘和无障碍。'},
+  {point:'connect',heading:'从 USB 主屏安装',body:'普通投屏无需安装。使用含签名 APK 的发布版时，连接 USB 主屏，结束该手机上的 Agent 任务，在「连接」点「一键安装 Companion」。'},
+  {point:'connect',heading:'局域网需另行配对',body:'电脑按项目仓库 docs/COMPANION.md「配对和启动」生成证书。手机导入 desktop.crt，导出 phone.crt 给电脑。双方核对指纹，私钥留在原设备。'},
+  {point:'guide',heading:'授权操控与投屏',body:'需要操控时，先开启无障碍权限并勾选本次操控。点「开始加密投屏」，确认共享后切到普通应用。需要中文直写时启用并切换到 NaiWa 电脑键盘。'},
 ]}
 const control:Note={title:'随时把手机接回来',tips:[
   {point:'handoff',heading:'立即暂停当前设备的 Agent',key:'F8',body:'在前台按 F8，或在协作时点画面接管。首次点击只接管，不会点到手机。确认后点「继续」交还。'},

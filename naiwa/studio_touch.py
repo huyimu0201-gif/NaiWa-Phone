@@ -163,9 +163,11 @@ class Contact:
             result = endpoint.manual_dispatch("touch", {**args, "_live": active})
             if result.get("dispatched") is not True:
                 raise Fault("dispatch_outcome_unknown")
-        except Exception:
+        except Exception as exc:
             if not active():
                 raise Fault("stale_touch") from None
+            if isinstance(exc, PermissionError) and str(exc) == "touch_unavailable":
+                raise Fault("touch_unavailable") from None
             raise Fault("dispatch_outcome_unknown") from None
         self.x, self.y = args["x"], args["y"]
         if phase == "down":

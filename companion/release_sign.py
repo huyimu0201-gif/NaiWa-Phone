@@ -29,7 +29,7 @@ else:
 
 APK_NAME = "NaiWa-Companion-0.3.0.apk"
 CERT_NAME = APK_NAME.removesuffix(".apk") + ".signer-sha256.txt"
-UNSIGNED_SHA256 = "4d7946d9a055f659cafbac49c1ba2c5e7578f7b898248cdb3aefaadba8b79add"
+UNSIGNED_SHA256 = "9c78d7533d43f99e23c8bb75b7a7bd38837eb1cb63bb13f68b0d311a5bff4d1b"
 APKSIG_URL = (
     "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.6.1/apksig-8.6.1.jar"
 )

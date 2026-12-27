@@ -502,6 +502,17 @@ class Endpoint:
                 receipt["verified"] = result.get("verified") is True
             if result.get("input_route") in ("accessibility", "ime"):
                 receipt["input_route"] = result["input_route"]
+                if op == "text" and receipt["verified"] and "resized_search" in result:
+                    # Optional post-edit evidence. Older clients omit it. A malformed
+                    # extension must not turn an already sent action into a retry.
+                    try:
+                        bounds = _box(
+                            result["resized_search"], self.logical_width, self.logical_height
+                        )
+                    except ValueError:
+                        pass
+                    else:
+                        receipt["resized_search"] = tuple(bounds)
             return receipt
 
     def close(self) -> None:

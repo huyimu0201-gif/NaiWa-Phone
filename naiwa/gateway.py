@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import threading
 import time
@@ -14,39 +15,44 @@ from pathlib import Path
 from .audit import Journal
 from .contract import CATALOG, Fault, action_of, validated
 from .demo import DemoProvider
+from .engine.input import LaunchConflict, LaunchUnverified
 from .lease import Lease, View
 from .pool import LocalReview, Pool
 from .safety import Policy, SafetyError
 from .safety.mode import ApprovalMode
 
+_CLIENT_NAMES = {
+    "codex": ("codex", "openai-codex"),
+    "claude": (
+        "claude",
+        "claudeai",
+        "claudecode",
+        "claudedesktop",
+        "anthropic-claude",
+        "anthropic-ai-claude",
+    ),
+    "cursor": ("cursor", "cursoragent", "cursoride"),
+    "dsh": ("dsh", "deepseek-dsh", "deepseek-ai-dsh", "deepseek-shell"),
+    "muse": ("muse-code", "musecode", "muselink", "muse-link"),
+    "agy": ("agy", "antigravity", "google-antigravity", "googleantigravity"),
+}
+
 
 def client_kind(value: object) -> str:
     """Self-reported display hint only. Never forward free-form client metadata."""
-    if type(value) is not str or len(value) > 64:
+    if type(value) is not str or len(value) > 64 or not value.isascii() or not value.isprintable():
         return "agent"
-    key = value.casefold().replace("_", "-").replace(" ", "-")
-    return {
-        "codex": "codex",
-        "codex-cli": "codex",
-        "codex-cli-rs": "codex",
-        "codex-desktop": "codex",
-        "codex-mcp-client": "codex",
-        "openai-codex": "codex",
-        "claude": "claude",
-        "claude-ai": "claude",
-        "claude-code": "claude",
-        "claude-desktop": "claude",
-        "cursor": "cursor",
-        "cursor-vscode": "cursor",
-        "dsh": "dsh",
-        "deepseek": "dsh",
-        "muse": "muse",
-        "muse-code": "muse",
-        "muselink": "muse",
-        "muse-code-cli": "muse",
-        "agy": "agy",
-        "antigravity": "agy",
-    }.get(key, "agent")
+    # Match whole product prefixes, including scoped packages and versioned builds.
+    # The stdio bridge sends the enum through initialize again, so keep it idempotent.
+    key = re.sub(r"[-_ ./@]+", "-", value.strip().lower().removeprefix("@"))
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key):
+        return "agent"
+    if key == "deepseek":
+        return "dsh"
+    for kind, names in _CLIENT_NAMES.items():
+        if key == kind or any(key == name or key.startswith(name + "-") for name in names):
+            return kind
+    return "agent"
 
 
 class Gateway:
@@ -76,7 +82,11 @@ class Gateway:
         # lane only after the pool has granted a lease for an actual target.
         with self._lock:
             previous = self._lanes.get(task)
-            if phase == "done" and previous and previous[0]["phase"] == "denied":
+            if (
+                phase == "done"
+                and previous
+                and previous[0]["phase"] in {"denied", "error", "handoff"}
+            ):
                 # A released lease must neither look successful for six seconds
                 # nor remain a candidate for a future handoff on this device.
                 del self._lanes[task]
@@ -273,6 +283,7 @@ class Client:
         self._sent = False
         self._cancel = cancel or threading.Event()
         status = "error"
+        owner_blocked = False
         input_length = None
         try:
             if not self.live():
@@ -282,7 +293,7 @@ class Client:
             action, payload = action_of(name, fields)
             if action == "text":
                 input_length = len(payload["text"])
-            # Closing a lease is bookkeeping. Do not overwrite a refusal with
+            # Closing a lease is bookkeeping. Do not overwrite a refusal or error with
             # a transient "working" state before retiring the lane below.
             if name != "phone_close":
                 self._activity(action, "working")
@@ -302,6 +313,9 @@ class Client:
             status = (
                 "unknown" if self._sent else ("denied" if self._decision == "denied" else "blocked")
             )
+            owner_blocked = (
+                status == "blocked" and isinstance(exc, SafetyError) and exc.code == "human_control"
+            )
             if self._sent:
                 # Failure after entering the device write boundary is never a retry instruction.
                 raise Fault("dispatch_outcome_unknown") from None
@@ -316,10 +330,13 @@ class Client:
                     risk=self._risk,
                     decision=self._decision,
                     input_length=input_length,
+                    owner_blocked=owner_blocked,
                 )
                 if name == "phone_close":
                     self._activity(action, "done")
                     self.audit = self.gateway.journal()
+                elif owner_blocked and not self.audit.failed:
+                    self._activity(action, "handoff")
                 else:
                     failed = status in {"error", "unknown", "blocked"} or self.audit.failed
                     phase = "denied" if status == "denied" else "error" if failed else "working"
@@ -610,7 +627,19 @@ class Client:
             and surface.online()
             and current.stamp[1] == surface.video.generation
         )
-        data = surface.require().dispatch(operation, safe_args)
+        try:
+            data = surface.require().dispatch(operation, safe_args)
+        except (LaunchConflict, LaunchUnverified) as exc:
+            # Only the Android launch preflight can prove nothing was sent.
+            # Keep ambiguous transport errors behind the no-replay boundary.
+            if operation != "launch":
+                raise
+            self._sent = False
+            raise Fault(
+                "package_active_on_another_display"
+                if isinstance(exc, LaunchConflict)
+                else "display_tasks_unverified"
+            ) from None
         elapsed = (time.monotonic() - start) * 1000
         if data.get("dispatched") is not True:
             raise Fault("dispatch_outcome_unknown")

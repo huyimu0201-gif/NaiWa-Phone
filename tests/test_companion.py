@@ -871,6 +871,55 @@ def test_companion_rejects_unsafe_portable_names(name):
 COMPANION = Path(__file__).resolve().parents[1] / "companion"
 
 
+def test_companion_file_shortcut_only_navigates_during_projection():
+    from zipfile import ZipFile
+
+    source = COMPANION / "src/io/naiwa/companion"
+    panel = (source / "MainActivity.java").read_text(encoding="utf-8")
+    card = panel.split('console.section("局域网投屏");', 1)[1].split("console.section(", 1)[0]
+    assert 'fileSharing = button("文件互传与授权", active, v -> console.reveal(folders));' in card
+    assert "fileSharing.setVisibility(View.GONE);" in card
+    assert "for (View view : active) view.setEnabled(running);" in panel
+    for view in ("fileSharing", "folders", "single"):
+        assert f"{view}.setVisibility(running ? View.VISIBLE : View.GONE);" in panel
+    console = (source / "ConsoleView.java").read_text(encoding="utf-8")
+    assert "if (!child.isShown()) return;" in console
+    assert 'announceForAccessibility("配对证书")' not in console
+    with ZipFile(COMPANION / "build/NaiWa-Companion-unsigned.apk") as apk:
+        assert "文件互传与授权".encode() in apk.read("classes.dex")
+
+
+def test_companion_apk_select_all_avoids_context_menu_and_surrounding_reads():
+    from zipfile import ZipFile
+
+    with ZipFile(COMPANION / "build/NaiWa-Companion-unsigned.apk") as apk:
+        dex = apk.read("classes.dex")
+    assert b"setSelection\0" in dex
+    for method in (
+        b"performContextMenuAction",
+        b"getExtractedText",
+        b"getSurroundingText",
+        b"getTextBeforeCursor",
+        b"getTextAfterCursor",
+        b"getSelectedText",
+    ):
+        assert method + b"\0" not in dex
+
+
+def test_companion_apk_has_search_resize_receipt_for_verified_text_only():
+    from zipfile import ZipFile
+
+    with ZipFile(COMPANION / "build/NaiWa-Companion-unsigned.apk") as apk:
+        dex = apk.read("classes.dex")
+    assert b"resized_search\0" in dex and b"/search_src_text\0" in dex
+    access = (COMPANION / "src/io/naiwa/companion/SafeAccess.java").read_text(encoding="utf-8")
+    assert access.count('put("resized_search",') == 1
+    guard = access.index("if (state == TextEdit.Result.VERIFIED && !before.equals(after))")
+    assert guard < access.index("EditorCommit.resizedSearch(") < access.index(
+        'result.put("resized_search", box(after))'
+    )
+
+
 def test_companion_manifest_contains_only_user_controlled_entry_points():
     android = "{http://schemas.android.com/apk/res/android}"
     manifest = ET.parse(COMPANION / "AndroidManifest.xml").getroot()
@@ -916,6 +965,7 @@ def companion_classes(tmp_path_factory):
                 str(source / f"{unit}.java")
                 for unit in (
                     "Wire",
+                    "PairingChecks",
                     "StreamWindow",
                     "PinnedTls",
                     "ProjectionGuard",

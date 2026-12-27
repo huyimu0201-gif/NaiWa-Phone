@@ -48,18 +48,19 @@
 .pet-row .dragon :is(.silhouette,.dragon-pearl,.pet-flourish){display:none}
 .pet-row .dragon .pet-figure{inset:4%;width:92%;height:92%}
 .pet-row .dragon .pet-signal{right:-6%;bottom:-4%}
-.naiwa.muse .pet-guest{color:#d7c7ff;background:#342c4d;border-color:#ab92d7}
+.naiwa.fox{--light:#98e7ff}
+.naiwa.rabbit{--light:#debbff}
 .silhouette{overflow:visible;position:absolute;inset:0;width:100%;height:100%;transform-origin:50% 88%}
-.pet-figure,.dragon-pearl,.pet-guest,.pet-confetti,.pet-flourish {
+.pet-portrait,.pet-figure,.dragon-pearl,.pet-guest,.pet-confetti,.pet-flourish {
   width:100%;height:100%;position:absolute;inset:0;display:block;
 }
 /* Composite the transparent portrait directly. Flattening its SVG with it first
    softens tiny details at fractional positions, especially on a 3x display. */
-.pet-figure,.dragon-pearl{object-fit:contain;pointer-events:none;transform-origin:50% 88%}
+.pet-portrait,.pet-figure,.dragon-pearl{object-fit:contain;pointer-events:none;transform-origin:50% 88%}
 
 .pet-guest{display:grid;place-items:center;background:#304663;border:1px solid #90acc8;border-radius:50%;color:#ebf8ff}
 .naiwa.agent .pet-guest{background:#2d4441;border-color:#8cc3b3}
-.pet-family{display:flex;justify-content:space-evenly;margin:8px 0;gap:4px;--size:clamp(30px,17cqw,60px)}
+.pet-family{display:grid;grid-template-columns:repeat(3,1fr);margin:8px 0;gap:8px;--size:clamp(30px,17cqw,52px)}
 .pet-family>div{display:grid;place-items:center;gap:4px}
 .pet-family small{font-size:11px;color:var(--muted)}
 .pose-approval_pending,.pose-denied{--signal:var(--amber)}
@@ -74,17 +75,19 @@
 .pose-working.clawd .pet-figure{animation:clawd-tick 2.6s ease-in-out infinite}
 .pose-working.whale :is(.pet-figure,.silhouette){animation:whale-drift 3.3s ease-in-out infinite}
 .pose-working.cat .pet-figure{animation:cat-tilt 3s ease-in-out infinite}
+.pose-working.fox .pet-portrait{animation:clawd-tick 2.8s ease-in-out infinite}
+.pose-working.rabbit .pet-portrait{animation:dragon-lift 2.4s ease-in-out infinite}
 .pose-working .pet-flourish{animation:pet-wisp 3.3s ease-out infinite}
 .clawd .pet-flourish{animation-delay:.5s}
 .whale .pet-flourish{animation-delay:1s}
 .cat .pet-flourish{animation-delay:1.6s}
 .pose-working .quill{animation:write 1.9s ease-in-out infinite}
 .pose-approval_pending .bell{transform-origin:12px 6px;animation:ring .85s ease-in-out 3}
-.pose-approval_pending :is(.pet-figure,.dragon-pearl,.silhouette){animation:attention 1.35s ease-out 2}
-.pose-done :is(.pet-figure,.dragon-pearl,.silhouette){animation:cheer .85s ease-out 2}
+.pose-approval_pending :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:attention 1.35s ease-out 2}
+.pose-done :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:cheer .85s ease-out 2}
 .pose-done .pet-confetti{animation:pet-wisp 1.4s ease-out 2}
-.pose-error :is(.pet-figure,.dragon-pearl,.silhouette){animation:pet-no .42s ease-in-out 2}
-.pose-handoff :is(.pet-figure,.dragon-pearl,.silhouette){animation:attention 1s ease-out}
+.pose-error :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:pet-no .42s ease-in-out 2}
+.pose-handoff :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:attention 1s ease-out}
 @keyframes dragon-lift{50%{transform:translateY(-2px)}}
 @keyframes clawd-tick{15%,45%{transform:rotate(3deg)}30%{transform:rotate(-3deg)}}
 @keyframes whale-drift{33%{transform:translate(-.7px,-1px) rotate(-3deg)}67%{transform:translate(.7px,-2px) rotate(2deg)}}

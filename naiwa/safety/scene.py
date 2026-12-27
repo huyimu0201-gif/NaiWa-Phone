@@ -171,10 +171,30 @@ class Scene:
             and before._editor.identity == self._editor.identity
         )
 
-    def matches_edit(self, before: Scene, text: str, mode: str = "insert") -> bool:
+    def matches_edit(
+        self, before: Scene, text: str, mode: str = "insert", *, resized_search: Box | None = None
+    ) -> bool:
         """Check both halves for insertion at a cursor, or a whole-value replacement."""
-        if not self.same_editor(before) or type(text) is not str:
+        if type(text) is not str or not self._editor or not before._editor:
             return False
+        if not self.same_editor(before):
+            # The helper verified this exact new box on the original search node.
+            # Accept it only for this read-back. Never relax same_editor for inputs.
+            old, new = before._editor.identity, self._editor.identity
+            if not (
+                self.source == before.source == "access"
+                and self._editor.search
+                and before._editor.search
+                and resized_search == new[4]
+                and old[:4] == new[:4]
+                and old[5:] == new[5:]
+                and old[4][:2] == new[4][:2]
+                and old[4][3] == new[4][3]
+                and 0 < abs(old[4][2] - new[4][2]) <= 2 * (new[4][3] - new[4][1])
+                and before.matches_text("") != self.matches_text("")
+                and before.matches_text("") == (old[4][2] > new[4][2])
+            ):
+                return False
         if mode == "clear":
             return text == "" and self.matches_text("")
         if mode == "replace":

@@ -41,9 +41,13 @@ def lab(tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["strict", "payments-only"])
-@pytest.mark.parametrize("label", ["收银台", "确认付款", "交易金额", "Pay now", "支付密码"])
+@pytest.mark.parametrize(
+    "field,label",
+    [("text", value) for value in ("收银台", "确认付款", "交易金额", "Pay now", "支付密码")]
+    + [("state_description", "确认支付"), ("error", "支付密码"), ("desc", "x" * 300 + "收银台")],
+)
 def test_payment_transition_no_ref_no_image_no_action_but_owner_can_tap(
-    lab, monkeypatch, label, mode
+    lab, monkeypatch, field, label, mode
 ):
     desktop, client, surface, page = lab
     desktop.gateway.approval.select(mode)
@@ -53,7 +57,7 @@ def test_payment_transition_no_ref_no_image_no_action_but_owner_can_tap(
 
     def payment():
         raw = snapshot()
-        raw["nodes"][0]["text"] = label
+        raw["nodes"][0][field] = label
         return raw
 
     monkeypatch.setattr(ep, "snapshot", payment)

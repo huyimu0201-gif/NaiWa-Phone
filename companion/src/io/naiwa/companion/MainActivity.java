@@ -41,7 +41,7 @@ public final class MainActivity extends Activity {
     private ConsoleView console;
     private LinearLayout pairing, folders, single;
     private TextView status, identity, shared, captureHint, keyboardHint, accessHint;
-    private Button cast, paired, keyboard, access, notifications;
+    private Button cast, paired, fileSharing, keyboard, access, notifications;
     private boolean pairedComputer;
     private CheckBox control;
     private Pairing pair;
@@ -75,6 +75,8 @@ public final class MainActivity extends Activity {
             else if (pairedComputer) startCapture();
             else console.reveal(pairing);
         });
+        fileSharing = button("文件互传与授权", active, v -> console.reveal(folders));
+        fileSharing.setVisibility(View.GONE);
 
         console.section("电脑键盘");
         keyboardHint = console.label("", 14, false);
@@ -89,8 +91,9 @@ public final class MainActivity extends Activity {
                 .putExtra(Intent.EXTRA_COMPONENT_NAME, new ComponentName(this, SafeAccess.class))));
 
         pairing = console.section("配对证书");
-        console.label("请在可信的局域网内配对。只交换 .crt 公开证书，并逐位核对两端 SHA-256 指纹。", 14, false);
+        console.label("1. 从电脑传来 desktop.crt，选择后逐位核对电脑显示的 SHA-256 指纹。只传公开证书，私钥留在电脑。", 14, false);
         button("选择电脑公开证书", inactive, v -> choose(IMPORT));
+        console.label("2. 把导出的 phone.crt 传回电脑，核对下方手机指纹。两端证书都核对后再开始投屏。", 14, false);
         button("导出手机公开证书", inactive, v -> startActivityForResult(
                 new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("application/x-x509-ca-cert").putExtra(Intent.EXTRA_TITLE, "phone.crt"), EXPORT));
@@ -272,8 +275,9 @@ public final class MainActivity extends Activity {
             return false;
         }
         try { pair.client(); Pairing.lan(this); }
-        catch (Exception error) {
-            stopRequest("请先核对配对状态，并接入可信的本地 Wi-Fi 或以太网。");
+        catch (PairingChecks.Issue issue) {
+            stopRequest(issue.getMessage());
+            refresh();
             return false;
         }
         if (withControl && !SafeAccess.ready()) {
@@ -372,14 +376,20 @@ public final class MainActivity extends Activity {
                 try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
                     output.write(Pairing.phonePem().getBytes(StandardCharsets.US_ASCII));
                 }
-                notice("已导出手机公开证书");
+                notice("已导出手机公开证书。请把 phone.crt 传回电脑，核对手机指纹。");
             } else if (request == IMPORT) {
                 X509Certificate client;
                 try (InputStream input = getContentResolver().openInputStream(uri)) {
-                    client = Pairing.parseClient(Wire.bounded(input, 16_384));
+                    client = PairingChecks.parseClient(Wire.bounded(input, 16_384));
                 }
                 confirm("核对电脑证书", "只有与电脑显示的 SHA-256 完全一致时才确认。\n\n"
-                        + Pairing.fingerprint(client), () -> { pair.confirm(client); refresh(); });
+                        + Pairing.fingerprint(client), () -> {
+                            pair.confirm(client);
+                            control.setChecked(false);
+                            captureMessage("");
+                            refresh();
+                            notice("已信任这台电脑。请导出 phone.crt，传回电脑核对手机指纹。");
+                        });
             } else if (request == SEND_FILE && fileOwner != null && fileOwner == MirrorService.running) {
                 fileOwner.files.offer(uri);
                 notice("允许电脑读取所选文件一次");
@@ -388,10 +398,13 @@ public final class MainActivity extends Activity {
                 refresh();
                 notice("已共享所选目录，停止投屏后自动撤销");
             }
+        } catch (PairingChecks.Issue issue) {
+            notice(issue.getMessage());
         } catch (Exception error) {
             notice(request == TREE || request == SEND_FILE
                     ? "请从内部存储的四个允许目录中选择。Download 根目录受限时请选择子目录。"
-                    : "无法处理所选内容或启动请求。");
+                    : request == IMPORT ? "无法读取电脑证书。请先将 desktop.crt 保存到手机，再重新选择。"
+                    : "无法导出 phone.crt。请检查手机证书状态，并选择可写入的本地目录。");
         } finally {
             if (request == SEND_FILE || request == TREE) clearSelection();
         }
@@ -422,6 +435,7 @@ public final class MainActivity extends Activity {
         if (!pairedComputer) control.setChecked(false);
         paired.setVisibility(running || !pairedComputer ? View.GONE : View.VISIBLE);
         pairing.setVisibility(running ? View.GONE : View.VISIBLE);
+        fileSharing.setVisibility(running ? View.VISIBLE : View.GONE);
         folders.setVisibility(running ? View.VISIBLE : View.GONE);
         single.setVisibility(running ? View.VISIBLE : View.GONE);
         cast.setEnabled(running || !pending);
@@ -433,14 +447,15 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         MirrorService current = MirrorService.running;
-        status.setText(MirrorService.status);
         shared.setText(current == null ? "尚未共享目录" : current.files.folders.summary());
         String phone, desktop;
         try { phone = Pairing.fingerprint(Pairing.identity()); }
         catch (Exception error) { phone = "不可用，请解除配对后重新生成"; }
         try { desktop = Pairing.fingerprint(pair.client()); pairedComputer = true; }
-        catch (Exception error) { desktop = "尚未配对或已过期"; pairedComputer = false; }
-        paired.setText("电脑已配对  ·  管理证书");
+        catch (PairingChecks.Issue issue) { desktop = issue.getMessage(); pairedComputer = false; }
+        catch (Exception error) { desktop = PairingChecks.INVALID; pairedComputer = false; }
+        status.setText(current == null && !pairedComputer ? desktop : MirrorService.status);
+        paired.setText("已导入电脑证书  ·  管理证书");
         identity.setText("手机 · " + phone + "\n\n电脑 · " + desktop);
         refreshButtons();
         refreshShortcuts();

@@ -106,6 +106,9 @@ class Endpoint:
         self._closed = False
         self._wireless_stopped = False
         self.display = stream.display
+        # A presentation hint only. Never substitute this for an empty_virtual
+        # attestation, and never start UiAutomation from a desktop status poll.
+        self.waiting_for_app = self.display > 0
 
     @property
     def width(self) -> int:
@@ -177,6 +180,11 @@ class Endpoint:
             return restricted
         result = {**snap, "revision": (generation << _REVISION_BITS) | revision}
         if snap.get("complete") is True and snap.get("sensitive") is False:
+            if self.display > 0 and not snap.get("stale"):
+                if snap.get("package"):
+                    self.waiting_for_app = False
+                elif snap.get("empty_virtual") is True:
+                    self.waiting_for_app = True
             self._seen.generation = generation
             self._seen.video = video
             if (
@@ -396,8 +404,12 @@ class Endpoint:
             if re.match(r"^\s*(?:RootTask|Stack)\b", line):
                 active = bool(re.search(rf"\bdisplayId={self.display}\b", line))
                 active &= "visible=false" not in line
-            if active and re.search(
-                r"\btopActivity=(?:ComponentInfo\{)?" + re.escape(package) + r"/", line
+            if (
+                active
+                and "visible=false" not in line
+                and re.search(
+                    r"\btopActivity=(?:ComponentInfo\{)?" + re.escape(package) + r"/", line
+                )
             ):
                 return True
         if not re.search(r"\bdisplayId=" + str(self.display) + r"\b", tasks):
@@ -406,9 +418,13 @@ class Endpoint:
                 timeout=1.0,
             )
             for row in rows.splitlines():
-                if match := re.search(r"Display #([0-9]+)\b", row):
+                if match := re.match(r"\s*Display #([0-9]{1,10})\b", row):
                     active = int(match[1]) == self.display
-                elif active and re.search(r"\b" + re.escape(package) + "/", row):
+                elif active and re.match(
+                    r"\s*(?:mResumedActivity|topResumedActivity)[:=]\s*ActivityRecord\{"
+                    r"[^}]*\bu\d+\s+" + re.escape(package) + "/",
+                    row,
+                ):
                     return True
         return False
 

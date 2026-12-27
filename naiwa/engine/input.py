@@ -59,9 +59,19 @@ def _integer(value, lower: int, upper: int) -> int:
     return value
 
 
+class LaunchConflict(PermissionError):
+    """A known task on another display. No launch packet has been written."""
+
+
+class LaunchUnverified(EngineError):
+    """The device could not attest task ownership before launch."""
+
+
 def _check_launch(tasks: str, package: str, display: int) -> None:
     """Do not move an existing task off a different display, including the main one."""
     current = None
+    incomplete = False
+    main = False
     component = re.compile(r"(?<![A-Za-z0-9_.])" + re.escape(package) + r"(?=/|[\s}])")
     for line in tasks.splitlines():
         stripped = line.strip()
@@ -70,9 +80,10 @@ def _check_launch(tasks: str, package: str, display: int) -> None:
             if len(displays) != 1 or len(displays[0]) > 10:
                 raise EngineError("display_tasks_unverified")
             current = int(displays[0])
+            main |= current == 0
         if current != display:
             if component.search(stripped + " "):
-                raise PermissionError("package_active_on_another_display")
+                raise LaunchConflict("package_active_on_another_display")
             if stripped.startswith("taskId="):
                 # RootWindowContainer also reports just the top package when
                 # neither the original nor the real activity is available.
@@ -83,8 +94,11 @@ def _check_launch(tasks: str, package: str, display: int) -> None:
                 if (owner != "android" and not PACKAGE.fullmatch(owner)) or (
                     slash and (not activity or "/" in activity)
                 ):
-                    raise EngineError("display_tasks_unverified")
-    if current is None:
+                    # EMUI includes hidden placeholder tasks named "unknown".
+                    # Keep checking later tasks for positive conflicts before
+                    # asking for a second, independent activity inventory.
+                    incomplete = True
+    if not main or incomplete:
         raise EngineError("display_tasks_unverified")
 
 
@@ -103,18 +117,25 @@ def _display_tasks(device, package: str, display: int) -> None:
     )
     current = None
     main = False
-    found = False
+    malformed = False
     target = re.compile(r"(?<![a-zA-Z0-9_.])" + re.escape(package) + r"/")
     for line in records.splitlines():
-        if match := re.search(r"Display #([0-9]+)\b", line):
+        if match := re.match(r"\s*Display #([0-9]{1,10})\b", line):
             current = int(match[1])
         elif "ActivityRecord{" in line:
-            if current is not None:
-                found = True
-                main |= current == 0
             if current != display and target.search(line):
-                raise PermissionError("package_active_on_another_display")
-    if not found or not main:
+                raise LaunchConflict("package_active_on_another_display")
+            for record in line.split("ActivityRecord{")[1:]:
+                component = re.search(r"\bu\d+\s+([^\s/}]+)/[^\s/}]+", record.partition("}")[0])
+                if (
+                    current is None
+                    or not component
+                    or not (component[1] == "android" or PACKAGE.fullmatch(component[1]))
+                ):
+                    malformed = True
+                elif current == 0:
+                    main = True
+    if malformed or not main:
         raise EngineError("display_tasks_unverified")
 
 
@@ -241,7 +262,10 @@ class Controls:
         if type(package) is not str or len(package) > 255 or not PACKAGE.fullmatch(package):
             raise ValueError("invalid_package")
         with self.stream.tx:
-            _display_tasks(self.stream.device, package, self.stream.display)
+            try:
+                _display_tasks(self.stream.device, package, self.stream.display)
+            except EngineError as exc:
+                raise LaunchUnverified("display_tasks_unverified") from exc
             require_live(live)
             self.stream.send(bytes((16, len(package))) + package.encode("ascii"), generation)
         return "scrcpy"

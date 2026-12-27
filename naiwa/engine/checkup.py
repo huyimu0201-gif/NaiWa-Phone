@@ -36,9 +36,9 @@ _GUIDES = {
         "系统和更新 → 开发人员选项，核对 USB 调试。部分机型仅支持数据线。",
     ),
     "huawei": (
-        "华为 / EMUI",
+        "华为 / EMUI / HarmonyOS",
         "设置 → 关于手机，连续点按版本号。",
-        "系统和更新 → 开发人员选项，核对 USB 调试。仅支持提供 Android ADB 接口的系统。",
+        "系统和更新 → 开发人员选项，核对 USB 调试。若系统不提供 Android 调试接口（ADB），USB 和无线调试都无法使用。",
     ),
     "samsung": (
         "Samsung / One UI",
@@ -65,6 +65,10 @@ def brand_guide(brand: str, api: int | None = None) -> dict:
         if api is not None and api < 30
         else "连接同一可信 Wi-Fi，在无线调试中扫码或显示配对码。配对端口与连接端口不同。"
     )
+    if brand in ("huawei", "honor") and (api is None or api >= 30):
+        wireless = (
+            "若没有「无线调试」开关，无法扫码或用配对码，请改用 USB 调试。若有开关，" + wireless
+        )
     return {
         "name": name,
         "developer_options": entry,

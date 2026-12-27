@@ -22,6 +22,7 @@ from .studio import (
     calculator_tap,
     capabilities,
     check_companion_edit,
+    companion_pad,
     config_preview,
     focused_editor,
     guide,
@@ -116,6 +117,11 @@ class Desktop:
             "codec": s.target.codec,
             "fps": s.target.fps,
             "capabilities": capabilities(s),
+            **(
+                {"waiting_for_app": True}
+                if s.target.virtual and getattr(s.endpoint, "waiting_for_app", False) is True
+                else {}
+            ),
             "display": s.endpoint.display if s.endpoint else None,
             **control,
             "online": s.online(),
@@ -303,7 +309,10 @@ class Desktop:
         if op == "open":
             fields = validated("phone_connect", data.get("options", {}))
             pane = secrets.token_urlsafe(16)
-            surface = pool.acquire(pane, fields, human=True)
+            try:
+                surface = pool.acquire(pane, fields, human=True)
+            except EngineError as exc:
+                raise _error(exc) from None
             if contact := surface.device.contact:
                 contact.cancel()
             self.transfers.invalidate(single_only=True)
@@ -423,7 +432,7 @@ class Desktop:
                 raise Fault("takeover_required")
             occupancy = state.occupancy
 
-            def live():
+            def same_screen():
                 return (
                     connected()
                     and attached()
@@ -433,8 +442,10 @@ class Desktop:
                     and surface.endpoint is endpoint
                     and surface.online()
                     and surface.video is video
-                    and generation == video.generation
                 )
+
+            def live():
+                return same_screen() and generation == video.generation
 
             if op == "input" and data["action"] == "touch":
                 try:
@@ -495,7 +506,14 @@ class Desktop:
                         self._opening.pop(state, None)
             if op in ("copy", "input"):
                 try:
-                    return self._manual(data, surface, endpoint, live)
+                    result = self._manual(data, surface, endpoint, live)
+                    if data.get("action") == "launch" and surface.target.virtual:
+                        # A launch can rotate the target. Only the read-back may cross
+                        # a new video generation on the same endpoint and epoch.
+                        self._confirm_virtual_launch(
+                            endpoint, data["arguments"]["package"], same_screen
+                        )
+                    return result
                 except SafetyError as exc:
                     raise Fault(exc.code) from None
         if op == "install_companion":
@@ -587,33 +605,47 @@ class Desktop:
                 endpoint,
                 active,
             )
-            # Wait for a bounded read-back, not another launch. Android may
-            # transiently expose an empty virtual display while the app starts.
-            deadline = time.monotonic() + 2.0
-            while active():
-                snap = endpoint.snapshot()
-                confirmed = (
-                    snap.get("display") == endpoint.display
-                    and snap.get("package") == package
-                    and not snap.get("stale")
-                )
-                if not confirmed and isinstance(endpoint, Endpoint) and not snap.get("package"):
-                    confirmed = endpoint.foreground_on_display(package)
-                if confirmed:
-                    self.transfers.invalidate(single_only=True)
-                    with self._guard:
-                        if active():
-                            self._panes[pane] = side
-                            return {"pane": pane, "device": t.device, "virtual": True}
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise Fault("app_launch_unconfirmed")
-                endpoint.wait_change(snap.get("revision", 0), min(remaining, 0.15))
-            raise Fault("display_changed")
+            self._confirm_virtual_launch(endpoint, package, active)
+            self.transfers.invalidate(single_only=True)
+            with self._guard:
+                if not active():
+                    raise Fault("display_changed")
+                self._panes[pane] = side
+                return {"pane": pane, "device": t.device, "virtual": True}
         except BaseException:
             pool.release(pane, side)
             raise
+
+    @staticmethod
+    def _confirm_virtual_launch(endpoint, package, live):
+        """Owner UI only. A foreground task cannot authorize an Agent or an edit."""
+        deadline = time.monotonic() + 2.5
+        while live():
+            try:
+                snap = endpoint.snapshot()
+                if (
+                    snap.get("display") == endpoint.display
+                    and snap.get("package") == package
+                    and snap.get("complete") is True
+                    and snap.get("sensitive") is False
+                    and not snap.get("stale")
+                ):
+                    if live():
+                        return
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    # A single read-only fallback, even when accessibility is
+                    # unavailable. Never mistake a hidden task for a launch.
+                    if isinstance(endpoint, Endpoint) and not snap.get("package"):
+                        if endpoint.foreground_on_display(package) and live():
+                            endpoint.waiting_for_app = False
+                            return
+                    raise Fault("app_launch_unconfirmed")
+                endpoint.wait_change(snap.get("revision", 0), min(remaining, 0.15))
+            except (EngineError, OSError, EOFError):
+                raise Fault("app_launch_unconfirmed") from None
+        raise Fault("display_changed")
 
     def _check_app(self, package):
         if not PACKAGE.fullmatch(package) or len(package) > 255:
@@ -651,14 +683,21 @@ class Desktop:
             )
             if receipt is not None:
                 receipt.verify(snap, scene)
+            secure = surface.target.route == "secure"
+            if secure and (not snap.get("complete") or snap.get("sensitive")):
+                # No usable focus proof was issued. Nothing has been dispatched.
+                raise Fault("companion_focus_unavailable")
             if data["op"] == "copy":
                 text = selection(snap, scene)
                 if not live():
                     raise Fault("display_changed")
                 return {"text": text}
-            if point := calculator_tap(scene, action, fields):
+            point = calculator_tap(scene, action, fields)
+            if secure and not point:
+                point = companion_pad(snap, scene, action, fields)
+            if point:
                 action, fields = "tap", point
-            if surface.target.route == "secure":
+            if secure:
                 check_companion_edit(snap, scene, action, fields)
             elif action == "text" and not adb:
                 focused_editor(snap, scene)
@@ -681,6 +720,14 @@ class Desktop:
             ):
                 # These exact preflight failures happen before sending any command.
                 raise Fault(str(exc)) from None
+            if isinstance(exc, PermissionError):
+                if action == "text" and str(exc) in (
+                    "fresh_focus_required",
+                    "unicode_input_unavailable",
+                ):
+                    raise Fault("editor_unverified") from None
+                if action in ("tap", "swipe") and str(exc) == "touch_unavailable":
+                    raise Fault("touch_unavailable") from None
             raise Fault("dispatch_outcome_unknown") from None
         if action == "text" and outcome.get("verified") is False:
             raise Fault("input_unverified")

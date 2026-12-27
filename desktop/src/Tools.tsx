@@ -9,6 +9,7 @@ import {Choices,Settings,Shortcuts,Switch} from './Drawer'
 import {checkLabels,good,outcomes,useCheck} from './Studio'
 import {describeStep,reportSteps} from './report'
 import {ExportGif} from './ExportGif'
+import {ConfigLocation} from './GuideRoutes'
 import * as m from 'motion/react-m'
 import {useStill} from './transition'
 import {transitionFor} from './motion'
@@ -172,7 +173,7 @@ export function Pairing(){
             <><label>{code?'配对地址':'连接地址'}<input required type="text" name="address" maxLength={80} placeholder="IP 地址:端口" spellCheck="false"/></label>
             {code&&<>
               <label>六位配对码<input required type="password" name="code" autoComplete="new-password" maxLength={6} pattern="[0-9]{6}" inputMode="numeric" placeholder="• • • • • •"/></label>
-              <label>连接地址（可选）<input name="connect" maxLength={80} placeholder="无 mDNS 时填写" spellCheck="false"/></label>
+              <label>连接地址（可选）<input name="connect" maxLength={80} placeholder="无线调试主页的 IP 地址:端口" spellCheck="false"/></label>
             </>}</>}
           {job&&<p className={job.phase==='error'?'amber':'mint'} role="status">
             {pairingText[job.phase]} {job.phase==='waiting'?Math.ceil(job.expires_in)+' 秒':job.device||''}
@@ -190,10 +191,10 @@ export function Pairing(){
       <section className="panel">
         <h3>在手机上完成连接</h3>
         <ol className="steps">
-          <li><b>打开无线调试</b><p>从开发者选项进入「无线调试」。请保留系统保护设置。</p></li>
+          <li><b>打开无线调试</b><p>在手机开发者选项中开启。华为等手机若没有「无线调试」开关，扫码和配对码都不可用。请改用 USB 数据线并开启 USB 调试。</p></li>
           <li><b>{qr?'使用二维码配对':code?'使用配对码配对':'查看连接端口'}</b>
             <p>{qr?'在电脑上生成二维码，使用手机的无线调试扫码入口。':code?'使用配对弹窗内的地址与六位数字。关闭弹窗后请重新获取。':'使用无线调试主页的 IP 地址和端口。'}</p></li>
-          <li><b>核对设备</b><p>配对端口与连接端口不同。配对成功后，在设备列表中选择要投屏的设备。</p></li>
+          <li><b>连接与重连</b><p>配对端口与连接端口不同。配对后若未连接或中途掉线，选择「已配对」，填写无线调试主页当前的地址和端口。连接成功后返回工作台，核对并选择手机。</p></li>
         </ol>
         {host.demo&&<p className="callout">离线演示只生成无效样码，不联系手机。请勿输入真实配对信息。</p>}
         <button className="text-btn" onClick={()=>navigate('guide')}>查找品牌设置入口 <Icon name="right" size={14}/></button>
@@ -279,18 +280,20 @@ export function Config(){
     }
   }
   const type=configType(client)
-  return <Page title="MCP 配置" note="保留注释、换行和其他服务。所选文件仅在本机处理，写入前自动创建 .bak 备份。">
+  return <Page title="MCP 配置" note="选择客户端和配置文件，核对预览后确认写入。原文件仅在本机处理，写入前自动创建 .bak 备份。">
     <div className="tool-split config">
       <section className="panel">
         <h3>客户端</h3>
         <div className="client-list">{(Object.keys(clients) as Client[]).map(key=>
           <button key={key} disabled={locked} aria-pressed={client===key} onClick={()=>set(key)}>{clients[key]}{client===key&&<Icon name="check" size={15}/>}</button>)}</div>
-        <Switch on={source} disabled={locked} change={()=>local(!source)}>从当前源码目录运行</Switch>
+        <ConfigLocation client={client}/>
+        <Switch on={source} disabled={locked} change={()=>local(!source)}>使用当前 NaiWa 的 Python 和启动脚本</Switch>
+        {!source&&<p className="amber">仅在已单独安装 naiwa-phone 命令时关闭。安装版和便携版请保持开启。</p>}
         <Switch on={legacy} disabled={locked} change={()=>alias(!legacy)}>兼容名称 nova_phone</Switch>
         <Switch on={replace} disabled={locked} change={()=>allow(!replace)}>允许更新已有的同名注册</Switch>
         <div className="row"><button className="soft" disabled={locked} onClick={()=>preview(true)}><Icon name="folder" size={16}/>选择配置文件</button>
           <button disabled={locked} className="soft" onClick={()=>preview(false)}>空白模板</button></div>
-        <p>预览只显示变动的注册字段。旧值已隐藏，路径在保存时替换为本机实际路径。</p>
+        <p>预览隐藏旧值和实际路径。保存后保持真机工作台运行，重启客户端，请它只调用 phone_list_devices 验证连接。</p>
       </section>
       <section className="panel code-panel">
         {rollback?<div className="row between"><h3>回滚上次写入</h3>

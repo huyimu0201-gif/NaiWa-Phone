@@ -4,7 +4,7 @@
 import pytest
 from test_safety import RULES, control, editor, fragments, snap
 
-from naiwa.studio import calculator_tap
+from naiwa.studio import calculator_tap, companion_pad
 
 
 def arithmetic_pad():
@@ -94,3 +94,38 @@ def test_incomplete_or_pin_shaped_keypad_cannot_be_a_calculator(mistake):
         for i in (1, 2, 3):
             rows[i]["box"], rows[i + 6]["box"] = rows[i + 6]["box"], rows[i]["box"]
     assert manual_pad(rows).protected
+
+
+def test_companion_local_huawei_key_requires_unique_visible_target_and_editor():
+    package = "com.huawei.calculator"
+    prefix = package + ":id/"
+    formula = editor("2", id=prefix + "formula", enabled=True)
+    button = control(
+        "删除", (310, 225, 400, 320), enabled=True, editable=False, focused=False, id=prefix + "del"
+    )
+
+    def hit(*more, action="key", args=None, **changes):
+        data = snap(
+            formula,
+            button,
+            *more,
+            **{"display": 0, "package": package, "masks": [[385, 0, 400, 700]], **changes},
+        )
+        scene = RULES.local_scene(data, display=0, width=400, height=700)
+        return companion_pad(data, scene, action, args or {"name": "delete"})
+
+    assert hit() == dict(width=400, height=700, x=355, y=272, ms=35)
+    assert not hit(action="text", args={"text": "del", "mode": "insert"})
+    assert not hit(button.copy())
+    assert not hit({**button, "id": prefix + "digit_3"})
+    assert not hit(package="org.other.calculator")
+    assert not hit(masks=[[350, 200, 360, 380]])
+    assert not hit(sensitive=True)
+    assert not hit(payment=True)
+    button["window"] = 9
+    assert not hit()
+    button.update(window=7, id=prefix + "digit_3", text="3")
+    assert hit(action="text", args={"text": "3", "mode": "insert"})
+    assert not hit(action="text", args={"text": "3", "mode": "replace"})
+    formula["focused"] = False
+    assert not hit(action="text", args={"text": "3", "mode": "insert"})

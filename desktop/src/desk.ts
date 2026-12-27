@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {useSyncExternalStore} from 'react'
-import {agents, call, defaults, direct, empty, message, same, screenKey, targetOf} from './api'
+import {agents, call, defaults, direct, display, empty, message, same, screenKey, targetOf} from './api'
 import type {Authority, Bound, Device, Edge, Host, Input, Key, Options, Pane, Point, Prompt, Scenario, Status, Target, WindowAction, Surface, WirelessStop} from './api'
 import type {PaintedFrame} from './video'
 import {mapPoint} from './video'
@@ -97,10 +97,32 @@ export const useDesk=()=>useSyncExternalStore(cb=>{listeners.add(cb);return ()=>
 function occupied(snapshot:Status,device?:string){
   return snapshot.surfaces.some(s=>s.busy&&(!device||s.device===device))
 }
-export function agentName(snapshot:Status,device:string){
+// A remote lease can exist before the owner has discovered a device or opened a pane.
+export function agentScreens(d:State){
+  if(d.pane||d.host.child||d.reviewing||!d.live)return []
+  return d.snapshot.surfaces.filter(s=>s.busy&&!s.child&&(!d.target||same(d.target,s))&&
+    d.snapshot.agents.some(a=>a.phase!=='done'&&same(a,s)))
+}
+export function watchAgent(s:Surface){
+  const matches=agentScreens(state)
+  const current=matches[0]
+  if(matches.length!==1||!current.online||!same(current,s)||current.route!==s.route||
+    current.epoch!==s.epoch||current.video.stream!==s.video.stream)return
+  const {device,virtual,profile,codec,fps,route}=current
+  return connect({device,virtual,profile,codec,fps,route})
+}
+export function agentName(snapshot:Status,device:string,withScreen=false){
   if(!occupied(snapshot,device))return ''
-  const names=new Set(snapshot.agents.filter(a=>a.device===device&&a.phase!=='done').map(a=>agents[a.client]))
-  return names.size>1?names.size+' 个 Agent':[...names][0]||''
+  // Control is locked across the device. Label the actual leases, even when
+  // this window shows the other screen, and count separate sessions of one client.
+  const active=snapshot.agents.filter(a=>a.device===device&&a.phase!=='done')
+  if(!active.length)return ''
+  const names=new Set(active.map(a=>agents[a.client]||'Agent'))
+  const label=names.size===1?[...names][0]+(active.length>1?' ×'+active.length:''):
+    active.length===2?[...names].join('、'):active.length+' 个 Agent'
+  if(!withScreen)return label
+  const both=active.some(a=>a.virtual!==active[0].virtual)
+  return label+' · '+(both?'主屏和独立屏':display(active[0].virtual))
 }
 export function disconnected(d:State,t=d.target){
   return !!t&&(d.disconnected.has(screenKey(t))||d.snapshot.surfaces.some(s=>same(s,t)&&!s.online))
@@ -345,16 +367,39 @@ export async function release(pane:Pane,review?:StopReview){
   finally{publish({busy:false});refresh()}
 }
 
-export async function openApp(pkg:string){
+// A deliberate owner gesture opens only a mirror. Never carry a package,
+// pending input, or Agent lease across the display boundary.
+export function viewMain(){
+  const s=state.surface
+  if(!s?.virtual||!s.online||state.host.child||state.busy||state.reviewing||!state.live)return
+  const main={device:s.device,virtual:false}
+  const active=state.snapshot.surfaces.find(row=>same(row,main))
+  if(state.snapshot.panes.some(row=>same(row,main)))return select(main)
+  const {profile,codec,fps}=active??s
+  return connect({...main,route:s.route,profile,codec,fps})
+}
+
+export async function openApp(pkg:string,separate=true){
   const bound=context()
-  if(!bound||bound.virtual||state.host.child)return
+  const owner=state.pane?.pane
+  if(!bound||state.host.child||state.surface?.capabilities?.control==='blocked'||(separate&&bound.virtual))return
+  if(queued||contact||typing)return '请等待上次输入完成'
   publish({busy:true})
   try{
-    const pane=await call('open_app',{...bound,package:pkg})
-    if(!pane.virtual||pane.device!==bound.device)throw Error('display_changed')
-    sheet('')
-    toast('已在独立窗口打开，主屏保持不变')
-  }catch(e){toast('未能打开独立窗口 · '+message(e))}
+    if(separate){
+      const pane=await call('open_app',{...bound,package:pkg})
+      if(!pane.virtual||pane.device!==bound.device)throw Error('display_changed')
+    }else{
+      const receipt=await call('input',{...bound,action:'launch',arguments:{package:pkg}})
+      if(receipt.dispatched!==true)throw Error('dispatch_outcome_unknown')
+    }
+    if(owner===state.pane?.pane&&state.sheet==='apps')sheet('')
+    if(separate)toast('已在独立窗口打开，主屏保持不变')
+  }catch(e){
+    const text=message(e)
+    if(owner===state.pane?.pane&&state.sheet==='apps')return text
+    toast(text)
+  }
   finally{publish({busy:false});refresh()}
 }
 
@@ -424,7 +469,9 @@ export async function transfer(device:string,human:boolean,press?:Bound,urgent=f
 export function emergencyStop(){
   dismissTutorial()
   if(retiring||!state.visible||!state.initialized)return
-  const device=state.reviewing?.device??state.surface?.device??state.target?.device
+  const busy=new Set(state.snapshot.surfaces.filter(s=>s.busy).map(s=>s.device))
+  const device=state.reviewing?.device??state.surface?.device??state.target?.device??
+    (!state.host.child&&busy.size===1?[...busy][0]:undefined)
   if(!device)return toast('请先选择要接管的设备')
   return transfer(device,true,undefined,true)
 }
@@ -682,7 +729,7 @@ export function cancelContact(){
   g.waiting=[{phase:'cancel',point:g.last}]
   void pump(g)
 }
-export function input(data:Input|'copy'|'paste',editor?:HTMLTextAreaElement){
+export function input(data:Exclude<Input,{action:'launch'}>|'copy'|'paste',editor?:HTMLTextAreaElement){
   if(state.surface?.capabilities?.control==='blocked')return toast('请在手机上允许 Companion 操控主屏，再复查设备能力')
   if(editor&&performance.now()<typingPausedUntil)return toast('按键未发送，请重新点按手机输入框')
   if(contact||typing){
@@ -697,7 +744,6 @@ export function input(data:Input|'copy'|'paste',editor?:HTMLTextAreaElement){
   if(!bound){warn(Error(state.surface?.busy&&!state.surface.human?'takeover_required':'no_frame'));return}
   if(queued>=12){invalidateInput();warn(Error('input_busy'));return}
   const key=binding(),epoch=inputEpoch
-  const pane=state.pane?.pane
   if(typeof data==='string')copying=true
   queued++
   tail=tail.then(async()=>{
@@ -710,14 +756,6 @@ export function input(data:Input|'copy'|'paste',editor?:HTMLTextAreaElement){
       }
       const start=performance.now()
       await call('input',{...bound,...data})
-      // A launch can deliver its new keyframe before the IPC reply. The old
-      // frame binding must stay invalid, but the successful launch still closes
-      // its own app list and requests the new display generation.
-      if(data.action==='launch'&&state.pane?.pane===pane){
-        if(state.sheet==='apps')sheet('')
-        refresh()
-        return
-      }
       if(epoch===inputEpoch&&binding()===key){
         measure(key,start)
         if(data.action==='power')publish({poweredOff:!data.arguments.on})
@@ -738,6 +776,14 @@ export function sendText(text:string,editor?:HTMLTextAreaElement){
   if(text.length>4096){toast('文字过长，最多 4096 个字符');return}
   if(text)input({action:'text',arguments:{text,mode:'insert'}},editor)
 }
+export function singleFileFailure(error:unknown,push:boolean){
+  const code=error instanceof Error?error.message:String(error)
+  if(code==='file_size_limit'||code==='file_too_large')return '单次授权仅支持 1 B 至 32 MiB 的文件'
+  if(code==='file_permission_required'||code==='file_not_authorized')
+    return push?'请在手机 Companion 点「允许电脑传入一个文件」，90 秒内再发送':
+      '请在手机 Companion 点「选择发往电脑的文件」，选好后 90 秒内取回或拖出'
+  return message(error)
+}
 export async function transferFile(push:boolean,id?:string){
   const bound=context()
   if(!bound)return toast('本设备正在协作，请先接管')
@@ -745,5 +791,5 @@ export async function transferFile(push:boolean,id?:string){
   try{
     const r=push?await call('file_push',{...bound,id}):await call('file_pull',bound)
     toast((push?'已发送':'已取回')+' · '+r.bytes.toLocaleString()+' B')
-  }catch(e){warn(e)}
+  }catch(e){toast(singleFileFailure(e,push))}
 }

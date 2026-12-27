@@ -64,7 +64,10 @@ final class ConsoleView extends ScrollView {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         layout.topMargin = dp(12);
         page.addView(card, layout);
-        if (title != null) label(title, 18, true);
+        if (title != null) {
+            card.setTag(title);
+            label(title, 18, true);
+        }
         return card;
     }
 
@@ -133,8 +136,9 @@ final class ConsoleView extends ScrollView {
 
     void reveal(View child) {
         post(() -> {
+            if (!child.isShown()) return;
             smoothScrollTo(0, Math.max(0, child.getTop() - dp(8)));
-            child.announceForAccessibility("配对证书");
+            if (child.getTag() instanceof String) child.announceForAccessibility((String) child.getTag());
         });
     }
 }

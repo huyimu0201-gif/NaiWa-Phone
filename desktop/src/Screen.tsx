@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import type {PointerEvent as ReactPointer} from 'react'
-import {call, message, operable, targetOf} from './api'
+import {call, display, message, operable, targetOf} from './api'
 import type {Key, Point} from './api'
-import {beginContact,binding, bindVideo, cancelContact, context, disconnected, get, input, inputTimes, keypress, moveContact, paint, screenPoint, sendText, sheet, toast, takeOnPress, useDesk, windowOp} from './desk'
+import {agentScreens, watchAgent, beginContact,binding, bindVideo, cancelContact, context, disconnected, get, input, inputTimes, keypress, moveContact, paint, screenPoint, sendText, sheet, toast, takeOnPress, useDesk, viewMain, windowOp} from './desk'
 import {dropIds, sendBatch} from './Files'
 import {mirror} from './video'
 import type {Mirror, VideoMetrics} from './video'
@@ -40,9 +40,12 @@ export function Screen(){
   const [problem,problemSet]=useState('')
   const [composing,compose]=useState('')
   const [retry,restart]=useState(0)
+  const [dismissed,dismiss]=useState('')
   const [drag,setDrag]=useState(false)
   const stream=d.live&&d.visible&&d.pane&&d.surface?.online&&d.page==='overview'?d.surface.video.stream:''
   const real=d.presented&&!!stream
+  const active=agentScreens(d)
+  const shared=active.length===1?active[0]:undefined
   useLayoutEffect(()=>{
     const el=canvas.current!,s=get().surface
     if(!s||!stream)return
@@ -213,6 +216,15 @@ export function Screen(){
       onLostPointerCapture={e=>{if(down.current?.id===e.pointerId){down.current=undefined;cancelContact()}}}
       onPointerCancel={e=>{if(down.current?.id===e.pointerId){down.current=undefined;cancelContact()}}}
       onContextMenu={e=>e.preventDefault()}/>
+    {real&&d.surface?.virtual&&d.surface.waiting_for_app&&dismissed!==stream&&
+      !d.sheet&&!d.host.child&&!d.reviewing&&!d.tutorial&&(!d.surface.busy||d.surface.human)&&
+      <section className="virtual-welcome scroll" aria-label="独立屏使用提示">
+        <button className="icon-btn" aria-label="收起独立屏提示" onClick={()=>{dismiss(stream);ime.current?.focus()}}><Icon name="close" size={16}/></button>
+        <h3>独立屏已连接</h3>
+        <p>部分手机没有副屏桌面，打开应用前会显示黑色背景。</p>
+        <button className="primary" disabled={d.busy} onClick={()=>sheet('apps')}><Icon name="apps" size={16}/>选择应用</button>
+        <button className="text-btn" disabled={d.busy} onClick={viewMain}>查看手机主屏</button>
+      </section>}
     {real&&d.host.demo&&d.surface?.demo_view&&<>
       {d.surface.demo_view.readout&&<output className="demo-readout" aria-label="计算结果"
         style={{fontSize:Math.min(13,137/d.surface.demo_view.readout.length)+'cqw'}}>{d.surface.demo_view.readout}</output>}
@@ -274,11 +286,18 @@ export function Screen(){
     {!real&&<div className="offline">
       <AppMark size={86}/>
       <h2>NaiWa Phone</h2>
-      <p>{d.fault||problem||(d.busy?'正在连接…':stream?'正在等待首帧':d.pane?'镜像已断开，等待恢复':
+      <p>{d.fault||problem||(d.busy?'正在连接…':stream?(d.surface?.virtual?'独立屏已连接，正在等待首帧':'正在等待首帧'):d.pane?(d.surface?.human?'已接管，自动重连暂停。请先检查连接，确认可交还控制后再恢复 Agent。':'镜像已断开，正在等待同一台手机恢复'):
+        shared?((shared.human?'你已接管':shared.online?'Agent 已连接':'Agent 连接已中断')+' · '+display(shared.virtual)):
+        active.length?'多个屏幕有 Agent 任务，请选择设备和屏幕':
         disconnected(d)?'镜像已断开':d.surface?.online||d.devices.some(row=>row.device===d.target?.device&&row.state==='device')?
           '设备在线，可连接镜像':'请连接设备')}</p>
+      {shared&&!problem&&!shared.human&&<small>按 F8 接管本设备，暂停 Agent</small>}
+      {shared?.online&&!problem&&<button className="primary" disabled={d.busy} onClick={()=>watchAgent(shared)}>
+        查看{display(shared.virtual)}画面</button>}
       {problem&&stream?<button className="soft" onClick={()=>restart(v=>v+1)}>重新订阅</button>:
         !d.host.child&&<button className="soft" disabled={d.busy} onClick={()=>sheet('connect')}><Icon name="settings"/>连接设置</button>}
+      {problem&&stream&&!d.host.child&&<button className="text-btn" onClick={()=>sheet('connect')}>连接设置</button>}
+      {problem&&stream&&d.surface?.virtual&&!d.host.child&&<button className="text-btn" onClick={viewMain}>查看手机主屏</button>}
       {d.snapshot.handoffs.length>0&&<button className="text-btn" onClick={()=>sheet('activity')}>查看接管设备</button>}
     </div>}
     {drag&&d.presented&&<div className="drop-mask"><Icon name="upload" size={32}/>{d.surface?.capabilities?.files?'松开后发送到 Download':'当前连接不支持文件传输'}</div>}

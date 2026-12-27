@@ -64,6 +64,8 @@ final class Observation {
         final int window;
         final String app;
         final Rect bounds = new Rect();
+        final int inputType;
+        Rect resizedSearch;
 
         Focus(int display, AccessibilityNodeInfo source) {
             this.display = display;
@@ -74,6 +76,7 @@ final class Observation {
             window = source.getWindowId();
             app = string(source.getPackageName());
             resource = string(source.getViewIdResourceName());
+            inputType = source.getInputType();
             source.getBoundsInScreen(bounds);
         }
 
@@ -98,8 +101,22 @@ final class Observation {
                     || !resource.equals(string(node.getViewIdResourceName()))) return false;
             Rect area = new Rect();
             node.getBoundsInScreen(area);
-            return bounds.equals(area)
-                    && target.equals(node.isShowingHintText() ? "" : string(node.getText()));
+            if (node.getInputType() != inputType
+                    || !target.equals(node.isShowingHintText() ? "" : string(node.getText()))) {
+                return false;
+            }
+            // SearchView adds/removes its clear button on the first/last character.
+            // This is a read-back of the refreshed original node, never a focus grant.
+            if (!bounds.equals(area)) {
+                if (!resource.endsWith("/search_src_text") || area.isEmpty()
+                        || bounds.left != area.left || bounds.top != area.top
+                        || bounds.bottom != area.bottom
+                        || Math.abs(bounds.width() - area.width()) > 2L * area.height()
+                        || value.isEmpty() == target.isEmpty()
+                        || value.isEmpty() != (bounds.width() > area.width())) return false;
+                resizedSearch = area;
+            }
+            return true;
         }
 
         @Override public boolean atCaret(int offset) {
@@ -107,7 +124,7 @@ final class Observation {
         }
 
         @Override public boolean setCaret(int offset) {
-            if (!node.getActionList().contains(
+            if (resizedSearch != null || !node.getActionList().contains(
                     AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_SELECTION)) return false;
             Bundle args = new Bundle();
             args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, offset);
@@ -362,11 +379,21 @@ final class Observation {
 
     private void collect(Tree tree) throws Exception {
         if (Build.VERSION.SDK_INT >= 30) {
-            SparseArray<List<AccessibilityWindowInfo>> all = ui.getWindowsOnAllDisplays();
-            try {
-                tree.collect(all.get(tree.display));
-            } finally {
-                for (int i = 0; i < all.size(); i++) recycle(all.valueAt(i));
+            // EMUI may drop an empty display from the accessibility cache
+            // after the first read. Refresh the same service configuration
+            // once. An absent entry is NEVER proof of an empty display.
+            for (int attempt = 0; attempt < 2; attempt++) {
+                SparseArray<List<AccessibilityWindowInfo>> all = ui.getWindowsOnAllDisplays();
+                try {
+                    List<AccessibilityWindowInfo> windows = all.get(tree.display);
+                    if (windows != null || tree.display == 0 || attempt != 0) {
+                        tree.collect(windows);
+                        return;
+                    }
+                } finally {
+                    for (int i = 0; i < all.size(); i++) recycle(all.valueAt(i));
+                }
+                ui.setServiceInfo(ui.getServiceInfo());
             }
         } else {
             List<AccessibilityWindowInfo> windows = ui.getWindows();
@@ -488,6 +515,9 @@ final class Observation {
             TextEdit.Result result = edit.apply(prior);
             response.put("dispatched", result != TextEdit.Result.REJECTED);
             response.put("verified", result == TextEdit.Result.VERIFIED);
+            if (result == TextEdit.Result.VERIFIED && prior.resizedSearch != null) {
+                response.put("resized_search", box(prior.resizedSearch));
+            }
         }
     }
 }

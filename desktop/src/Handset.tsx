@@ -31,8 +31,8 @@ export function AgentBar({low=false,relocate}:{low?:boolean;relocate?:(low:boole
   const still=useStill()
   const origin=useRef<number>()
   if(!s||!d.presented||d.reviewing||d.sheet||(!s.busy&&!s.human))return null
-  const name=agentName(d.snapshot,s.device)
-  const title=s.human?'已接管本设备':(name||'Agent')+' · '+display(s.virtual)
+  const name=agentName(d.snapshot,s.device,!s.human)
+  const title=s.human?'已接管本设备':name||'Agent · 本设备'
   const hint=s.human?(name?name+' 已暂停 · 恢复后重新观察':'可直接操控'):'点画面或按 F8 接管'
   return <div className={'agent-bar'+(low?' low':'')+(s.human?' human':'')} data-testid="agent-bar"
     title={title+' · '+s.device+' · '+hint+(relocate?' · 上下拖动可移开':'')}
@@ -47,7 +47,7 @@ export function AgentBar({low=false,relocate}:{low?:boolean;relocate?:(low:boole
     <Icon name={s.human?'hand':name?'agent':'eye'} size={17}/>
     {d.host.studio?<span>{title}{s.human&&' · '+s.device}<em>{hint}</em></span>:
       <m.span key={String(s.human)} initial={still?false:{opacity:0}} animate={{opacity:1}} transition={transitionFor(still)}>
-        {s.human?'你已接管':(name||'Agent')+' 操作中'}
+        {s.human?'你已接管':title}
         {s.human&&name&&<em>{name} 已暂停</em>}</m.span>}
     <button className="bar-action" disabled={d.busy} onClick={e=>{if(e.isTrusted)void transfer(s.device,!s.human)}}
       title={s.human?'允许 Agent 继续':'接管设备 · F8'} aria-label={s.human?'允许 Agent 继续':'接管设备'}>

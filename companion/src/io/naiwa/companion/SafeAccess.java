@@ -133,6 +133,10 @@ public final class SafeAccess extends AccessibilityService {
         return new JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom);
     }
 
+    private static int[] edges(Rect bounds) {
+        return new int[]{bounds.left, bounds.top, bounds.right, bounds.bottom};
+    }
+
     private static final class Tree implements AutoCloseable {
         final long version = revision;
         final Rect screen;
@@ -297,29 +301,55 @@ public final class SafeAccess extends AccessibilityService {
             if (!valid.getAsBoolean() || !access.performGlobalAction(code)) throw new IOException();
         }
 
-        void prepareKey(String name) throws Exception {
+        int prepareKey(String name) throws Exception {
+            if ("select_all".equals(name)) {
+                // Compare the node in the proven snapshot with the same node after refresh.
+                if (editor == null || editor.isShowingHintText()) throw new IOException();
+                String observed = value(editor.getText());
+                String id = value(editor.getViewIdResourceName()), kind = value(editor.getClassName());
+                int type = editor.getInputType();
+                int anchor = editor.getTextSelectionStart(), cursor = editor.getTextSelectionEnd();
+                AccessibilityNodeInfo current = editor();
+                if (current.isShowingHintText() || type != current.getInputType()
+                        || !id.equals(value(current.getViewIdResourceName()))
+                        || !kind.equals(value(current.getClassName()))
+                        || anchor != current.getTextSelectionStart() || cursor != current.getTextSelectionEnd()) {
+                    throw new IOException();
+                }
+                return EditorCommit.selectionEnd(observed, value(current.getText()), anchor, cursor);
+            }
             AccessibilityNodeInfo target = editor();
             if ("space".equals(name) || "newline".equals(name) || "tab".equals(name) || "enter".equals(name)) {
                 String original = target.isShowingHintText() ? "" : value(target.getText());
                 EditorCommit.plan(original, original.isEmpty() ? 0 : target.getTextSelectionStart(),
                         original.isEmpty() ? 0 : target.getTextSelectionEnd(), " ", "insert");
             }
+            return -1;
         }
 
         void edit(JSONObject args, BooleanSupplier valid, BooleanSupplier readable, JSONObject result)
                 throws Exception {
             boolean worker = Looper.myLooper() != Looper.getMainLooper();
-            if (!worker) throw new IOException();
+            if (!worker || editor == null) throw new IOException();
+            Rect before = new Rect(), after = new Rect();
+            editor.getBoundsInScreen(before);
+            String id = value(editor.getViewIdResourceName()), kind = value(editor.getClassName());
+            int type = editor.getInputType();
+            String original = editor.isShowingHintText() ? "" : value(editor.getText());
+            int start = original.isEmpty() ? 0 : editor.getTextSelectionStart();
+            int end = original.isEmpty() ? 0 : editor.getTextSelectionEnd();
             AccessibilityNodeInfo target = editor();
+            target.getBoundsInScreen(after);
+            if (!before.equals(after) || type != target.getInputType()
+                    || !id.equals(value(target.getViewIdResourceName()))
+                    || !kind.equals(value(target.getClassName()))
+                    || !original.equals(target.isShowingHintText() ? "" : value(target.getText()))
+                    || (!original.isEmpty() && (start != target.getTextSelectionStart()
+                    || end != target.getTextSelectionEnd()))) throw new IOException();
             String input = args.getString("text"), mode = args.getString("mode");
-            String original = target.isShowingHintText() ? "" : value(target.getText());
-            int start = original.isEmpty() ? 0 : target.getTextSelectionStart();
-            int end = original.isEmpty() ? 0 : target.getTextSelectionEnd();
             TextEdit plan = EditorCommit.plan(original, start, end, input, mode);
             boolean keyboard = "insert".equals(mode) && DesktopKeyboard.available();
             int caret = keyboard ? Math.min(start, end) + input.length() : -1;
-            String id = value(target.getViewIdResourceName()), kind = value(target.getClassName());
-            int type = target.getInputType();
             TextEdit.Result state = plan.apply(new EditorCommit(original, caret, worker) {
                 private BooleanSupplier sameInput = () -> true;
                 private long observed;
@@ -354,6 +384,7 @@ public final class SafeAccess extends AccessibilityService {
                                 || (Build.VERSION.SDK_INT >= 30 && top.getDisplayId() != Display.DEFAULT_DISPLAY)) {
                             throw new IOException();
                         }
+                        current.getBoundsInScreen(after);
                         return current.isShowingHintText() ? "" : value(current.getText());
                     } finally { top.recycle(); }
                 }
@@ -367,7 +398,7 @@ public final class SafeAccess extends AccessibilityService {
                 }
 
                 @Override public boolean setCaret(int offset) {
-                    if (keyboard || !valid.getAsBoolean()) return false;
+                    if (keyboard || !before.equals(after) || !valid.getAsBoolean()) return false;
                     Bundle values = new Bundle();
                     values.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, offset);
                     values.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, offset);
@@ -375,7 +406,19 @@ public final class SafeAccess extends AccessibilityService {
                 }
             });
             if (state == TextEdit.Result.REJECTED) throw new IOException();
-            if (keyboard) result.put("input_route", "ime");
+            result.put("input_route", keyboard ? "ime" : "accessibility");
+            // Never use changed geometry to authorize a write. Only the final, exact
+            // text (and IME caret) receipt may attest to the refreshed logical bounds.
+            if (state == TextEdit.Result.VERIFIED && !before.equals(after)) {
+                boolean resized = screen.contains(before) && screen.contains(after)
+                        && EditorCommit.resizedSearch(id, original.isEmpty(), "clear".equals(mode),
+                                edges(before), edges(after));
+                for (Rect mask : hidden) {
+                    if (Rect.intersects(before, mask) || Rect.intersects(after, mask)) resized = false;
+                }
+                if (resized) result.put("resized_search", box(after));
+                else state = TextEdit.Result.UNVERIFIED;
+            }
             result.put("verified", state == TextEdit.Result.VERIFIED);
         }
 
@@ -442,8 +485,8 @@ public final class SafeAccess extends AccessibilityService {
                     case "shortcut":
                         String name = args.getString("name");
                         if (!"select_all".equals(name) && !"newline".equals(name)) throw new IOException();
-                        tree.prepareKey(name);
-                        DesktopKeyboard.send(tree.pkg, name, "", valid);
+                        int selectionEnd = tree.prepareKey(name);
+                        DesktopKeyboard.send(tree.pkg, name, "", selectionEnd, valid);
                         reply.put("input_route", "ime");
                         break;
                     case "text":

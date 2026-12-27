@@ -7,11 +7,11 @@ import {transitionFor} from './motion'
 import {Segments,useStill} from './transition'
 import {useAppearance} from './workspace'
 import {Files} from './Files'
-import type {Application,Options,Route,Scenario} from './api'
+import type {Application,Options,Pane,Route,Scenario} from './api'
 import {Action,AppMark,Icon} from './art'
 import {Family} from './Pets'
 import type {Glyph} from './art'
-import {agentName,connect,context,discover,input,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,sheet,toast,transfer,useDesk,warn,windowOp,wirelessReview} from './desk'
+import {agentName,connect,context,discover,get,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,sheet,toast,transfer,useDesk,viewMain,warn,windowOp,wirelessReview} from './desk'
 import type {Sheet,StopReview} from './desk'
 
 export function Switch({on,change,children,disabled}:{on:boolean;change:()=>void;children:ReactNode;disabled?:boolean}){
@@ -35,6 +35,8 @@ export function DemoControls(){
       onClick={()=>rehearse(action)}><Icon name={icon} size={15}/>{text}</button>)}
   </div>{noRequest&&<p>演示审批请先打开 Notes 或 Reader。</p>}</>
 }
+type ConnectionReview={kind:'close';pane:Pane}|{kind:'change';pane:Pane;options:Options}|{kind:'stop';target:StopReview}
+
 export function Settings(){
   const d=useDesk()
   const theme=useAppearance()
@@ -44,13 +46,10 @@ export function Settings(){
   const [route,setRoute]=useState<Route>('auto')
   const [opts,update]=useState({...defaults,profile:s?.profile??defaults.profile,codec:s?.codec??defaults.codec,
     fps:s?.fps??defaults.fps,virtual:d.target?.virtual??false})
-  const [confirm,ask]=useState<''|'close'|'change'|StopReview>('')
+  const [confirm,ask]=useState<ConnectionReview>()
   const wireless=!!d.pane&&!d.host.child&&(s?.route==='secure'||s?.route==='wifi')
-  const stop=typeof confirm==='object'?confirm:null
+  const stop=confirm?.kind==='stop'?confirm.target:null
   const reviewBox=useRef<HTMLDivElement>(null)
-  useLayoutEffect(()=>{
-    if(stop)reviewBox.current?.scrollIntoView({block:'nearest'})
-  },[stop])
   async function reviewStop(){
     if(d.page!=='overview'){
       await navigate('overview')
@@ -59,9 +58,9 @@ export function Settings(){
     }
     const target=wirelessReview()
     if(!target)return warn(Error(!d.presented?'no_frame':'wireless_in_use'))
-    ask(target)
+    ask({kind:'stop',target})
   }
-  const patch=(p:Partial<Options>)=>{ask('');update(o=>({...o,...p}))}
+  const patch=(p:Partial<Options>)=>{ask(undefined);update(o=>({...o,...p}))}
   const [searching,search]=useState(false)
   const [switching,saveMode]=useState(false)
   const [installing,install]=useState(false)
@@ -96,25 +95,46 @@ export function Settings(){
   const old=d.snapshot.panes.find(p=>p.device===destination&&p.virtual===opts.virtual)
   const current=d.snapshot.surfaces.find(x=>same(x,old))
   const changing=current&&(current.profile!==opts.profile||current.codec!==opts.codec||current.fps!==opts.fps)
-  const apply=()=>{ask('');void connect({device:destination,...opts,route})}
+  const options={device:destination,...opts,route}
+  // A confirmation names the original pane, never the current selection after
+  // a discovery refresh, a reconnect or a switch to another display.
+  function matches(review:ConnectionReview){
+    const live=get()
+    const target=review.kind==='stop'?review.target:review.pane
+    const pane=review.kind==='change'?live.snapshot.panes.find(p=>same(p,options)):live.pane
+    return !!pane&&pane.pane===target.pane&&same(pane,target)
+  }
+  const stale=!!confirm&&!matches(confirm)
+  useLayoutEffect(()=>{
+    if(stale){ask(undefined);return}
+    if(confirm)reviewBox.current?.scrollIntoView({block:'nearest',behavior:'instant'})
+  },[confirm,stale])
+  function apply(){
+    if(old&&changing)return ask({kind:'change',pane:old,options})
+    ask(undefined)
+    void connect(options)
+  }
   async function scan(){
+    ask(undefined)
     search(true)
     const rows=await discover()
     if(!rows.find(r=>r.device===device))setDevice(rows[0]?.device||'')
     search(false)
   }
-  const confirmText={
-    close:'断开此镜像会释放本窗租约。最后一个窗口关闭时，独立屏应用可能退出。',
-    change:'更换画质需重新建立当前屏幕，独立屏应用可能退出。请先保存进度。',
-  }
-  function dialog(where:keyof typeof confirmText){
-    if(confirm!==where)return null
-    return <div className="confirm" role="alert"><p>{confirmText[where]}</p>
-      <div className="row"><button className="soft" onClick={()=>ask('')}>取消</button>
-      <button className="primary" onClick={()=>{
-        ask('')
-        if(where==='close'&&d.pane)void release(d.pane)
-        if(where==='change')apply()
+  function dialog(where:'close'|'change'){
+    if(confirm?.kind!==where||stale)return null
+    const review=confirm,{pane}=review
+    return <div className="confirm" role="alert" ref={reviewBox}><p>{pane.device} · {display(pane.virtual)}<br/>
+      {where==='close'?'只断开本窗口的镜像。':'更换画质需要断开并重新连接此屏幕。'}
+      {where==='close'&&wireless&&'不会请求停止无线，配对保留。'}
+      {pane.virtual&&'独立屏应用可能退出，请先保存进度。'}</p>
+      <div className="row"><button className="soft" onClick={()=>ask(undefined)}>取消</button>
+      <button className="primary" disabled={d.busy||searching} onClick={e=>{
+        if(!e.isTrusted)return
+        ask(undefined)
+        if(!matches(review))return warn(Error('target_changed'))
+        if(review.kind==='close')void release(review.pane)
+        else void connect(review.options)
       }}>确认{where==='close'?'断开':'重连'}</button></div></div>
   }
   return <div className="settings-form">
@@ -122,12 +142,12 @@ export function Settings(){
       <div className="row between"><h3>连接设备</h3>
         <button className="text-btn" disabled={searching} onClick={scan}><Icon name="refresh" size={13}/>{searching?'正在查找':'发现设备'}</button>
       </div>
-      {d.devices.length?<select aria-label="连接设备" value={device} onChange={e=>{setDevice(e.target.value);setRoute('auto');ask('')}}>
+      {d.devices.length?<select aria-label="连接设备" value={device} onChange={e=>{setDevice(e.target.value);setRoute('auto');ask(undefined)}}>
         {d.devices.map(row=><option key={row.device} value={row.device}>{label(row)} · {routes[row.route]}</option>)}
       </select>:<p>连接数据线后点击「发现设备」，或进入无线配对。</p>}
-      <Choices label="连接方式" values={Object.entries(routes) as [Route,string][]} value={route} change={v=>{setRoute(v);ask('')}}/>
+      <Choices label="连接方式" values={Object.entries(routes) as [Route,string][]} value={route} change={v=>{setRoute(v);ask(undefined)}}/>
       {!!device&&!destination?<p className="amber">未找到对应线路，请改选设备或连接方式。</p>:
-        mainOnly?<p className={opts.virtual?'amber':''}>Companion 仅支持主屏，请选择手机主屏。</p>:
+        mainOnly?<p className={opts.virtual?'amber':''}>{opts.virtual?'Companion 仅支持主屏，请选择手机主屏。':'Companion 使用双向 TLS，仅支持手机主屏。'}</p>:
         <p className="route-help">{route==='auto'?'优先使用 USB。已登记 Companion 可选双向 TLS。':
           route==='usb'?'使用已授权的数据链路。请在手机上核对电脑指纹。':'仅连接已配对的 Android 无线调试服务。'}</p>}
       <Choices label="目标屏幕" values={[[false,'手机主屏'],[true,'独立屏']]} value={opts.virtual} unavailable={mainOnly?true:undefined} change={virtual=>patch({virtual})}/>
@@ -146,11 +166,11 @@ export function Settings(){
       {times&&<p>当前输入往返 · 最近 {times.count} 次<br/>P50 {times.median} ms · P95 {times.p95} ms</p>}
       </details>
       <button className="primary wide" disabled={!destination||d.busy||searching||(opts.virtual&&mainOnly)}
-        onClick={()=>changing?ask('change'):apply()}>{d.busy?'连接中…':old?'应用连接设置':'连接'+display(opts.virtual)}</button>
+        onClick={apply}>{d.busy?'连接中…':old?'应用连接设置':'连接'+display(opts.virtual)}</button>
       {dialog('change')}
       <div className={wireless?'row wireless-actions':'row'}>
         <button className="soft" onClick={()=>navigate('pair')}>{!wireless&&<Icon name="qr" size={15}/>}无线配对</button>
-        <button className="soft" disabled={!d.pane||d.busy} onClick={()=>ask('close')}>{wireless?'断开镜像':'断开当前镜像'}</button>
+        <button className="soft" disabled={!d.pane||d.busy||searching} onClick={()=>d.pane&&ask({kind:'close',pane:d.pane})}>{wireless?'断开镜像':'断开当前镜像'}</button>
         {wireless&&<button className="soft" disabled={d.busy||!s?.online} onClick={reviewStop}
           title={d.page==='overview'?'停止当前无线':'返回当前镜像核对并停止无线'}>停止无线</button>}
       </div>
@@ -167,9 +187,10 @@ export function Settings(){
           ?'结束手机上的本次 Companion 投屏和监听，保留配对。'
           :'断开本机到这台手机的无线调试连接，使用它的其他程序也会中断。手机上的无线调试开关和配对保留。'}
           {stop.virtual&&'独立屏应用可能退出，请先保存进度。'}</p>
-        <div className="row"><button className="soft" onClick={()=>ask('')}>取消</button>
-          <button className="primary" disabled={d.busy} onClick={()=>{
-            ask('')
+        <div className="row"><button className="soft" onClick={()=>ask(undefined)}>取消</button>
+          <button className="primary" disabled={d.busy} onClick={e=>{
+            if(!e.isTrusted)return
+            ask(undefined)
             if(d.pane)void release(d.pane,stop)
           }}>确认停止</button></div>
       </div>}
@@ -227,6 +248,7 @@ function Apps(){
   const requested=useRef(0)
   const [composing,compose]=useState(false)
   const request=useRef(Promise.resolve())
+  const [failure,fail]=useState('')
   const [apps,set]=useState<Application[]>([])
   const [note,noteSet]=useState('')
   const s=d.surface
@@ -249,17 +271,30 @@ function Apps(){
     return ()=>{live=false;clearTimeout(timer)}
   },[id,query,version,d.pane?.pane,s?.online,composing])
   if(!s?.online||!d.pane)return <button className="soft wide" onClick={()=>sheet('connect')}>连接设备后查看应用</button>
-  function launch(pkg:string){input({action:'launch',arguments:{package:pkg}})}
+  async function launch(pkg:string,separate=false){
+    if(d.busy||composing||!d.presented||!operable(s))return
+    fail('')
+    const error=await openApp(pkg,separate)
+    if(error)fail(error)
+  }
   return <>
     <div className="row"><label className="search"><Icon name="search" size={16}/><input type="search" maxLength={80} aria-label="搜索应用"
-      placeholder="搜索应用或包名" value={query} onChange={e=>change(e.target.value)}
+      placeholder="搜索应用或包名" value={query} onChange={e=>{fail('');change(e.target.value)}}
       onCompositionStart={()=>compose(true)} onCompositionEnd={()=>compose(false)}
-      onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'&&apps.length&&!note&&!e.repeat&&operable(s))launch(apps[0].package)}}/></label>
+      onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'&&apps.length&&!note&&!failure&&!e.repeat&&operable(s))launch(apps[0].package)}}/></label>
       <Action name="refresh" hint="刷新应用" onClick={()=>update(v=>v+1)}/></div>
     <div className="row between list-heading"><small>{display(s.virtual)} · {apps.length} 个应用</small>
       {s.capabilities?.control==='blocked'?<small>仅可观看</small>:!direct(s)?<button className="text-btn" onClick={()=>transfer(s.device,true)}>接管本设备</button>:
         <small>{s.virtual?'当前独立屏':s.route==='secure'?'Companion 主屏':'点击应用在当前屏打开'}</small>}
     </div>
+    {d.busy&&<p role="status">正在核对应用所在屏幕，请稍候…</p>}
+    {failure&&<div className="launch-error scroll" role="alert">
+      <p>{failure}</p>
+      <div className="row between">
+        {s.virtual&&<button className="soft" disabled={d.busy} onClick={viewMain}>仅查看手机主屏</button>}
+        <button className="text-btn" onClick={()=>fail('')}>知道了</button>
+      </div>
+    </div>}
     <div className="app-results scroll" key={id+':'+query+':'+version}>
     {s.route==='secure'&&s.capabilities?.control!=='available'&&<p>请在手机 Companion 中允许操控主屏，确认无障碍服务已开启，再复查设备能力。文件授权可单独设置。</p>}
     {note?<p>{note}</p>:apps.map(({package:pkg,name},i)=>{
@@ -271,7 +306,7 @@ function Apps(){
           <span><bdi>{name}</bdi><small title={pkg}>{pkg}</small></span>
         </button>
         <button className="open-separate" disabled={disabled||s.virtual||s.route==='secure'}
-          aria-label={'另开独立桌面窗口 '+name} onClick={()=>openApp(pkg)}
+          aria-label={'另开独立桌面窗口 '+name} onClick={()=>launch(pkg,true)}
           title={s.virtual?'请从主屏另开窗口':s.route==='secure'?'Companion 不支持独立屏':'另开独立桌面窗口 '+name}>
           <Icon name="open" size={14}/><span>独立窗口</span>
         </button>
@@ -371,7 +406,7 @@ export function Drawer(){
       </div>
       <m.div className="drawer-content scroll" key={shown} initial={still?false:{opacity:0,transform:'translateY(5px)'}}
         animate={{opacity:1,transform:'translateY(0px)'}} transition={transitionFor(still)}>
-        {shown==='apps'?<Apps/>:shown==='connect'?<Settings/>:shown==='files'?<Files/>:shown==='activity'?<Activity/>:<Shortcuts/>}
+        {shown==='apps'?<Apps key={d.pane?.pane}/>:shown==='connect'?<Settings/>:shown==='files'?<Files/>:shown==='activity'?<Activity/>:<Shortcuts/>}
       </m.div>
       </div>
     </m.div>

@@ -326,7 +326,12 @@ class Pool:
             raise Fault("device_unavailable")
         if len(choices) != 1:
             raise Fault("select_device")
-        return next(iter(choices.values()))[1]
+        target = next(iter(choices.values()))[1]
+        # Auto may resolve to Companion. Never substitute the main screen for
+        # an implicit or explicit virtual request. Checkup still reports support.
+        if not for_checkup and target.route == "secure" and target.virtual:
+            raise Fault("companion_main_only")
+        return target
 
     def checkup(self, fields):
         target = self.select(fields, for_checkup=True)

@@ -252,6 +252,27 @@ def test_exact_editor_digest_without_values_in_public_nodes_or_image():
     assert not project(editor()).matches_edit(scene, "", "invalid")
 
 
+def test_search_clear_button_resize_needs_original_node_receipt_and_exact_readback():
+    def search(text, **extra):
+        return project(editor(text, id="sample:id/search_src_text", **extra))
+
+    box = (40, 75, 215, 140)
+    before = search("")
+    after = search("奶蛙", box=box)
+    assert not after.same_editor(before)
+    assert not after.matches_edit(before, "奶蛙")
+    assert after.matches_edit(before, "奶蛙", resized_search=box)
+    assert before.matches_edit(after, "", "clear", resized_search=(40, 75, 270, 140))
+    assert not after.matches_edit(before, "错误", resized_search=box)
+    assert not after.matches_edit(before, "奶蛙", resized_search=(40, 75, 210, 140))
+    assert not search("奶蛙", window=8, box=box).matches_edit(before, "奶蛙", resized_search=box)
+    shifted = (42, 75, 215, 140)
+    assert not search("奶蛙", box=shifted).matches_edit(before, "奶蛙", resized_search=shifted)
+    assert not project(editor("奶蛙", box=box)).matches_edit(
+        project(editor()), "奶蛙", resized_search=box
+    )
+
+
 def test_exact_draft_and_title_for_a_reviewed_action():
     heading = control("编辑小组", (0, 0, 390, 48), clickable=False)
     submit = control("发送", (272, 88, 395, 138))

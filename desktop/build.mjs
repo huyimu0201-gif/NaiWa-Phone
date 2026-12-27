@@ -14,7 +14,8 @@ for (const scene of scenes) await copyFile("scenes/"+scene,"dist/"+scene)
 await build({
   entryPoints: {app:"src/main.tsx", "audit-worker":"src/audit-worker.ts"}, outdir:"dist",
   bundle:true, minify:true, sourcemap:false, platform:"browser",
-  jsx:"automatic", target:"chrome110", legalComments:"inline",
+  // Match the WebView document so bundled Chinese prompts remain readable during review.
+  jsx:"automatic", target:"chrome110", charset:"utf8", legalComments:"inline",
   define: {"process.env.NODE_ENV": '"production"'}, logLevel:"info",
 })
 await copyFile("index.html","dist/index.html")

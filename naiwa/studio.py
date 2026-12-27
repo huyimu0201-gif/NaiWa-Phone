@@ -14,6 +14,7 @@ from .engine.apps import launcher_rows
 from .mcp import ALIASES
 from .pool import Surface
 from .safety import guard_text
+from .safety.payment import payment_screen
 from .safety.projection import CALCULATORS
 
 _DISPLAY = {"device": str, "virtual": bool}
@@ -216,6 +217,78 @@ def calculator_tap(scene, action: str, fields: dict) -> dict | None:
         y=(top + bottom - 1) // 2,
         ms=35,
     )
+
+
+def companion_pad(snapshot, scene, action: str, fields: dict) -> dict | None:
+    """Translate a local Huawei calculator key before dispatch, never after an IME failure.
+
+    The formula is a focused editor even when the app doesn't show a keyboard.
+    System gesture strips can clip a key's edge. Require the original button and an
+    unobstructed centre on the same window. Do not change the Agent projection.
+    """
+    if (
+        scene.protected
+        or scene.source != "access"
+        or scene.package != "com.huawei.calculator"
+        or scene.display != 0
+        or payment_screen(snapshot)
+    ):
+        return None
+    token = fields.get("text") if action == "text" and fields.get("mode") == "insert" else None
+    if action == "text" and (not token or len(token) != 1):
+        return None
+    if action == "key":
+        token = {"delete": "del", "enter": "="}.get(fields["name"])
+    if not token:
+        return None
+    ident = {
+        "del": "del",
+        "=": "eq",
+        "+": "op_add",
+        "-": "op_sub",
+        "−": "op_sub",
+        "*": "op_mul",
+        "×": "op_mul",
+        "/": "op_div",
+        "÷": "op_div",
+        ".": "dec_point",
+    }.get(token)
+    if len(token) == 1 and token in "0123456789":
+        ident = "digit_" + token
+    if not ident:
+        return None
+    prefix = scene.package + ":id/"
+    nodes = snapshot["nodes"]
+    editors = [n for n in nodes if n["editable"] and n["focused"]]
+    keys = [n for n in nodes if n["id"] == prefix + ident]
+    if len(editors) != 1 or len(keys) != 1:
+        return None
+    editor, button = editors[0], keys[0]
+    if (
+        editor["id"] != prefix + "formula"
+        or not editor["enabled"]
+        or not scene.matches_text(editor["text"])
+        or editor["window"] != button["window"]
+        or not button["enabled"]
+        or not button["clickable"]
+        or button["editable"]
+    ):
+        return None
+    left, top, right, bottom = button["box"]
+    x = (left + right) * scene.width // (2 * snapshot["width"])
+    y = (top + bottom) * scene.height // (2 * snapshot["height"])
+    if any(
+        n is not button
+        and n["clickable"]
+        and n["enabled"]
+        and n["box"][0] <= (left + right) // 2 < n["box"][2]
+        and n["box"][1] <= (top + bottom) // 2 < n["box"][3]
+        for n in nodes
+    ):
+        return None
+    if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in scene.masks):
+        return None
+    return dict(width=scene.width, height=scene.height, x=x, y=y, ms=35)
 
 
 def focused_editor(snapshot, scene) -> dict:

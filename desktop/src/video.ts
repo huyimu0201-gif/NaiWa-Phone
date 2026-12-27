@@ -226,6 +226,16 @@ export function mirror({ port, ticket, canvas, cue = false, fitDisplay = false, 
   const pending: Stamp[] = []
   let chain = Promise.resolve()
   const handshake = window.setTimeout(() => fail('transport_timeout'), 6000)
+  // The handshake proves only that a ticket was accepted. A decoder may
+  // never produce an image. Bound each blank interval, never a static picture.
+  let frameTimer:number|undefined
+  function awaitPicture(){
+    frameTimer ??= window.setTimeout(()=>fail('frame_timeout'),8000)
+  }
+  function gotPicture(){
+    if(frameTimer!==undefined)window.clearTimeout(frameTimer)
+    frameTimer=undefined
+  }
   let pixels: ResizeObserverSize | undefined
   let observer: ResizeObserver | undefined
   let target = rasterSize(0,0)
@@ -305,6 +315,7 @@ export function mirror({ port, ticket, canvas, cue = false, fitDisplay = false, 
     observer?.disconnect()
     ticket = ''
     window.clearTimeout(handshake)
+    gotPicture()
     window.removeEventListener('pagehide', close)
     canvas.removeEventListener('contextlost', lost)
     ws.onmessage = ws.onerror = ws.onclose = null
@@ -329,6 +340,7 @@ export function mirror({ port, ticket, canvas, cue = false, fitDisplay = false, 
   function resync() {
     if (stopped || !stream) return
     clear()
+    awaitPicture()
     counters.resyncs++
     send({ op: 'resync' })
     onState?.({ type: 'reset', stream })
@@ -372,6 +384,7 @@ export function mirror({ port, ticket, canvas, cue = false, fitDisplay = false, 
       counters.sourceHeight = height
       if (refitTimer && now >= stableAt) cancelRefit()
       if (!refitTimer && now < stableAt && (w !== target[0] || h !== target[1])) scheduleRefit()
+      gotPicture()
       counters.painted++
       lastTimestamp = stamp.timestamp
       frame = {
@@ -414,6 +427,7 @@ export function mirror({ port, ticket, canvas, cue = false, fitDisplay = false, 
     const nextFormat = desc + '/' + width + '/' + height
     if (nextFormat !== format) hintIndex = 0
     format = nextFormat
+    if (!keep) awaitPicture()
     if (!keep) onState?.({ type: 'reset', stream, generation, width, height, codec: f.codec })
     for (; hintIndex < hints.length; hintIndex++) {
       const config: VideoDecoderConfig = {
@@ -449,6 +463,7 @@ export function mirror({ port, ticket, canvas, cue = false, fitDisplay = false, 
             typeof msg.stream !== 'string' || !msg.stream) invalid()
         stream = msg.stream
         window.clearTimeout(handshake)
+        awaitPicture()
       } else {
         if (msg.type !== 'stats' || msg.stream !== stream ||
             !Number.isSafeInteger(msg.client_dropped) || (msg.client_dropped ?? -1) < 0) invalid()

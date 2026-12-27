@@ -65,11 +65,26 @@ def payment_screen(snapshot: dict) -> bool:
             if isinstance(hint, str) and _CONFIRM.search(compact(hint[:256])):
                 return True
             continue
-        for field in ("text", "desc", "hint", "contentDescription", "label", "content_desc"):
+        for field in (
+            "text",
+            "desc",
+            "hint",
+            "contentDescription",
+            "label",
+            "content_desc",
+            "content_description",
+            "content-desc",
+            "value",
+            "placeholder",
+            "tooltip",
+            "error",
+            "state_description",
+            "stateDescription",
+        ):
             value = row.get(field)
             if not isinstance(value, str) or not value:
                 continue
-            key = compact(value[:256])
+            key = compact(value[:16_384])
             if _CONFIRM.search(key) or (
                 not row.get("clickable") and key in {"付款码", "收款码", "支付确认", "checkout"}
             ):
@@ -82,7 +97,7 @@ def payment_screen(snapshot: dict) -> bool:
                 "确认购买",
                 "转账",
             }
-            amount |= bool(_AMOUNT.search(value[:256]))
+            amount |= bool(_AMOUNT.search(value[:16_384]))
             box = row.get("box")
             if (
                 field == "text"

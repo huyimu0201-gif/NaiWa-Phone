@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {memo} from 'react'
+import {memo, useId} from 'react'
 import {agents, display, label, phases} from './api'
 import type {Agent, AgentName, Phase} from './api'
 import {Action, Icon} from './art'
@@ -10,10 +10,13 @@ const family = {
   claude: {species:'clawd',  name:'小钳'},
   dsh:    {species:'whale',  name:'小鲸'},
   agy:    {species:'cat',    name:'小猫'},
-} as const
+  cursor: {species:'fox',    name:'小狐'},
+  muse:   {species:'rabbit', name:'小兔'},
+} as const satisfies Record<Exclude<AgentName,'agent'>,{species:string;name:string}>
 
 type Member = keyof typeof family
 const members = Object.keys(family) as Member[]
+const resting:Member[]=['codex','claude','dsh','agy']
 const priority: Record<Phase, number> = {approval_pending:0, handoff:1, error:2, denied:3, working:4, done:5}
 
 // A single client can own several leases. Show its most urgent one in Compact.
@@ -60,6 +63,40 @@ function Flourish({member}: {member: Member}) {
       <circle cx="7" cy="17" r="3.7"/><circle cx="13" cy="8" r="2"/>
     </g>}
     {member==='agy' && <path d="M53 19c2-6 10-2 5 4l-5 4-5-5c-3-5 4-8 5-3Z" transform="translate(6 -13)"/>}
+    {member==='cursor' && <path d="M7 4l11 9-6 1-3 5z"/>}
+    {member==='muse' && <path d="M54 4l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z"/>}
+  </svg>
+}
+
+function VectorPet({fox}:{fox:boolean}){
+  const id=useId()
+  const hood='url(#hood'+id+')',face='url(#face'+id+')'
+  return <svg className="pet-portrait" viewBox="0 0 64 64" strokeLinejoin="round">
+    <defs>
+      <radialGradient id={'hood'+id} cx=".4" cy=".24" r=".7">
+        <stop stopColor={fox?'#d4fdff':'#ffe0fc'}/><stop offset=".6" stopColor={fox?'#63ccff':'#d3a0ff'}/>
+        <stop offset="1" stopColor={fox?'#256bcd':'#7242bc'}/>
+      </radialGradient>
+      <radialGradient id={'face'+id} cx=".45" cy=".3" r=".7">
+        <stop stopColor="#fff997"/><stop offset=".65" stopColor="#ffdf48"/><stop offset="1" stopColor="#ee9429"/>
+      </radialGradient>
+    </defs>
+    <ellipse cx="32" cy="48" rx="20" ry="15" fill={hood}/>
+    <ellipse cx="32" cy="51" rx="15" ry="11" fill="#fff2c9"/>
+    <g stroke={fox?'#acebff':'#eccaff'} strokeWidth="1.2" fill={hood}>
+      {fox?<path d="M8 24Q3 13 6 3Q16 5 23 14Q32 11 41 14Q48 5 58 3Q61 13 56 24L62 35 55 36Q49 46 32 46Q15 46 9 36L2 35Z"/>:
+        <path d="M17 19C5-3 26-8 28 16H36C38-8 59-3 47 19C67 31 54 47 32 47S-3 31 17 19Z"/>}
+    </g>
+    <path fill="#ffb5cd" d={fox?'M9 8l10 9-8 5zm46 0-10 9 8 5Z':'M19 17Q12 0 21 6L25 16Zm26 0Q52 0 43 6L39 16Z'}/>
+    <path fill={face} d="M10 33Q11 12 26 20Q32 22 38 20Q53 12 54 33C54 49 10 49 10 33Z"/>
+    {[0,1].map(side=><g key={side} transform={side?'translate(64) scale(-1 1)':undefined}>
+      <circle cx="20" cy="29" r="6" stroke="#94b817" strokeWidth="2" fill="#26132a"/>
+      <circle cx={side?22:18} cy="27" r="1.7" fill="white"/>
+      <ellipse cx="16" cy="36" rx="4" ry="2" fill="#ff9178"/>
+      <ellipse cx="14" cy="47" rx="6" ry="5" fill={face}/>
+      <ellipse cx="20" cy="57" rx="7" ry="5" fill={face}/>
+    </g>)}
+    <path d="M26 35q6 6 12 0" fill="none" stroke="#723124" strokeWidth="1.7" strokeLinecap="round"/>
   </svg>
 }
 
@@ -85,10 +122,11 @@ export const Pet = memo(function Pet({client, phase, size}: Portrait) {
     {member
       ? <>
           <Silhouette member={member}/>
-          <img className="pet-figure" src={'./'+species+'.png'} alt="" draggable={false} width="256" height="256"/>
+          {member==='cursor'||member==='muse'?<VectorPet fox={member==='cursor'}/>:
+            <img className="pet-figure" src={'./'+species+'.png'} alt="" draggable={false} width="256" height="256"/>}
           {member==='codex' && <img className="dragon-pearl" src="./dragon-pearl.svg" alt="" draggable={false}/>}
         </>
-      : <span className="pet-guest"><Icon name={client==='cursor'?'terminal':'agent'} size={23}/></span>}
+      : <span className="pet-guest"><Icon name="agent" size={23}/></span>}
     {phase==='working' && member && <Flourish member={member}/>}
     {phase==='done' && <svg className="pet-confetti" viewBox="0 0 64 64" fill="currentColor">
       <path d="m8 6 2 6 5 2-5 2-2 6-2-6-5-2 5-2zM52 0l1.7 5.3L59 7l-5.3 1.7L52 14l-1.7-5.3L45 7l5.3-1.7z"/>
@@ -132,7 +170,7 @@ export function Dock() {
           <span className="pet-label"><b>{agents[a.client]}</b><small>{phases[a.phase]}</small></span>
         </div>
       })}</div> : <div className="pet-row resting">
-        {members.map(client => <div className="pet" key={client} role="img" aria-label={agents[client]+' · 待机'}
+        {resting.map(client => <div className="pet" key={client} role="img" aria-label={agents[client]+' · 待机'}
           title={agents[client]+' · '+family[client].name+' · 待机'}><Pet client={client}/></div>)}
         <span className="pet-label"><b>奶蛙</b><small>{d.surface?.human?'已接管':'待机中'}</small></span>
       </div>}

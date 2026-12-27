@@ -698,3 +698,64 @@ def test_oem_blank_editor_needs_no_view_id_and_commits_unicode_once(editor):
     assert not any(
         "clipboard" in str(command) for command in m.bus.commands if "autosync=false" not in command
     )
+
+
+@pytest.mark.parametrize("mirror", [False], indirect=True)
+def test_agent_launch_conflict_is_preflight_and_does_not_consume_verify_budget(mirror):
+    m = mirror
+    assert m.desk.status()["surfaces"][0]["waiting_for_app"] is True
+    assert not m.bus.access_count  # status did not start the helper
+    client = m.desk.gateway.client()
+    try:
+        page = client.call("phone_connect", {"device": m.alias, "virtual": True})
+        assert "waiting_for_app" not in m.desk.status()["surfaces"][0]
+        m.bus.tasks = (
+            "RootTask id=1 displayId=0\n"
+            "  taskId=2: unknown visible=false\n"
+            "  taskId=3: org.example.notes/.Main visible=false\n"
+            "RootTask id=42 displayId=42\n"
+        )
+        for _ in range(3):
+            client.call("phone_step")
+            with pytest.raises(Fault, match="package_active_on_another_display"):
+                client.call(
+                    "phone_launch", dict(session=page["session"], package="org.example.notes")
+                )
+        assert client.audit.rows[-1]["outcome"] == "blocked"
+        assert not select.select([m.ctrl], [], [], 0)[0]
+        assert len(m.bus.commands) == 1 and "new_display" in m.bus.commands[0]
+    finally:
+        client.disconnect()
+
+
+def test_virtual_launch_ack_alone_cannot_confirm_and_does_not_repeat(mirror, monkeypatch):
+    m = mirror
+    ep = m.surface.endpoint
+    pkg = "org.example.reader"
+    m.bus.tasks += (
+        f"  taskId=7: {pkg}/.Main visible=false topActivity=ComponentInfo{{{pkg}/.Main}}\n"
+    )
+    assert not ep.foreground_on_display(pkg)
+    monkeypatch.setattr(ep, "snapshot", lambda: dict(display=42, package="", revision=0))
+    monkeypatch.setattr(ep, "wait_change", lambda *_: None)
+    ticks = iter((1, 5))
+    monkeypatch.setattr("naiwa.desktop.time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    with pytest.raises(Fault, match="app_launch_unconfirmed"):
+        m.desk.command(dict(op="input", action="launch", arguments=dict(package=pkg), **m.binding))
+    assert receive(m.ctrl, 2 + len(pkg)) == bytes((16, len(pkg))) + pkg.encode()
+    assert not select.select([m.ctrl], [], [], 0)[0]
+    assert ep.alive() and ep.waiting_for_app
+
+
+def test_virtual_owner_launch_requires_same_display_and_denied_touch_never_writes(mirror):
+    m = mirror
+    pkg = "org.example.calendar"
+    assert m.desk.command(
+        dict(op="input", action="launch", arguments=dict(package=pkg), **m.binding)
+    ) == {"dispatched": True}
+    assert receive(m.ctrl, 2 + len(pkg)) == bytes((16, len(pkg))) + pkg.encode()
+    assert "waiting_for_app" not in m.desk.status()["surfaces"][0]
+    m.surface.endpoint.stream.touch_denied = True
+    with pytest.raises(Fault, match="touch_unavailable"):
+        m.desk.command(m.request("down"))
+    assert not select.select([m.ctrl], [], [], 0)[0]
