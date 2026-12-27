@@ -4,7 +4,7 @@ Companion 是可选的主屏通道。免安装的 USB、无线调试和独立显
 
 ## 安装维护者签名版
 
-桌面 0.4.0 沿用已锁定的 Companion 0.3.0。先在项目的 GitHub Releases 中选择对应的桌面版本。提供签名版时，该版本会同时列出 `NaiWa-Companion-0.3.0.apk`、`NaiWa-Companion-0.3.0.signer-sha256.txt` 和 `SHA256SUMS.txt`。未配置发布签名的版本仍支持免安装 USB 投屏。源码里的 `NaiWa-Companion-unsigned.apk` 不能直接安装。
+USB 主屏的自定义输入需要 Companion 0.4.0。安装后由机主选择「NaiWa 电脑键盘」。先在项目的 GitHub Releases 中选择对应的桌面版本。提供签名版时，该版本会同时列出 `NaiWa-Companion-0.4.0.apk`、`NaiWa-Companion-0.4.0.signer-sha256.txt` 和 `SHA256SUMS.txt`。未配置发布签名的版本仍支持免安装 USB 投屏。源码里的 `NaiWa-Companion-unsigned.apk` 不能直接安装。
 
 - **电脑安装**。若 Windows 包已附带签名版，按[从 Studio 一键安装](#从-studio-一键安装)连接 USB 主屏，在电脑点一次安装。也可将单独下载并核验过的 APK 放进 `%LOCALAPPDATA%`，保留原文件名。此处的同名文件优先，请先确认其签名来源。
 - **手机安装**。在手机上下载该版 APK，或将核验后的原文件传到手机。在文件管理器中打开它，按系统提示仅为本次使用的来源允许安装，完成后可关闭该许可。
@@ -14,11 +14,11 @@ Companion 是可选的主屏通道。免安装的 USB、无线调试和独立显
 在下载目录中用 PowerShell 运行下列命令。`apksigner` 来自 [Android SDK Build Tools](https://developer.android.com/tools/apksigner)。
 
 ```powershell
-$apk = 'NaiWa-Companion-0.3.0.apk'
+$apk = 'NaiWa-Companion-0.4.0.apk'
 Get-FileHash -Algorithm SHA256 -LiteralPath $apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 apksigner verify --verbose --print-certs $apk
-Get-Content -LiteralPath .\NaiWa-Companion-0.3.0.signer-sha256.txt
+Get-Content -LiteralPath .\NaiWa-Companion-0.4.0.signer-sha256.txt
 ```
 
 文件 SHA-256 应与 `SHA256SUMS.txt` 的同名行一致。验签命令须成功，`Signer #1 certificate SHA-256 digest` 应与指纹文件和你从独立可信渠道取得的维护者指纹一致，比较时忽略大小写。首次安装前请向维护者确认指纹，单独依赖同一下载页上的两份文件无法验证发布者身份。证书指纹和 APK 文件摘要是两个不同的值。指纹不符时停止安装。
@@ -28,6 +28,8 @@ Get-Content -LiteralPath .\NaiWa-Companion-0.3.0.signer-sha256.txt
 ## 手机控制台
 
 打开应用即可看到投屏、电脑键盘和无障碍操控三张卡片。
+
+在 USB 主屏手动输入时，标准编辑框继续使用一次性无障碍令牌。自定义控件没有标准编辑节点时，桌面检查完整画面证据，临时助手复核窗口和版本。助手通过 Android Binder 调用权限受限的输入服务，核对提供方包名与 UID，服务仅接受持有 DUMP 权限的 Android shell UID，输入法核对应用、输入会话、锁屏状态和密码类型。短 ASCII 文本通过校验后走 scrcpy，中文和混合文本由输入法一次提交。此路径不访问系统剪贴板，不提供给 Agent 或剧本。输入结果不明时请先在手机上检查，程序不会重试。
 
 | 入口 | 点按后的操作 |
 | --- | --- |
@@ -63,7 +65,7 @@ python companion/sign.py --self-test --apksig $env:APKSIG_JAR
 python -m pytest -q -W error tests/test_companion_icon.py tests/test_companion_sign.py tests/test_companion.py tests/test_studio_companion.py tests/test_studio_install.py tests/test_engine_folders.py tests/test_access_java.py
 ```
 
-- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.3.0 未签名包为 733231 字节，SHA-256 为 `9c78d7533d43f99e23c8bb75b7a7bd38837eb1cb63bb13f68b0d311a5bff4d1b`。
+- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.4.0 未签名包为 736311 字节，SHA-256 为 `c14ef12ccbb4b505e0e365e22032114c8d9ce43e138218955395c28cd30acc88`。
 - `build.py --apksig` 仅对临时副本验证 v3 签名能力，临时签名身份通过内存管道传递，验证后清理临时目录。发布版使用维护者签名，开发者也可自行签名。不要上传个人自签 APK、配对资料或签名材料。
 - 包名 `io.naiwa.companion`，最低 API 29，目标 API 35。Android 14 以上的整屏请求使用公开 API，在旧平台类库上通过运行时查找调用。实机编码能力、整屏回调、各系统设置入口和厂商兼容性仍需设备验证。编译通过不代表 Android 10–17 全部已实测。
 
@@ -91,7 +93,7 @@ python companion/release_sign.py --output-dir dist/phase3c/release
 python companion/release_sign.py --verify --output-dir dist/phase3c/release
 ```
 
-第一条命令先核验固定的未签名包。三项都为空时跳过签名，不生成 APK 或指纹文件，此时无需执行第二条命令。部分缺失、口令错误、证书指纹变化、原始包变更或同名输出已存在都会失败。签名步骤只在内存中解开密钥库，通过管道将密钥传给项目的签名检查程序。签名后核对 v3 签名、证书及包内每个条目，输出 `NaiWa-Companion-0.3.0.apk` 和 `NaiWa-Companion-0.3.0.signer-sha256.txt`。第二条命令可在清除全部签名环境变量后独立离线复核。
+第一条命令先核验固定的未签名包。三项都为空时跳过签名，不生成 APK 或指纹文件，此时无需执行第二条命令。部分缺失、口令错误、证书指纹变化、原始包变更或同名输出已存在都会失败。签名步骤只在内存中解开密钥库，通过管道将密钥传给项目的签名检查程序。签名后核对 v3 签名、证书及包内每个条目，输出 `NaiWa-Companion-0.4.0.apk` 和 `NaiWa-Companion-0.4.0.signer-sha256.txt`。第二条命令可在清除全部签名环境变量后独立离线复核。
 
 首次签名时自动从 Google Maven 下载 [apksig 8.6.1](https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.6.1/apksig-8.6.1.jar.sha256)，核对 SHA-256 `c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89` 后缓存在 `dist/phase3c/tools/apksig-8.6.1.jar`。离线签名与验签均可另加 `--apksig $env:APKSIG_JAR` 指定已下载的同版 JAR，仍会校验摘要。运行 `python -m pytest -q tests/test_release_sign.py` 时，具备该缓存或已配置此 JAR 环境变量即可用一次性身份验证完整流程，不读取维护者密钥。
 
@@ -101,7 +103,7 @@ python companion/release_sign.py --verify --output-dir dist/phase3c/release
 
 ```powershell
 $identity = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-Signer'
-$signed = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-0.3.0.apk'
+$signed = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-0.4.0.apk'
 python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output $signed --create
 ```
 
@@ -111,7 +113,7 @@ python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output 
 
 ## 从 Studio 一键安装
 
-1. 保留 Windows 包随附的维护者签名版，或把已核验的发布版或个人自签版放在 `%LOCALAPPDATA%\NaiWa-Companion-0.3.0.apk`。电脑端优先使用该路径下的文件，文件不存在时才查找随附版本。
+1. 保留 Windows 包随附的维护者签名版，或把已核验的发布版或个人自签版放在 `%LOCALAPPDATA%\NaiWa-Companion-0.4.0.apk`。电脑端优先使用该路径下的文件，文件不存在时才查找随附版本。
 2. USB 连接手机，确认调试许可。在 Studio 中连接这台手机的主屏，结束占用该设备的 Agent 任务。打开连接面板，点击安装 Companion。若手机系统另有安装确认，请在手机完成。
 3. 收到成功回执后，在手机应用列表打开 NaiWa Companion。系统键盘、无障碍、证书配对和录屏仍由机主决定。若等待超时或未收到成功回执，先看手机上安装是否已完成，再检查厂商 USB 安装设置和旧版本签名。应用不会自动重试、卸载旧版或降级。
 
@@ -119,7 +121,7 @@ python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output 
 
 ## 启动图标
 
-Companion 0.3.0（`versionCode=4`）的普通和圆形启动入口共用 `@mipmap/ic_launcher`。唯一图源为项目所有者提供的 [phone_logo.png](../brand/phone_logo.png)。构建脚本在临时目录中按比例缩放整幅透明原图。对 mdpi 至 xxxhdpi 五档分别生成边长 48、72、96、144、192 像素的图标，并居中放入边长 108、162、216、324、432 像素的透明前景。系统负责应用启动器形状，背景色保留为 `#D0E8E8`。手机投屏通知的小图标独立保留。
+Companion 0.4.0（`versionCode=5`）的普通和圆形启动入口共用 `@mipmap/ic_launcher`。唯一图源为项目所有者提供的 [phone_logo.png](../brand/phone_logo.png)。构建脚本在临时目录中按比例缩放整幅透明原图。对 mdpi 至 xxxhdpi 五档分别生成边长 48、72、96、144、192 像素的图标，并居中放入边长 108、162、216、324、432 像素的透明前景。系统负责应用启动器形状，背景色保留为 `#D0E8E8`。手机投屏通知的小图标独立保留。
 
 [启动图标测试](../tests/test_companion_icon.py) 核对原图摘要、透明留白及圆形安全区。构建验收从 APK 中解出全部十张 PNG，比对尺寸和每个 RGBA 像素，并核对 `android:icon`、`android:roundIcon` 和图层的编译后引用。0.3.0 已通过临时 v3 签名、签名证书和签名前后包内文件一致性校验。未安装到手机，厂商桌面实际显示效果仍待实机核对。
 

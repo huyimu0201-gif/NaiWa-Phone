@@ -19,9 +19,8 @@ impl StdioProbe {
 
     pub(crate) fn matches(&self, command: &str, args: &[String], name: &str) -> bool {
         let suffix = ["stdio", "--name", name];
-        let tail_ok = |tail: &[String]| {
-            tail == suffix || (name == "naiwa_phone" && tail == ["stdio"])
-        };
+        let tail_ok =
+            |tail: &[String]| tail == suffix || (name == "naiwa_phone" && tail == ["stdio"]);
         if let Some(entry) = &self.entry {
             self.executable == std::path::Path::new(command)
                 && args.len() >= 6
@@ -145,6 +144,51 @@ fn run(mut command: Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PYTHON: &str = "runtime/python.exe";
+    const ENTRY: &str = "app/run.py";
+
+    fn source_args() -> Vec<String> {
+        ["-I", "-B", "-X", "utf8", ENTRY, "stdio"]
+            .into_iter()
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn source_launcher_accepts_implicit_default_or_matching_explicit_name() {
+        let probe = StdioProbe::new(PYTHON.into(), Some(ENTRY.into()));
+        let mut args = source_args();
+        assert!(probe.matches(PYTHON, &args, "naiwa_phone"));
+        assert!(!probe.matches(PYTHON, &args, "nova_phone"));
+
+        args.extend(["--name", "naiwa_phone"].map(String::from));
+        assert!(probe.matches(PYTHON, &args, "naiwa_phone"));
+        assert!(!probe.matches(PYTHON, &args, "nova_phone"));
+        args[7] = "nova_phone".into();
+        assert!(probe.matches(PYTHON, &args, "nova_phone"));
+        assert!(!probe.matches(PYTHON, &args, "naiwa_phone"));
+    }
+
+    #[test]
+    fn source_launcher_rejects_other_paths_flags_and_malformed_tails() {
+        let probe = StdioProbe::new(PYTHON.into(), Some(ENTRY.into()));
+        let mut args = source_args();
+        args.extend(["--name", "naiwa_phone"].map(String::from));
+        for len in [6, 8] {
+            assert!(!probe.matches("other/python.exe", &args[..len], "naiwa_phone"));
+            for index in 0..len {
+                let mut changed = args.clone();
+                changed[index] = "other".into();
+                assert!(!probe.matches(PYTHON, &changed[..len], "naiwa_phone"));
+            }
+        }
+        for len in [0, 4, 5, 7] {
+            assert!(!probe.matches(PYTHON, &args[..len], "naiwa_phone"));
+        }
+        args.push("--demo".into());
+        assert!(!probe.matches(PYTHON, &args, "naiwa_phone"));
+    }
 
     #[test]
     fn only_initialize_and_enumerate_no_tool_calls_or_client_commands() {

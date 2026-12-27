@@ -178,6 +178,10 @@ export function mapPoint(
 }
 
 const hints: HardwareAcceleration[] = ['prefer-hardware', 'no-preference', 'prefer-software']
+// Allow one six-packet transport burst atop two queued D3D submissions.
+// Drivers can accept work without emitting images, so bound that backlog too.
+const maxDecodeQueue = 8
+const maxPendingPictures = 12
 
 // Avoid a second, fractional resampling of text. Only a strictly proportional
 // integer device grid can replace a full source texture. Never scale up here.
@@ -484,9 +488,7 @@ export function mirror({ port, ticket, canvas, cue = false, fitDisplay = false, 
     } else if (decoder && (
       f.generation !== generation || f.sequence !== ((sequence + 1) >>> 0) ||
       f.width !== width || f.height !== height || (f.codec === 'h264') !== desc.startsWith('avc1.') ||
-      // Some D3D drivers need a few submissions to allocate their initial surfaces.
-      // Bound the cold queue too. Once the first frame arrives retain at most two credits.
-      decoder.decodeQueueSize >= (lastTimestamp < 0 ? 6 : 2) || pending.length >= 6
+      decoder.decodeQueueSize >= maxDecodeQueue || pending.length >= maxPendingPictures
     )) {
       // Return credit even for an abandoned packet; never feed a broken P-chain.
       send(ack)

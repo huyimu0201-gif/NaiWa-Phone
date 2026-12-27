@@ -253,6 +253,78 @@ test('video ack order, broken-chain resync, close during decode, and late frame 
   assert.equal(ws.readyState,3)
 })
 
+test('a live D3D pipeline absorbs an ACK burst but recovers from queue and output stalls', async () => {
+  environment()
+  let ws, decoder, submitted=0, released=0
+  const sent=[]
+  globalThis.WebSocket=class {
+    static OPEN=1
+    readyState=1
+    constructor(){ws=this}
+    send(msg){sent.push(JSON.parse(msg))}
+    close(){this.readyState=3}
+  }
+  globalThis.EncodedVideoChunk=class {constructor(x){Object.assign(this,x)}}
+  globalThis.VideoDecoder=class {
+    static async isConfigSupported(){return {supported:true}}
+    constructor(events){decoder=this;this.events=events;this.decodeQueueSize=0;this.timestamps=[]}
+    configure(){}
+    decode(chunk){this.timestamps.push(chunk.timestamp);this.decodeQueueSize++;submitted++}
+    close(){this.state='closed'}
+    output(){
+      this.decodeQueueSize--
+      this.events.output({timestamp:this.timestamps.shift(),displayWidth:360,displayHeight:640,close(){released++}})
+    }
+  }
+  const canvas=Object.assign(new EventTarget(),{
+    getContext(){return {drawImage(){},clearRect(){}}}
+  })
+  const view=video.mirror({canvas,port:3141,ticket:'x'.repeat(32)})
+  ws.onopen()
+  ws.onmessage({data:JSON.stringify({type:'hello',protocol:'NWV1',stream:'s'})})
+  function delta(seq){
+    const bytes=packet(seq)
+    bytes[5]=0
+    ws.onmessage({data:bytes.buffer})
+  }
+  ws.onmessage({data:packet(1).buffer})
+  await flush()
+  decoder.output()
+  const first=decoder
+  for(let i=2;i<=9;i++)delta(i)
+  await flush()
+  assert.equal(view.metrics().queued,8)
+  assert.equal(view.metrics().resyncs,0)
+  assert.equal(view.metrics().acknowledged,9)
+  for(let i=0;i<8;i++)decoder.output()
+  assert.equal(view.metrics().painted,9)
+  assert.equal(released,9)
+  for(let i=10;i<=19;i++)delta(i)
+  await flush()
+  assert.equal(first.state,'closed')
+  assert.equal(submitted,17)
+  assert.equal(view.metrics().resyncs,1)
+  assert.equal(view.metrics().acknowledged,19)
+  assert.deepEqual(sent.slice(-3).map(x=>x.op),['ack','resync','ack'])
+
+  ws.onmessage({data:packet(20).buffer})
+  await flush()
+  decoder.output()
+  for(let i=21;i<=33;i++){
+    decoder.decodeQueueSize=0 // Driver accepts submissions but emits no more pictures.
+    delta(i)
+    await flush()
+  }
+  assert.equal(view.metrics().resyncs,2)
+  assert.equal(decoder.state,'closed')
+  assert.equal(view.metrics().acknowledged,33)
+  ws.onmessage({data:packet(34).buffer})
+  await flush()
+  decoder.output()
+  assert.equal(view.metrics().painted,11)
+  view.close()
+})
+
 test('a static screen refits once after a DPI change, preserving pixels and cancelling on close', async t => {
   const {win}=environment()
   const sent=[], timers=new Map(), resets=[]
@@ -973,6 +1045,7 @@ test('no decoded picture after hello closes the subscription and surfaces a boun
 test('diagnostics distinguish preflight, uncertain launch, missing frames and pairing steps',async()=>{
   const {message}=await controller('api')
   for(const [code,expected] of Object.entries({
+    owner_keyboard_required:/自定义输入框.*NaiWa 电脑键盘.*手机上输入/,screen_protected:/受保护/,
     display_tasks_unverified:/未启动/,app_launch_unconfirmed:/不会重发/,frame_timeout:/重新订阅/,
     touch_unavailable:/触控/,separate_connect_port_on_same_phone_required:/配对端口/,
     wireless_identity_changed:/停止重连/,pairing_expired:/新配对码/,unmapped_private_error:/检查手机/

@@ -145,6 +145,20 @@ class Access:
             receipt["resized_search"] = tuple(bounds)
         return receipt
 
+    def owner_insert(self, package: str, revision: int, uid: int, text: str) -> None:
+        """USB owner only. An empty payload checks the IME before a scrcpy write."""
+        self._edit.token = None
+        result = self._send(
+            "owner_insert", display=0, package=package, revision=revision, uid=uid, text=text
+        )
+        status = result.get("status")
+        if status == "unavailable":
+            raise PermissionError("owner_keyboard_required")
+        if status == "denied":
+            raise PermissionError("screen_protected")
+        if status != ("sent" if text else "ready"):
+            raise ConnectionError("edit_outcome_unknown")
+
     def wait_change(self, since: int, timeout: float) -> bool:
         if timeout <= 0:
             return False

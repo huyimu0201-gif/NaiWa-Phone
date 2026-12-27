@@ -17,10 +17,10 @@ from .engine import AndroidProvider, Endpoint, EngineError
 from .engine.adb import parse_devices
 from .pool import Surface
 
-APK_NAME = "NaiWa-Companion-0.3.0.apk"
+APK_NAME = "NaiWa-Companion-0.4.0.apk"
 MAX_APK = 4 * 1024 * 1024
 # Pin the exact release contents, independent of the owner's v2/v3 signing block.
-PAYLOAD_SHA256 = "2f2a81227ef22bbe274c9f226d7eac53db12533b55119bdb6cc16ff7752afa4f"
+PAYLOAD_SHA256 = "e067240cef6b75b6c04c894000c298100d8ec6cd4fdf32ae29a2bd1112a049d2"
 
 
 def _payload_digest(archive: ZipFile) -> str:

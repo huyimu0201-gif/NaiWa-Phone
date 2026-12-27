@@ -145,9 +145,11 @@ SCENES = {
     "desktop/scenes/guide-welcome.webp": "9a6b68401bf6b4d6fcc3d81e087da92ec0503922fa84ed130ed6c31723ee59b4",
     "desktop/scenes/studio.webp": "86bd26da89f1f9e81cbb5107e295ce713ca0aa7ed94cea8cb5b77dbb1c50ee65",
 }
-# The index may still hold the last reviewed README media during a refresh.
+# The index may still hold the last reviewed assets during a refresh.
 # The publication tree must match the current pins below.
-PREVIOUS_README_MEDIA = {
+PREVIOUS_REVIEWED = {
+    HELPER: "b41321746d8785da8b9777657907680bf3187a7e0a371fb38afbb9b0877ce048",
+    APK: "9c78d7533d43f99e23c8bb75b7a7bd38837eb1cb63bb13f68b0d311a5bff4d1b",
     "docs/media/hero.png": "c9e50ebdbe8e85814be97684b379afe77ea05037995111d715752ba8ba162ffc",
     "docs/media/mirroring.gif": "1825f05af1ee40bd91bd8f07b81cf4c07b0cd5f11240bcf686e2d358ac4313d6",
     "docs/media/handoff.gif": "032af8ecb5e875e6e4de4848f540fb0f66ba152874b97f9f448b12b03b5b4fea",
@@ -163,8 +165,8 @@ DIGESTS = {
     **desktop_icons.ORIGINAL,
     "LICENSE": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
     ART: "8fd27dee30f846795cb106d807aaf25eb220414daf0ac3df26293f6f9df6dbf9",
-    HELPER: "b41321746d8785da8b9777657907680bf3187a7e0a371fb38afbb9b0877ce048",
-    APK: "9c78d7533d43f99e23c8bb75b7a7bd38837eb1cb63bb13f68b0d311a5bff4d1b",
+    HELPER: "120b6e7874526230f044bd447d2a5675d894d95534fc137deea981e862614e68",
+    APK: "c14ef12ccbb4b505e0e365e22032114c8d9ce43e138218955395c28cd30acc88",
     "naiwa/data/studio-0.h264": "452588f25ce2cc18d7bca38f42b58b28abce06fcb32182b9e26f54274bb13d93",
     "naiwa/data/studio-0.h265": "95256c4b02616716f881b48c5fe7b952aa596950f2c76e9d0448ec3f0360862a",
     "naiwa/data/studio-1.h264": "000276fd97f05fa04f1329801c73537a6b7baea8e24a366e067f7c892754657d",
@@ -1004,7 +1006,7 @@ def check_git_index(files):
 def check_source(name: str, raw: bytes, identifiers=(), *, indexed=False):
     if name in DIGESTS:
         actual = sha(raw)
-        if actual != DIGESTS[name] and not (indexed and actual == PREVIOUS_README_MEDIA.get(name)):
+        if actual != DIGESTS[name] and not (indexed and actual == PREVIOUS_REVIEWED.get(name)):
             raise Failure("review_digest " + name)
     ext = PurePosixPath(name).suffix.lower()
     if name in desktop_icons.ORIGINAL or name in desktop_icons.LAYERS:

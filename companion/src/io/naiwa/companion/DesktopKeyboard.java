@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.naiwa.companion;
 
-import android.inputmethodservice.InputMethodService;
+import android.app.KeyguardManager;
 import android.graphics.Color;
+import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Display;
@@ -14,6 +16,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import io.naiwa.share.OwnerIme;
 import java.io.IOException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +27,35 @@ public final class DesktopKeyboard extends InputMethodService {
     private static volatile DesktopKeyboard visible;
     private View bar;
     private volatile long generation;
+
+    static long session() {
+        DesktopKeyboard ime = visible;
+        return ime == null ? 0 : ime.generation;
+    }
+
+    static int ownerInsert(long session, String pkg, String text) {
+        DesktopKeyboard ime = visible;
+        if (ime == null) return OwnerIme.UNAVAILABLE;
+        if (session == 0 || session != ime.generation || !OwnerIme.valid(pkg, text)) {
+            return OwnerIme.DENIED;
+        }
+        UsbInsert request = new UsbInsert();
+        try {
+            send(pkg, "insert", text, -1, () -> {
+                KeyguardManager lock = ime.getSystemService(KeyguardManager.class);
+                return visible == ime && ime.generation == session && lock != null
+                        && !lock.isKeyguardLocked() && !lock.isDeviceLocked()
+                        && ime.getSystemService(PowerManager.class).isInteractive();
+            }, request);
+            return text.isEmpty() ? OwnerIme.READY : OwnerIme.SENT;
+        } catch (Exception failed) {
+            return request.failure;
+        }
+    }
+
+    private static final class UsbInsert {
+        volatile int failure = OwnerIme.DENIED;
+    }
 
     @Override public View onCreateInputView() {
         Button button = new Button(this);
@@ -77,6 +109,11 @@ public final class DesktopKeyboard extends InputMethodService {
 
     static BooleanSupplier send(String pkg, String name, String text, int selectionEnd, BooleanSupplier valid)
             throws Exception {
+        return send(pkg, name, text, selectionEnd, valid, null);
+    }
+
+    private static BooleanSupplier send(String pkg, String name, String text, int selectionEnd,
+                                        BooleanSupplier valid, UsbInsert usbInsert) throws Exception {
         if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException();
         DesktopKeyboard ime = visible;
         if (ime == null) throw new IOException();
@@ -90,9 +127,17 @@ public final class DesktopKeyboard extends InputMethodService {
             }
             EditorInfo field = ime.getCurrentInputEditorInfo();
             InputConnection input = ime.getCurrentInputConnection();
+            if (usbInsert != null && (field == null || input == null)) {
+                usbInsert.failure = OwnerIme.UNAVAILABLE;
+                return false;
+            }
             if (field == null || input == null || !pkg.equals(field.packageName)
                     || field.inputType == InputType.TYPE_NULL || secret(field.inputType)
                     || !valid.getAsBoolean() || SystemClock.elapsedRealtime() > deadline) return false;
+            if (usbInsert != null) {
+                if (text.isEmpty()) return true; // ASCII preflight never writes.
+                usbInsert.failure = OwnerIme.UNKNOWN;
+            }
             if ("insert".equals(name)) return input.commitText(text, 1);
             int code;
             switch (name) {

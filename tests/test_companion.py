@@ -915,8 +915,10 @@ def test_companion_apk_has_search_resize_receipt_for_verified_text_only():
     access = (COMPANION / "src/io/naiwa/companion/SafeAccess.java").read_text(encoding="utf-8")
     assert access.count('put("resized_search",') == 1
     guard = access.index("if (state == TextEdit.Result.VERIFIED && !before.equals(after))")
-    assert guard < access.index("EditorCommit.resizedSearch(") < access.index(
-        'result.put("resized_search", box(after))'
+    assert (
+        guard
+        < access.index("EditorCommit.resizedSearch(")
+        < access.index('result.put("resized_search", box(after))')
     )
 
 
@@ -927,7 +929,12 @@ def test_companion_manifest_contains_only_user_controlled_entry_points():
     app = manifest.find("application")
     assert app.get(android + "allowBackup") == "false"
     assert app.get(android + "usesCleartextTraffic") == "false"
-    assert not app.findall("receiver") and not app.findall("provider")
+    assert not app.findall("receiver")
+    (bridge,) = app.findall("provider")
+    assert bridge.get(android + "name") == ".OwnerInput"
+    assert bridge.get(android + "authorities") == "io.naiwa.companion.usb"
+    assert bridge.get(android + "permission") == "android.permission.DUMP"
+    assert bridge.get(android + "grantUriPermissions") == "false"
     assert {node.get(android + "name") for node in manifest.findall("uses-permission")} == {
         "android.permission." + permission
         for permission in (

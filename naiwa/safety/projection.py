@@ -416,6 +416,21 @@ def _header(snapshot: dict, display: int, width: int, height: int, relaxed=False
     return logical, video, masks, tuple(titles)
 
 
+def check_owner_view(snapshot: dict, width: int, height: int) -> None:
+    """Check a custom input without inventing a node or authorizing an Agent scene."""
+    _header(snapshot, 0, width, height)
+    _require(not payment_screen(snapshot), "screen_protected")
+    _require(not snapshot.get("cached") and not snapshot.get("empty_virtual"))
+    _require(not any(sensitive(v) for v in snapshot.get("visual_markers", ())))
+    rows = snapshot["nodes"]
+    _require(sum(bool(n.get("focused")) for n in rows) <= 1, "editor_unverified")
+    _require(not any(n.get("editable") and n.get("focused") for n in rows), "editor_unverified")
+    if rows:
+        # Includes password inputType, split sensitive labels and masked nodes.
+        scene = project(snapshot, 0, width, height, lambda _: False, None, manual=True)
+        _require(not scene.protected, "screen_protected")
+
+
 def can_visual(
     snapshot: dict,
     display: int,

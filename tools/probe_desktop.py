@@ -805,6 +805,28 @@ async def exercise(host, page, out, quick, decoder):
         await complete(host, page, out, decoder)
 
 
+async def theme_roundtrip(page):
+    """Check the painted scroll layer. Computed styles alone missed stale pixels on Edge."""
+    from io import BytesIO
+
+    from PIL import Image, ImageColor
+
+    panel = page.locator(".tool-page")
+    await panel.evaluate("el => Promise.all(el.getAnimations().map(a => a.finished))")
+    bounds = await panel.bounding_box()
+    # Inside the left padding, clear of panel shadows, scrollbars and text.
+    clip = {"x": bounds["x"] + 5, "y": bounds["y"] + 24, "width": 2, "height": 2}
+    initial = await page.locator("html").get_attribute("data-theme")
+    other = "light" if initial == "graphite" else "graphite"
+    for theme in (other, initial):
+        await page.locator('.titlebar [aria-label^="切换至"]').click()
+        await page.locator(f'html[data-theme="{theme}"]').wait_for()
+        token = await panel.evaluate("el => getComputedStyle(el).getPropertyValue('--base').trim()")
+        with Image.open(BytesIO(await page.screenshot(clip=clip))) as image:
+            pixel = image.convert("RGB").getpixel((0, 0))
+        assert pixel == ImageColor.getrgb(token), (theme, token, pixel)
+
+
 async def complete(host, page, out, decoder):
     def button(text):
         return page.get_by_role("button", name=text, exact=True)
@@ -1047,6 +1069,7 @@ async def complete(host, page, out, decoder):
     (host.temp / "isolated.toml").write_bytes(original)
     await nav("MCP 配置").click()
     await page.locator("pre").filter(has_text="naiwa_phone").wait_for()
+    await theme_roundtrip(page)
     for client in ("Claude Code", "Claude Desktop", "DSH", "Cursor", "agy", "Codex"):
         await button(client).click()
         await page.locator("pre").filter(has_text="naiwa_phone").wait_for()

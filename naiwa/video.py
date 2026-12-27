@@ -17,6 +17,10 @@ _START = b"\x00\x00\x00\x01"
 _CODE = {"h264": 1, "h265": 2}
 _PARAMS = {"h264": (7, 8), "h265": (32, 33, 34)}
 _RANDOM_ACCESS = {"h264": (5,), "h265": (16, 17, 18, 19, 20, 21)}
+# At 60 fps, absorb ~100 ms of browser scheduling jitter and ~67 ms of
+# sender jitter. These are ceilings, not a target playback delay.
+_IN_FLIGHT = 6
+_PENDING = 4
 
 
 def _units(data: bytes, codec: str):
@@ -88,12 +92,12 @@ class Frame:
 
 
 class Subscription:
-    """One pending access unit plus at most two outstanding browser decode credits."""
+    """A bounded FIFO of contiguous access units with ordered browser credits."""
 
     def __init__(self, hub: VideoHub, notify: Callable[[], None]):
         self._hub = hub
         self._notify = notify
-        self._slot: Frame | None = None
+        self._pending: deque[Frame] = deque()
         self._sent: deque[tuple[int, int]] = deque()
         self._needs_key = True
         self._discontinuity = True
@@ -101,37 +105,43 @@ class Subscription:
         self.closed = False
 
     def _invalidate(self):
-        if self._slot is not None:
-            self.dropped += 1
-        self._slot = None
+        self.dropped += len(self._pending)
+        self._pending.clear()
         self._needs_key = self._discontinuity = True
 
     def _offer(self, frame: Frame):
-        if self._slot is not None:
-            # Skipping any dependent access unit invalidates the chain. A later
-            # IDR can always replace it, never an arbitrary delta picture.
-            self._invalidate()
         if self._needs_key and not frame.key:
             self.dropped += 1
-            if len(self._sent) < 2:
-                self._hub._request_locked()
             return
         self._needs_key = False
-        self._slot = frame
-        if len(self._sent) < 2:
+        self._pending.append(frame)
+        if len(self._pending) > _PENDING:
+            # The oldest picture must go. Keep the newest independently
+            # decodable suffix if one fits, never forward an orphaned delta.
+            skip = max((i for i, item in enumerate(self._pending) if item.key), default=0)
+            if not skip:
+                self._invalidate()
+                if len(self._sent) < _IN_FLIGHT:
+                    self._hub._request_locked()
+                return
+            self._discontinuity = True
+            for _ in range(skip):
+                self._pending.popleft()
+            self.dropped += skip
+            return
+        if len(self._pending) == 1 and len(self._sent) < _IN_FLIGHT:
             self._notify()
 
     def key_pending(self) -> bool:
-        """Scheduling hint only. Leave the slot replaceable until take()."""
+        """Scheduling hint only. Leave the queue replaceable until take()."""
         with self._hub._lock:
-            return self._slot is not None and self._slot.key and len(self._sent) < 2
+            return bool(self._pending) and self._pending[0].key and len(self._sent) < _IN_FLIGHT
 
     def take(self) -> tuple[Frame, bool] | None:
         with self._hub._lock:
-            if self.closed or self._slot is None or len(self._sent) == 2:
+            if self.closed or not self._pending or len(self._sent) >= _IN_FLIGHT:
                 return None
-            frame, reset = self._slot, self._discontinuity
-            self._slot = None
+            frame, reset = self._pending.popleft(), self._discontinuity
             self._discontinuity = False
             self._sent.append((frame.generation, frame.sequence))
             return frame, reset
@@ -149,7 +159,7 @@ class Subscription:
             self._sent.popleft()
             if self._hub._playback is not None:
                 self._hub._playback.notify()
-            if self._slot is not None:
+            if self._pending and len(self._sent) == _IN_FLIGHT - 1:
                 self._notify()
             elif self._needs_key:
                 self._hub._request_locked()
@@ -171,7 +181,7 @@ class Subscription:
                 if not any(client._needs_key for client in self._hub._clients):
                     self._hub._cancel_request_locked()
                 self.closed = True
-                self._slot = None
+                self._pending.clear()
                 self._sent.clear()
                 self._notify()
 
@@ -212,7 +222,7 @@ class VideoHub:
             if self._playback is None:
                 self._playback = threading.Condition(self._lock)
             while not self.closed:
-                ready = [c._needs_key for c in self._clients if c._slot is None and not c._sent]
+                ready = [c._needs_key for c in self._clients if not c._pending and not c._sent]
                 if ready:
                     return all(ready)
                 self._playback.wait()

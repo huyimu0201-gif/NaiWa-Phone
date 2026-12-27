@@ -70,11 +70,11 @@ Android 11 及以上还可把手机和电脑连到同一可信 Wi-Fi，在 Studi
 
 ### 可选的 Companion
 
-桌面端 0.4.0 继续兼容 Companion 0.3.0。要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
+USB 主屏上的自定义输入框若无法提供标准编辑节点，请安装 Companion 0.4.0 并切换到「NaiWa 电脑键盘」。此功能仅供机主手动输入。要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
 
-发布包附带维护者签名版时，连接 **USB 主屏**，结束占用该手机的 Agent 任务，再点「连接 → 一键安装 Companion」。若本机已有 `%LOCALAPPDATA%\NaiWa-Companion-0.3.0.apk`，Studio 会优先使用该文件。也可从发布页下载 `NaiWa-Companion-0.3.0.apk`，直接在 Android 上安装。
+发布包附带维护者签名版时，连接 **USB 主屏**，结束占用该手机的 Agent 任务，再点「连接 → 一键安装 Companion」。若本机已有 `%LOCALAPPDATA%\NaiWa-Companion-0.4.0.apk`，Studio 会优先使用该文件。也可从发布页下载 `NaiWa-Companion-0.4.0.apk`，直接在 Android 上安装。
 
-安装下载的 APK 前，按 [Companion 说明](docs/COMPANION.md) 核对文件摘要，再将签名证书的 SHA-256 与 `NaiWa-Companion-0.3.0.signer-sha256.txt` 及可信渠道取得的维护者指纹比对。原位升级须沿用原签名身份。未配置签名凭据的构建不含签名 APK。开发者可以用[本地自签工具](companion/sign.py)签署[未签名包](companion/build/NaiWa-Companion-unsigned.apk)，升级时保留同一签名身份。
+安装下载的 APK 前，按 [Companion 说明](docs/COMPANION.md) 核对文件摘要，再将签名证书的 SHA-256 与 `NaiWa-Companion-0.4.0.signer-sha256.txt` 及可信渠道取得的维护者指纹比对。原位升级须沿用原签名身份。未配置签名凭据的构建不含签名 APK。开发者可以用[本地自签工具](companion/sign.py)签署[未签名包](companion/build/NaiWa-Companion-unsigned.apk)，升级时保留同一签名身份。
 
 <details>
 <summary>独立应用窗口、文件传输与快捷键</summary>

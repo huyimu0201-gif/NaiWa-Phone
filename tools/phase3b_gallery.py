@@ -76,7 +76,9 @@ async def exercise(page, host, first_frame, dest):
         extra = {} if name == "stop" else {"device": "demo-1", "virtual": False}
         reply = await host.op("rehearse", scenario=name, **extra)
         assert "error" not in reply, reply
-        await page.evaluate("dispatchEvent(new CustomEvent('naiwa-peer',{detail:{device:'demo-1'}}))")
+        await page.evaluate(
+            "dispatchEvent(new CustomEvent('naiwa-peer',{detail:{device:'demo-1'}}))"
+        )
 
     await page.goto(ORIGIN + "/", wait_until="domcontentloaded")
     await state("connecting")
@@ -191,7 +193,9 @@ async def exercise(page, host, first_frame, dest):
         if name == "local":
             await button("PowerShell 预览").click()
             await page.get_by_label("目标客户端").select_option("cursor")
-            await page.locator(".route-snippet pre").get_by_text("config cursor --source").wait_for()
+            await (
+                page.locator(".route-snippet pre").get_by_text("config cursor --source").wait_for()
+            )
             await button("手动设置").click()
             await page.get_by_text("重启客户端，请它只调用 phone_list_devices").wait_for()
         if name == "cloud":
@@ -253,8 +257,11 @@ async def exercise(page, host, first_frame, dest):
     await state("idle")
     await page.emulate_media(reduced_motion="no-preference")
     await page.evaluate("dispatchEvent(new CustomEvent('naiwa-visibility',{detail:false}))")
-    await wait_js(page, """()=>firstVideo.width===1 && firstVideo.height===1 &&
-        !document.getAnimations().length && !document.querySelector('.guide-art,.pet-dock')""")
+    await wait_js(
+        page,
+        """()=>firstVideo.width===1 && firstVideo.height===1 &&
+        !document.getAnimations().length && !document.querySelector('.guide-art,.pet-dock')""",
+    )
     await page.evaluate("dispatchEvent(new CustomEvent('naiwa-visibility',{detail:true}))")
     await page.locator("main[data-playing=true]").wait_for()
     await page.keyboard.press("Alt+s")

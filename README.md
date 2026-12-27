@@ -70,11 +70,11 @@ These loops show real desktop captures from the offline demo with simulated phon
 
 ### Optional Companion
 
-Desktop 0.4.0 continues to use Companion 0.3.0. For encrypted mirroring on a trusted LAN, pair [NaiWa Companion](docs/COMPANION.md) with your computer. It supports the main display, an optional input method, accessibility controls and file grants. You approve each screen-sharing session on the phone.
+For custom USB inputs without an accessible editor, install Companion 0.4.0 and select **NaiWa 电脑键盘**. This option is limited to manual typing on the main display. For encrypted mirroring on a trusted LAN, pair [NaiWa Companion](docs/COMPANION.md) with your computer. It supports the main display, an optional input method, accessibility controls and file grants. You approve each screen-sharing session on the phone.
 
-When the release includes a maintainer-signed APK, open the **USB main display**, finish any agent tasks, then choose **连接 → 一键安装 Companion**. Studio prefers an existing `%LOCALAPPDATA%\NaiWa-Companion-0.3.0.apk` over the bundled copy. Alternatively, download `NaiWa-Companion-0.3.0.apk` from the release and install it directly on Android.
+When the release includes a maintainer-signed APK, open the **USB main display**, finish any agent tasks, then choose **连接 → 一键安装 Companion**. Studio prefers an existing `%LOCALAPPDATA%\NaiWa-Companion-0.4.0.apk` over the bundled copy. Alternatively, download `NaiWa-Companion-0.4.0.apk` from the release and install it directly on Android.
 
-Before installing a downloaded APK, verify its checksum and compare its signing certificate’s SHA-256 fingerprint against `NaiWa-Companion-0.3.0.signer-sha256.txt` and a trusted maintainer fingerprint. See the [Companion instructions](docs/COMPANION.md). An in-place upgrade needs the original signing identity. Builds without signing credentials omit the signed APK. Developers can [self-sign](companion/sign.py) the [unsigned build](companion/build/NaiWa-Companion-unsigned.apk) locally and keep using that identity for updates.
+Before installing a downloaded APK, verify its checksum and compare its signing certificate’s SHA-256 fingerprint against `NaiWa-Companion-0.4.0.signer-sha256.txt` and a trusted maintainer fingerprint. See the [Companion instructions](docs/COMPANION.md). An in-place upgrade needs the original signing identity. Builds without signing credentials omit the signed APK. Developers can [self-sign](companion/sign.py) the [unsigned build](companion/build/NaiWa-Companion-unsigned.apk) locally and keep using that identity for updates.
 
 <details>
 <summary>Independent app windows, file transfer and keyboard shortcuts</summary>

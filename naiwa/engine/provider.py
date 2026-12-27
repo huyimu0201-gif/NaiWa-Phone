@@ -15,6 +15,8 @@ from threading import Lock, local
 from typing import Callable
 
 from ..access import Access
+from ..safety.payment import payment_screen
+from ..safety.text import sensitive
 from .adb import SERVER_SHA256, Adb, Device, EngineError, artifact_digest
 from .apps import launcher_rows, scrcpy_rows
 from .checkup import checkup
@@ -373,6 +375,61 @@ class Endpoint:
             else:
                 raise ValueError("unsupported_operation")
             return {"dispatched": True, "input_route": route}
+
+    def owner_insert(self, snapshot: dict, text: str, live: Callable[[], bool]) -> dict:
+        """Separate local entry point. Never fall back after an attempted edit."""
+        with self._shared.write_lock:
+            self._ensure()
+            generation = getattr(self._seen, "generation", None)
+            self._seen.generation = None
+            self._seen.visual = None
+            device = self.stream.device
+            access = self._shared.access(create=False)
+            package = snapshot["package"]
+            if (
+                not callable(live)
+                or self.display != 0
+                or device.entry != self.record.entry
+                or device.entry.route != "usb"
+                or generation != self.stream.shape[2]
+                or self._seen.video != getattr(self.stream.sink, "generation", 0)
+                or not access
+                or not text
+                or not PACKAGE.fullmatch(package)
+            ):
+                raise PermissionError("screen_protected")
+            require_live(live)
+            # Resolve the peer on this same transport. Do not send text, tokens or
+            # user-supplied arguments to a shell, even for an opaque WebView.
+            metadata = device.shell(
+                "cmd package list packages -U io.naiwa.companion; "
+                "dumpsys window | grep 'mCurrentFocus='",
+                timeout=2,
+            )
+            uids = re.findall(r"(?m)^package:io\.naiwa\.companion uid:(\d+)$", metadata)
+            if len(uids) != 1:
+                raise PermissionError("owner_keyboard_required")
+            windows = re.findall(r"mCurrentFocus=Window\{\S+ u\d+ ([\w.]+)/([\w.$]+)\}", metadata)
+            if len(windows) != 1 or windows[0][0] != package:
+                raise PermissionError("screen_protected")
+            activity = windows[0][1]
+            if payment_screen({"activity": activity}) or sensitive(activity):
+                raise PermissionError("screen_protected")
+            # scrcpy's inject-text packet uses a 32-bit byte count, limited to
+            # 300 bytes. Keep larger and mixed-script commits atomic in the IME.
+            ascii_keys = text.isascii() and text.isprintable() and len(text) <= 300
+            revision = snapshot["revision"] & ((1 << _REVISION_BITS) - 1)
+            require_live(live)
+            try:
+                access.owner_insert(package, revision, int(uids[0]), "" if ascii_keys else text)
+            except (ConnectionError, EOFError):
+                self._shared.retire(access)
+                raise EngineError("edit_outcome_unknown") from None
+            if ascii_keys:
+                require_live(live)
+                payload = text.encode("ascii")
+                self.stream.send(b"\x01" + len(payload).to_bytes(4, "big") + payload, generation)
+            return {"dispatched": True, "input_route": "scrcpy" if ascii_keys else "owner_ime"}
 
     def manual_dispatch(self, op: str, args: dict) -> dict:
         """Local pane only. Bind one write to its live video, never to an OEM UI tree."""

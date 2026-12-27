@@ -1,6 +1,6 @@
 # NaiWa Phone v0.4.0 变更与验收报告
 
-Windows 本地候选包已生成，未对外发布。桌面端、Python 服务和 Windows 安装器同步至 0.4.0。手机端沿用 0.3.0，未修改 Android 源码或品牌原图。
+Windows 本地候选包已生成，未对外发布。桌面端、Python 服务、Windows 安装器和 Companion 均为 0.4.0。手机端版本号为 5，品牌原图未改动。
 
 ## 第一次使用与复用
 
@@ -19,6 +19,9 @@ NaiWa 本机模式零云端上传，第三方 Agent 和模型的数据流向取�
 
 | 范围 | 实现与回归测试 |
 | --- | --- |
+| USB 视频 | `naiwa/video.py`、`naiwa/http.py`、`desktop/src/video.ts`、`tests/test_video.py`、`tests/test_mcp.py`、`desktop/tests/desktop.test.mjs` |
+| 手动输入 | `naiwa/desktop.py`、`naiwa/safety/projection.py`、`naiwa/engine/provider.py`、`naiwa/access.py`、Android 临时助手和 Companion 键盘、`tests/test_owner_input.py` |
+| 离线主题 | `desktop/src/studio.css`、`tools/probe_desktop.py` |
 | D | `naiwa/playbooks.py`、`naiwa/studio_playbooks.py`、`naiwa/gateway.py`、`desktop/src/Playbooks.tsx`、`desktop/src-tauri/src/files/books.rs`、`tests/test_playbooks.py` |
 | A | `naiwa/studio_enroll.py`、`naiwa/companion/transport.py`、`desktop/src/CompanionWizard.tsx`、`desktop/src-tauri/src/files/enrollment.rs`、`tests/test_studio_enroll.py` |
 | B | `desktop/src/McpConnect.tsx`、`desktop/src-tauri/src/files/mcp.rs`、`files/mcp/format.rs` 和 `daemon/stdio.rs`（后两项相对 Rust 源码目录） |
@@ -28,16 +31,23 @@ NaiWa 本机模式零云端上传，第三方 Agent 和模型的数据流向取�
 
 | 实跑命令 | 最终结果 |
 | --- | --- |
-| `python -m pytest -q` | 1082 passed in 77.87s，0 跳过 |
+| `python -m pytest -q` | 1109 通过，0 失败，0 跳过 |
 | `npm.cmd --prefix desktop run typecheck` | 退出码 0 |
-| `npm.cmd --prefix desktop test` | 68 通过，0 失败，0 跳过 |
+| `npm.cmd --prefix desktop test` | 69 通过，0 失败，0 跳过 |
 | `npm.cmd --prefix desktop run build` | 退出码 0，生成应用脚本、样式和审计 Worker |
-| `cargo test`（在 `desktop/src-tauri`） | 65 passed，0 failed，0 ignored |
-| `python tools/audit_release.py` | 退出码 0，53 条桌面命令，0 协议冲突，517 个文件核验通过，安装器重建一致，2 个校验值匹配，未检出泄漏或许可冲突 |
-| `python companion/build.py --check`（额外） | 退出码 0，原 APK 733231 字节，图标像素校验通过 |
+| `cargo test`（在 `desktop/src-tauri`） | 67 通过，0 失败，0 忽略 |
+| `python tools/audit_release.py` | 退出码 0，53 条桌面命令，0 协议冲突，519 个文件核验通过，安装器重建一致，4 个校验值匹配，未检出泄漏或许可冲突 |
+| `python companion/build.py --check` | 未签名 APK 736311 字节，逐字节重建、v3 签名和图标像素校验通过。临时助手也通过重建比对 |
+| `python tools/smoke_windows.py` | 在独立临时目录解包，两个版本均通过冷启动与关闭测试 |
 
 首次全测遇到文档尚未写完、并行编译内存不足和本地旧版发布包混用。补齐文档、串行复测 Rust、分版保存产物后，上表门禁全部通过。npm 提示本机配置项 `store-dir` 未识别，未改全局配置。
 
-**补充验证**　Chromium 配合真实离线服务和模拟桌面桥跑通三例共 17 步，验证 F8 后无自动派发。使用回环 TLS 1.3 验证双向认证。七份临时配置完成真实 stdio 验证和逐字节回滚，未修改用户实际客户端配置。
+**前一轮补充验证**　Chromium 配合真实离线服务和模拟桌面桥跑通三例共 17 步，验证 F8 后无自动派发。使用回环 TLS 1.3 验证双向认证。七份临时配置完成真实 stdio 验证和逐字节回滚，未修改用户实际客户端配置。
 
-**尚未实测**　实体 Android 设备、厂商应用控件差异、系统原生文件选择器及第三方客户端实际加载。Windows 包未附签名 Companion APK。产物在 `dist/phase3c/release/`，含安装器、便携版与 `SHA256SUMS.txt`，原 0.3.0 产物保存在同级 `release-v0.3.0-backup/`。
+**USB 视频**　华为 EMUI 14.2 真机在系统设置页交替滚动。独立 WebView2 159 窗口运行桌面解码模块，均衡档、目标 60 fps，每组预热后采样约 7 秒。H.264 优先硬件的实绘帧率从 58.93 变为 57.85 fps，解码 P95 从 1.4 降至 1.2 ms，最长绘制间隔从 58.1 降至 42.9 ms。自然滚动的可用组合均无传输丢帧和解码重同步。H.265 强制软件解码不可用，硬件偏好下的冷启动峰值高于 H.264。保留 H.264 优先硬件。单次短样本未证明持续满帧。另用 60 fps 本地回放，在预热后注入五次 64 ms WebView2 主线程抖动，新增传输丢帧由 10 降为 0，画布重置由 5 降为 0。真机受控测试同样注入五次 64 ms 停顿。新版首次预热未取得画布，重新连接后复测成功。传输丢帧由 54 降为 0，画布重置由 8 降为 0，最长绘制间隔从 283.2 降至 79.4 ms。另做 30 秒自然滚动，实绘 57.80 fps，无丢帧、重同步或画布重置，有两次间隔超过 50 ms，最长 114.2 ms。没有重现周期性长冻结，仍有偶发短顿。
+
+**离线界面与 MCP**　Edge 159 离线演示中，MCP 配置页在切换前后对照实际像素，另覆盖剧本、指南、配对、审计与设置。保留省略默认服务名的六参数兼容逻辑，八参数仍须精确匹配名称。本机只读扫描仅 Cursor 显示 connected。Codex、Claude Code、Claude Desktop 和 Agy 的六参数命令均匹配，但新旧服务名并存，按原规则报告冲突。Dsh 无法无损解析，Muse Code 未检测到。未改写本机配置。
+
+**设备输入**　小程序搜索页的焦点与完整快照均为完整、非敏感、零节点，无法签发标准编辑令牌。仅在 USB 主屏手动插入时检查当前可见的 Companion 键盘。Agent 与剧本继续走原有授权路径。未在真机打开支付页。密码、支付和结果不明等拒绝路径由自动化测试覆盖。EMUI 拒绝本地套接字连接，改用受权限保护的 Android Binder 服务并同签名原位升级。使用最新版本的桌面手动输入命令，实际看到小程序搜索框显示“测试abc”，随后清空，未提交搜索，已恢复原输入法。未测试 Windows 实体按键到前端组合输入事件的全过程。
+
+产物在 `dist/phase3c/release/`，包含安装器、便携版、同签名 Companion、签名证书指纹和 `SHA256SUMS.txt`。原候选包保存在同级 `release-v0.4.0-before-rc/`。

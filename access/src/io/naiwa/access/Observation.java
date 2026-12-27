@@ -4,6 +4,9 @@ package io.naiwa.access;
 import android.app.UiAutomation;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.content.pm.ProviderInfo;
+import android.os.Binder;
+import android.os.IBinder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -12,6 +15,7 @@ import android.util.Base64;
 import android.util.SparseArray;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import io.naiwa.share.OwnerIme;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -28,6 +32,7 @@ final class Observation {
     private final Main events;
     private final UiAutomation ui;
     private Grant grant;
+    private OwnerGrant owner;
     private static final int MAX_NODES = 1500;
 
     Observation(Main events, UiAutomation ui) {
@@ -167,6 +172,7 @@ final class Observation {
         int windowId = -1;
         boolean semantic;
         boolean activeRoot;
+        boolean focusedWindow;
         final LinkedHashSet<String> markers = new LinkedHashSet<>();
         final Rect screen;
         String app = "";
@@ -347,6 +353,7 @@ final class Observation {
                 return;
             }
             windowId = selected.getId();
+            focusedWindow = selected.isFocused();
             AccessibilityNodeInfo root = selected.getRoot();
             if (root == null) {
                 complete = false;
@@ -432,6 +439,139 @@ final class Observation {
                 && tree.nodes.length() > 0 && tree.markers.size() <= 256;
     }
 
+    // The desktop checked the full snapshot against its payment and sensitive-screen
+    // policy. Bind the next operation to exactly that evidence, even for a WebView
+    // with no visible nodes. A focused window need not have a visible root node.
+    private static final class OwnerGrant {
+        final String pkg;
+        final int window;
+        final long revision;
+        final long until = SystemClock.elapsedRealtime() + 1500;
+        final byte[] proof;
+
+        static boolean eligible(Tree tree) {
+            return !tree.focusOnly && tree.display == 0 && tree.focusedWindow
+                    && tree.windowId >= 0 && tree.complete && !tree.empty && !tree.sensitive
+                    && tree.focus == null && !tree.app.isEmpty();
+        }
+
+        private static byte[] digest(Tree tree) throws Exception {
+            String evidence = new JSONArray().put(box(tree.screen)).put(tree.titles)
+                    .put(tree.nodes).put(tree.masks).toString();
+            return MessageDigest.getInstance("SHA-256").digest(evidence.getBytes(StandardCharsets.UTF_8));
+        }
+
+        OwnerGrant(Tree tree) throws Exception {
+            pkg = tree.app;
+            window = tree.windowId;
+            revision = tree.revision;
+            proof = digest(tree);
+        }
+
+        boolean matches(Tree tree) throws Exception {
+            return eligible(tree) && revision == tree.revision && window == tree.windowId
+                    && pkg.equals(tree.app) && MessageDigest.isEqual(proof, digest(tree));
+        }
+    }
+
+    void forgetOwner() { owner = null; }
+
+    // Same Binder API as Android's shell content client. Use the actual shell
+    // identity and keep the text in memory, never in a process argument or URI.
+    private static final class OwnerChannel implements AutoCloseable {
+        final IBinder token = new Binder();
+        final Class<?> manager = Class.forName("android.app.IActivityManager");
+        final Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+        Object provider;
+        boolean acquired;
+
+        OwnerChannel() throws Exception { }
+
+        boolean open(int uid) throws Exception {
+            Object holder = manager.getMethod("getContentProviderExternal",
+                    String.class, int.class, IBinder.class, String.class)
+                    .invoke(am, OwnerIme.AUTHORITY, 0, token, "NaiWa");
+            if (holder == null) return false;
+            acquired = true;
+            ProviderInfo info = (ProviderInfo) holder.getClass().getField("info").get(holder);
+            if (!"io.naiwa.companion".equals(info.packageName) || info.applicationInfo.uid != uid
+                    || !OwnerIme.AUTHORITY.equals(info.authority)) return false;
+            provider = holder.getClass().getField("provider").get(holder);
+            return provider != null;
+        }
+
+        Bundle call(String method, Bundle data) throws Exception {
+            Class<?> api = Class.forName("android.content.IContentProvider");
+            String shell = "com.android.shell";
+            if (Build.VERSION.SDK_INT >= 31) {
+                android.content.AttributionSource source =
+                        new android.content.AttributionSource.Builder(android.os.Process.myUid())
+                                .setPackageName(shell).build();
+                return (Bundle) api.getMethod("call", android.content.AttributionSource.class,
+                        String.class, String.class, String.class, Bundle.class)
+                        .invoke(provider, source, OwnerIme.AUTHORITY, method, null, data);
+            }
+            if (Build.VERSION.SDK_INT == 30) {
+                return (Bundle) api.getMethod("call", String.class, String.class, String.class,
+                        String.class, String.class, Bundle.class)
+                        .invoke(provider, shell, null, OwnerIme.AUTHORITY, method, null, data);
+            }
+            return (Bundle) api.getMethod("call", String.class, String.class,
+                    String.class, String.class, Bundle.class)
+                    .invoke(provider, shell, OwnerIme.AUTHORITY, method, null, data);
+        }
+
+        @Override public void close() {
+            if (!acquired) return;
+            try {
+                manager.getMethod("removeContentProviderExternal", String.class, IBinder.class)
+                        .invoke(am, OwnerIme.AUTHORITY, token);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    String ownerInsert(int display, JSONObject request) {
+        OwnerGrant token = owner;
+        owner = null;
+        boolean submitting = false;
+        try {
+            if (display != 0 || token == null || grant != null
+                    || token.revision != request.getLong("revision")
+                    || !token.pkg.equals(request.getString("package"))
+                    || events.version() != token.revision
+                    || SystemClock.elapsedRealtime() >= token.until) return "denied";
+            int uid = request.getInt("uid");
+            String text = request.getString("text");
+            if (uid % 100000 < 10000 || uid % 100000 > 19999
+                    || !OwnerIme.valid(token.pkg, text)) return "denied";
+            try (OwnerChannel channel = new OwnerChannel()) {
+                if (!channel.open(uid)) return "unavailable";
+                long session = channel.call("session", null).getLong("session");
+                if (session == 0) return "unavailable";
+                // The IME has pinned its input generation. Re-read before sending any text.
+                try (Tree current = capture(0)) {
+                    if (!token.matches(current)) return "denied";
+                }
+                if (events.version() != token.revision
+                        || SystemClock.elapsedRealtime() >= token.until) return "denied";
+                Bundle data = new Bundle();
+                data.putLong("session", session);
+                data.putString("package", token.pkg);
+                data.putString("text", text);
+                submitting = !text.isEmpty();
+                int reply = channel.call("insert", data).getInt("status", OwnerIme.UNKNOWN);
+                if (reply == OwnerIme.READY && text.isEmpty() && events.version() == token.revision
+                        && SystemClock.elapsedRealtime() < token.until) return "ready";
+                if (reply == OwnerIme.SENT && submitting) return "sent";
+                if (reply == OwnerIme.UNAVAILABLE) return "unavailable";
+                if (reply == OwnerIme.DENIED || !submitting) return "denied";
+                return "unknown";
+            }
+        } catch (Exception failed) {
+            return submitting ? "unknown" : "denied";
+        }
+    }
+
     void read(int display, boolean focusOnly, JSONObject response) throws Exception {
         grant = null;
         try (Tree tree = ObservationSample.observe(() -> capture(display, focusOnly))) {
@@ -454,6 +594,8 @@ final class Observation {
             if (safe && tree.focus != null) {
                 grant = new Grant(tree.focus, tree.revision, focusOnly);
                 response.put("editor", grant.ticket);
+            } else if (OwnerGrant.eligible(tree)) {
+                owner = new OwnerGrant(tree);
             }
         }
     }

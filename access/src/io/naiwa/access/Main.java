@@ -75,7 +75,9 @@ public final class Main {
             int display = request.optInt("display", -1);
             JSONObject result = new JSONObject().put("id", id).put("display", display);
             try {
-                switch (request.getString("op")) {
+                String op = request.getString("op");
+                if (!"owner_insert".equals(op)) reader.forgetOwner();
+                switch (op) {
                     case "observe":
                         reader.read(display, request.optBoolean("focus_only", false), result);
                         break;
@@ -87,6 +89,9 @@ public final class Main {
                         break;
                     case "edit":
                         reader.edit(display, request, result);
+                        break;
+                    case "owner_insert":
+                        result.put("status", reader.ownerInsert(display, request));
                         break;
                     default:
                         return;

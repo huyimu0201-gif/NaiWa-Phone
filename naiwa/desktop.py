@@ -17,6 +17,8 @@ from .gateway import Gateway, _error
 from .platforms import Extensions
 from .pool import Device, Surface
 from .safety import SafetyError
+from .safety.payment import payment_screen
+from .safety.projection import check_owner_view
 from .studio import (
     applications,
     calculator_tap,
@@ -672,6 +674,7 @@ class Desktop:
         if action in ("tap", "swipe"):
             self._validate_trigger(data, surface, endpoint)
         adb = isinstance(endpoint, Endpoint)
+        custom = False
         if (
             not adb
             or receipt is not None
@@ -685,10 +688,23 @@ class Desktop:
             # Other providers need a read to mint their own transport grant.
             if adb and action == "text":
                 snap = endpoint.focus_snapshot()
+                if snap.get("sensitive") is not False or payment_screen(snap):
+                    raise Fault("screen_protected")
                 if not any(n.get("editable") and n.get("focused") for n in snap.get("nodes", ())):
                     # A calculator may have keys instead of an editor. This
                     # second read precedes any write; never retry a commit.
+                    first = snap
                     snap = endpoint.snapshot()
+                    if snap.get("sensitive") is not False or payment_screen(snap):
+                        raise Fault("screen_protected")
+                    custom = (
+                        receipt is None
+                        and surface.target.route == "usb"
+                        and not surface.target.virtual
+                        and endpoint.display == 0
+                        and fields.get("mode") == "insert"
+                        and not any(n.get("editable") and n.get("focused") for n in snap["nodes"])
+                    )
             else:
                 snap = endpoint.snapshot()
             scene = self.gateway.policy.local_scene(
@@ -710,6 +726,14 @@ class Desktop:
                 point = companion_pad(snap, scene, action, fields)
             if point:
                 action, fields = "tap", point
+                custom = False
+            if custom:
+                if self.gateway.policy.is_blocked(snap.get("package")) or (
+                    first.get("package") and first["package"] != snap["package"]
+                ):
+                    raise Fault("screen_protected")
+                for view in (first, snap):
+                    check_owner_view(view, endpoint.width, endpoint.height)
             if secure:
                 check_companion_edit(snap, scene, action, fields)
             elif action == "text" and not adb:
@@ -719,8 +743,11 @@ class Desktop:
         fields["_live"] = live
         surface.device.revision += 1
         try:
-            dispatch = endpoint.manual_dispatch if adb else endpoint.dispatch
-            outcome = dispatch(action, fields)
+            if custom:
+                outcome = endpoint.owner_insert(snap, fields["text"], live)
+            else:
+                dispatch = endpoint.manual_dispatch if adb else endpoint.dispatch
+                outcome = dispatch(action, fields)
             if outcome.get("dispatched") is not True:
                 raise Fault("dispatch_outcome_unknown")
         except Exception as exc:
@@ -734,6 +761,8 @@ class Desktop:
                 # These exact preflight failures happen before sending any command.
                 raise Fault(str(exc)) from None
             if isinstance(exc, PermissionError):
+                if custom and str(exc) in ("owner_keyboard_required", "screen_protected"):
+                    raise Fault(str(exc)) from None
                 if action == "text" and str(exc) in (
                     "fresh_focus_required",
                     "unicode_input_unavailable",

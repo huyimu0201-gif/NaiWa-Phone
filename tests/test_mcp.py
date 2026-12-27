@@ -353,9 +353,13 @@ def test_desktop_only_websocket_single_use_ticket_and_ack(codec):
                 await ws.send_json({"op": "stats"})
                 stats = await ws.receive_json(timeout=2)
                 assert stats["lag_ms"] >= 0 and stats["client_dropped"] == 0
-                p.opened[0].change()
-                next_packet = await ws.receive_bytes(timeout=2)
-                assert VIDEO_HEADER.unpack_from(next_packet)[5] == seq + 1
+                # Publish a burst before yielding to the event loop. One
+                # coalesced wake must drain it without an intervening ACK.
+                for _ in range(4):
+                    p.opened[0].change()
+                for n in range(1, 5):
+                    next_packet = await ws.receive_bytes(timeout=2)
+                    assert VIDEO_HEADER.unpack_from(next_packet)[5] == seq + n
                 await ws.send_json({"op": "ack", "generation": generation, "sequence": seq})
                 assert (await ws.receive(timeout=2)).type == aiohttp.WSMsgType.CLOSE
             async with http.ws_connect(url) as second:

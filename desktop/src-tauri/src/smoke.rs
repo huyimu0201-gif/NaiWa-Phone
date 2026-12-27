@@ -541,7 +541,10 @@ fn ui(window: &WebviewWindow) {
     window
         .eval("document.querySelector('.guide-skip').click()")
         .unwrap();
-    wait_for(window, "!document.querySelector('.guide-dialog,.guide-art')");
+    wait_for(
+        window,
+        "!document.querySelector('.guide-dialog,.guide-art')",
+    );
     window
         .eval("document.querySelector('.demos .demo-controls button').click()")
         .unwrap();

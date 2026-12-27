@@ -130,6 +130,79 @@ def reset_clock(monkeypatch):
 
 
 @pytest.mark.parametrize("codec", NAL)
+def test_burst_and_delayed_ack_keep_contiguous_chain(reset_clock, codec):
+    hub = VideoHub()
+    hub.configure(codec, 320, 640)
+    cfg, key, delta = parts(codec)
+    wakeups, requests = [], []
+    hub.set_reset(lambda: requests.append(True))
+    viewer = hub.subscribe(lambda: wakeups.append(True))
+    hub.publish(cfg + key, 1, key=True, config=False)
+    for n in range(2, 5):
+        hub.publish(delta, n, key=False, config=False)
+    assert len(wakeups) == 1 and viewer.key_pending()
+    for n in range(1, 7):
+        if n > 4:
+            hub.publish(delta, n, key=False, config=False)
+        frame, reset = viewer.take()
+        assert frame.sequence == n and reset == (n == 1)
+    wakeups.clear()
+    for n in range(7, 11):
+        hub.publish(delta, n, key=False, config=False)
+    assert not viewer.take() and not wakeups
+    assert not viewer.ack(1, 2) and not viewer.take()
+    for n in range(1, 7):
+        assert viewer.ack(1, n)
+    assert len(wakeups) == 1
+    for n in range(7, 11):
+        frame, reset = viewer.take()
+        assert frame.sequence == n and not reset and viewer.ack(1, n)
+    assert not viewer.take() and not viewer.dropped and not requests
+    hub.close()
+
+
+def test_overflow_recovers_from_latest_buffered_key_without_encoder_reset(reset_clock):
+    hub = VideoHub()
+    hub.configure("h264", 320, 640)
+    cfg, key, delta = parts("h264")
+    requests = []
+    hub.set_reset(lambda: requests.append(True))
+    viewer = hub.subscribe()
+    hub.publish(cfg + key, 1, key=True, config=False)
+    assert viewer.take() and viewer.ack(1, 1)
+    for n, packet in enumerate((delta, key, delta, key, delta), 2):
+        hub.publish(packet, n, key=packet == key, config=False)
+    assert viewer.key_pending() and viewer.dropped == 3
+    frame, reset = viewer.take()
+    assert frame.sequence == 5 and frame.key and reset
+    frame, reset = viewer.take()
+    assert frame.sequence == 6 and not frame.key and not reset
+    assert not viewer.take() and not requests
+    hub.close()
+
+
+def test_exhausted_credits_defer_recovery_until_viewer_returns(reset_clock):
+    hub = VideoHub()
+    hub.configure("h264", 320, 640)
+    cfg, key, delta = parts("h264")
+    requests = []
+    hub.set_reset(lambda: requests.append(True))
+    viewer = hub.subscribe()
+    for n in range(1, 15):
+        hub.publish(cfg + key if n == 1 else delta, n, key=n == 1, config=False)
+        if n <= 6:
+            assert viewer.take()
+    assert not requests and viewer.dropped == 8
+    assert viewer.ack(1, 1) and requests == [True] and not viewer.take()
+    hub.publish(delta, 15, key=False, config=False)
+    assert not viewer.take() and viewer.dropped == 9
+    hub.publish(key, 16, key=True, config=False)
+    frame, reset = viewer.take()
+    assert frame.sequence == 16 and frame.key and reset and not viewer.ack(1, 16)
+    hub.close()
+
+
+@pytest.mark.parametrize("codec", NAL)
 def test_static_screen_late_subscriber_gets_one_deferred_keyframe(reset_clock, codec):
     clock, calls = reset_clock, []
     hub = VideoHub()

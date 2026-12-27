@@ -391,15 +391,17 @@ class Server:
                 while not socket.closed and not sub.closed:
                     await wake.wait()
                     wake.clear()
-                    if sub.key_pending():
-                        # Let ready HTTP replies leave before a large key frame.
-                        # Rotation may replace the slot here. Do not take a
-                        # decode credit or hold stale pixels across the yield.
-                        await asyncio.sleep(0)
-                        if socket.closed:
-                            return
-                    item = sub.take()
-                    if item:
+                    # Wakeups coalesce. Drain until empty or out of ACK credits.
+                    while not socket.closed:
+                        if sub.key_pending():
+                            # Yield before taking a large key frame: rotation
+                            # may invalidate the queue while HTTP replies run.
+                            await asyncio.sleep(0)
+                            if socket.closed:
+                                return
+                        item = sub.take()
+                        if not item:
+                            break
                         frame, reset = item
                         async with asyncio.timeout(1):
                             await socket.send_bytes(frame.binary(reset))
