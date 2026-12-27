@@ -34,7 +34,7 @@ def resources(tmp_path_factory):
 
 
 @pytest.mark.parametrize("density,side", SIZES)
-def test_no_crop_no_stretch_and_transparent_safe_area(resources, density, side):
+def test_launcher_and_foreground_fill_their_canvases(resources, density, side):
     directory = resources / ("mipmap-" + density)
     with (
         Image.open(build.LOGO) as source,
@@ -43,20 +43,13 @@ def test_no_crop_no_stretch_and_transparent_safe_area(resources, density, side):
     ):
         assert tile.size == (side, side) and tile.mode == "RGBA"
         assert tile.tobytes() == source.resize(tile.size, Image.Resampling.LANCZOS).tobytes()
-        extent = side * 9 // 4
+        extent = side * 108 // 48
         assert layer.size == (extent, extent) and layer.mode == "RGBA"
-        start = (extent - side) // 2
-        bounds = start, start, start + side, start + side
-        assert layer.getbbox() == bounds
-        assert layer.crop(bounds).tobytes() == tile.tobytes()
-        # Even a circular 66 dp safe area contains the entire nontransparent shape.
-        radius = extent * 33 / 108
-        center = extent / 2
-        alpha = layer.getchannel("A")
-        for y in range(start, start + side):
-            for x in range(start, start + side):
-                if alpha.getpixel((x, y)):
-                    assert (x + 0.5 - center) ** 2 + (y + 0.5 - center) ** 2 <= radius**2
+        assert layer.tobytes() == source.resize(layer.size, Image.Resampling.LANCZOS).tobytes()
+        # The centered 72 dp launcher crop must hide the adaptive background.
+        inset = extent * 18 // 108
+        visible = layer.getchannel("A").crop((inset, inset, extent - inset, extent - inset))
+        assert visible.getextrema() == (255, 255)
 
 
 def test_verify_packaged_icons_rejects_swapped_density_or_missing_foreground(resources):

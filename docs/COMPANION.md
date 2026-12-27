@@ -50,7 +50,7 @@ python companion/sign.py --self-test --apksig $env:APKSIG_JAR
 python -m pytest -q -W error tests/test_companion_icon.py tests/test_companion_sign.py tests/test_companion.py tests/test_studio_companion.py tests/test_studio_install.py tests/test_engine_folders.py tests/test_access_java.py
 ```
 
-- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.3.0 未签名包为 370729 字节，SHA-256 为 `12f8f89322e4ba81da6ebd5d7e55faa1341fd4447888ea3cc766e1e8c8d672f2`。
+- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.3.0 未签名包为 725859 字节，SHA-256 为 `4d7946d9a055f659cafbac49c1ba2c5e7578f7b898248cdb3aefaadba8b79add`。
 - `build.py --apksig` 仅对临时副本验证 v3 签名能力，临时签名身份通过内存管道传递，验证后清理临时目录。发布版使用维护者签名，开发者也可自行签名。不要上传个人自签 APK、配对资料或签名材料。
 - 包名 `io.naiwa.companion`，最低 API 29，目标 API 35。Android 14 以上的整屏请求使用公开 API，在旧平台类库上通过运行时查找调用。实机编码能力、整屏回调、各系统设置入口和厂商兼容性仍需设备验证。编译通过不代表 Android 10–17 全部已实测。
 

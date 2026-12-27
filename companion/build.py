@@ -50,7 +50,7 @@ def digest(path: Path) -> str:
 
 
 def launcher_images():
-    """Package the owner's complete square raster at 48 dp, centered in a 108 dp layer."""
+    """Scale the square logo to fill the legacy icon and adaptive foreground canvases."""
     with Image.open(LOGO, formats=["PNG"]) as source:
         if source.mode != "RGBA" or source.width != source.height or source.width < 192:
             raise ValueError("expected a square transparent phone logo")
@@ -58,10 +58,7 @@ def launcher_images():
             tile = source.resize((side, side), Image.Resampling.LANCZOS)
             yield density, "ic_launcher", tile
             extent = side * 108 // 48
-            margin = (extent - side) // 2
-            layer = Image.new("RGBA", (extent, extent))
-            # Preserve the original alpha. Applying an alpha mask here would blend twice.
-            layer.paste(tile, (margin, margin))
+            layer = source.resize((extent, extent), Image.Resampling.LANCZOS)
             yield density, "ic_launcher_foreground", layer
 
 
@@ -75,7 +72,7 @@ def prepare_resources(folder: Path) -> Path:
 
 
 def verify_icons(apk: ZipFile) -> None:
-    """Check all packaged pixels, including the full transparent border and alpha channel."""
+    """Check all packaged pixels, including the source alpha channel."""
     if ADAPTIVE_ICON not in apk.namelist():
         raise ValueError("adaptive launcher missing")
     for density, name, image in launcher_images():
