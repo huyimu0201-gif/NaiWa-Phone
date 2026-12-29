@@ -18,6 +18,10 @@ struct Pending {
 pub struct Confirmation(Mutex<Option<Pending>>);
 
 impl Confirmation {
+    pub fn cancel(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
     fn begin(&self) -> HostResult<(String, mpsc::Receiver<bool>)> {
         let mut slot = self.0.lock().map_err(|_| "client_busy")?;
         if slot.is_some() {
@@ -55,10 +59,13 @@ pub fn ask(window: &WebviewWindow, title: &str, detail: &str, action: &str) -> H
     }
     let (id, receiver) = host.confirmation.begin()?;
     let data = json!({"id":id,"title":title,"detail":detail,"action":action});
-    let shown = window.eval(format!(
-        "window.dispatchEvent(new CustomEvent('naiwa-confirm',{{detail:{data}}}))"
-    ));
-    let accepted = shown.is_ok() && receiver.recv_timeout(Duration::from_secs(60)) == Ok(true);
+    let shown = host.trusted(window).is_ok()
+        && window
+            .eval(format!(
+                "window.dispatchEvent(new CustomEvent('naiwa-confirm',{{detail:{data}}}))"
+            ))
+            .is_ok();
+    let accepted = shown && receiver.recv_timeout(Duration::from_secs(60)) == Ok(true);
     // Expiration or a torn-down renderer cannot authorize a future operation.
     let _ = host.confirmation.answer(&id, false);
     let _ = window.eval(format!(
@@ -77,6 +84,15 @@ pub fn ask(window: &WebviewWindow, title: &str, detail: &str, action: &str) -> H
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_quit_releases_a_waiting_confirmation_without_approval() {
+        let prompts = Confirmation::default();
+        let (id, rx) = prompts.begin().unwrap();
+        prompts.cancel();
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        assert!(prompts.answer(&id, true).is_err());
+    }
 
     #[test]
     fn receipt_cannot_be_reused_or_answer_a_different_prompt() {

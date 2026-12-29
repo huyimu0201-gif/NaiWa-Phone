@@ -48,7 +48,7 @@ const companion:Note={title:'用好 Companion',tips:[
 ]}
 const control:Note={title:'随时把手机接回来',tips:[
   {point:'handoff',heading:'接管当前设备',key:'F8',body:'前台按 F8 立即冻结新派发并作废旧租约。已发出的动作可能完成。协作时首次点画面只接管，点「继续」交还。'},
-  {point:'policy',heading:'极速直通与严格模式',body:'默认极速直通，Agent 自动执行，支付页黑屏并禁止操作。要逐次核对高风险请求，在偏好设置打开「严格模式」。'},
+  {point:'policy',heading:'默认审批与严格模式',body:'受保护页面由你确认一次后执行。密码与支付 PIN 始终禁止。打开「严格模式」可逐次复核更多操作。'},
   {point:'audit',heading:'回看刚才做了什么',body:'在审计回放选择任务，逐步查看动作与决定，也能导出复盘 GIF。回放不会操作手机。'},
 ]}
 

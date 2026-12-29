@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 
@@ -118,6 +119,9 @@ class Server:
         self._runner = None
         self._task = None
         self._sockets: set[web.WebSocketResponse] = set()
+        # The default executor can be full of blocked reads or approval
+        # waiters. Only authenticated, explicit takeover requests use this one.
+        self._revocations = ThreadPoolExecutor(max_workers=2, thread_name_prefix="naiwa-f8")
         self.port = 0
 
     @property
@@ -331,9 +335,14 @@ class Server:
         try:
             data = await self._body(request)
             cancel = threading.Event()
-            worker = asyncio.create_task(
-                asyncio.to_thread(self.desktop.command, data, cancel=cancel)
-            )
+            if data.get("op") == "takeover":
+                worker = asyncio.get_running_loop().run_in_executor(
+                    self._revocations, lambda: self.desktop.command(data, cancel=cancel)
+                )
+            else:
+                worker = asyncio.create_task(
+                    asyncio.to_thread(self.desktop.command, data, cancel=cancel)
+                )
             try:
                 value = await asyncio.shield(worker)
                 if data.get("op") == "status":
@@ -472,3 +481,4 @@ class Server:
         if self._runner:
             await self._runner.cleanup()
             self._runner = None
+        self._revocations.shutdown(wait=False, cancel_futures=True)

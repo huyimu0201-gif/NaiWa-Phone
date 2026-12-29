@@ -29,16 +29,22 @@ const task=(client,phase='working',virtual=true)=>({task:client+phase,client,pha
 test('each supported client gets a distinct local portrait and phase badge',()=>{
   const {Pet,Family}=fixture()
   const family=render(Family)
-  const species={codex:'dragon',claude:'clawd',dsh:'whale',agy:'cat',cursor:'fox',muse:'rabbit'}
-  for(const [client,kind] of Object.entries(species)){
+  const species={
+    codex:['dragon','./pet-codex.webp'],
+    claude:['clawd','./pet-claude.webp'],
+    dsh:['whale','./pet-dsh.webp'],
+    agy:['cat','./pet-agy.webp'],
+    cursor:['fox','./pet-gemini.webp'],
+    muse:['rabbit','./pet-agent.webp'],
+  }
+  for(const [client,[kind,sprite]] of Object.entries(species)){
     assert.ok(family.includes('data-species="'+kind+'"'))
     for(const phase of ['working','approval_pending','denied','handoff','done','error']){
       const html=render(Pet,{client,phase})
       assert.ok(html.includes('naiwa '+kind+' pose-'+phase))
       assert.match(html,/class="pet-signal"/)
       assert.doesNotMatch(html,/pet-guest/)
-      if(kind==='fox'||kind==='rabbit')assert.match(html,/<svg class="pet-portrait"/)
-      else assert.ok(html.includes('src="./'+kind+'.png"'))
+      assert.ok(html.includes('src="'+sprite+'"'))
     }
   }
   assert.match(render(Pet,{client:'agent'}),/pet-guest/)

@@ -73,7 +73,7 @@ def test_parallel_bridges_preserve_each_role_and_lease_through_takeover(tmp_path
                     await admin(http, address, token, op="takeover", device="demo-1")
                     paused = await admin(http, address, token, op="status")
                     assert all(a["phase"] == "handoff" for a in paused["agents"])
-                    await admin(http, address, token, op="resume", device="demo-1")
+                    await admin(http, address, token, op="resume", **paused["handoff_controls"][0])
                     await sessions[0].handle(tool(3, "phone_close"))
                     rows = (await admin(http, address, token, op="status"))["agents"]
                     assert rows[0]["phase"] == "done" and rows[1]["phase"] == "working"
@@ -181,7 +181,7 @@ def test_takeover_does_not_relabel_unrelated_block_or_survive_resume():
         with pytest.raises(Fault, match="stale_session"):
             other.call("phone_key", {"name": "home", "session": "wrong"})
         other.call("phone_close")
-        desk.command({"op": "resume", "device": "demo-1"})
+        desk.command({"op": "resume", **desk.status()["handoff_controls"][0]})
         new_page = client.call("phone_step")
         assert new_page["session"] != page["session"]
         client.call("phone_close")

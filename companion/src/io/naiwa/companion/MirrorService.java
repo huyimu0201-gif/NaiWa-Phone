@@ -218,7 +218,6 @@ public final class MirrorService extends Service {
             if (running != this || stoppedMessage != null) { endpoint.close(); return; }
             main.post(() -> {
                 if (running == this && stoppedMessage == null) update((control ? "允许本次操控" : "只读投屏")
-                        + "  ·  " + lan.address.getHostAddress() + "  ·  " + CompanionServer.PORT
                         + "\n请在电脑连接主屏。此页受保护，切到普通应用后才能看到画面。");
             });
             endpoint.serve();
@@ -285,11 +284,19 @@ public final class MirrorService extends Service {
         return running == this && stoppedMessage == null && !getSystemService(KeyguardManager.class).isDeviceLocked();
     }
 
-    boolean canControl() {
-        if (!usable() || selectingFile || !SafeAccess.ready()) return false;
+    String endpoint() {
+        if (server == null || stoppedMessage != null || lan == null) return "";
+        return lan.address.getHostAddress() + ":" + CompanionServer.PORT;
+    }
+
+    // Manual input needs an opted-in, live full-display projection, never a readable tree.
+    boolean ownerControl() {
+        if (!usable() || !control || !SafeAccess.ready()) return false;
         DisplayMetrics display = physical();
         return scope.permits(display.widthPixels, display.heightPixels);
     }
+
+    boolean canControl() { return !selectingFile && ownerControl(); }
 
     @Override public void onDestroy() {
         if (running == this) running = null;

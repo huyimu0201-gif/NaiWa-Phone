@@ -15,7 +15,8 @@ from pathlib import Path
 from .audit import Journal
 from .contract import CATALOG, Fault, action_of, validated
 from .demo import DemoProvider
-from .engine.input import LaunchConflict, LaunchUnverified
+from .engine.input import InputGuardRejected, LaunchConflict, LaunchUnverified
+from .engine.provider import Endpoint
 from .lease import Lease, View
 from .playbooks import Trace
 from .pool import LocalReview, Pool
@@ -413,7 +414,8 @@ class Client:
         if not lease or not session.isascii() or not secrets.compare_digest(lease.session, session):
             raise Fault("stale_session")
         device = lease.surface.target.device
-        if self.gateway.pool.transfer(device, True, epoch=lease.epoch, owner=self.owner):
+        changed, _ = self.gateway.pool.transfer(device, True, epoch=lease.epoch, owner=self.owner)
+        if changed:
             self.gateway.local_transfer(device, True, initiator=self.audit.task)
         return {"human": True, "resume": "local_only"}
 
@@ -571,7 +573,10 @@ class Client:
             current.stamp != before.stamp
             or current.scene.protected
             or current.scene.fingerprint != before.scene.fingerprint
-            or lease.policy.classify(current.scene, op, args, strict=lease.strict()) != risk
+            or lease.policy.classify(
+                current.scene, op, args, strict=lease.strict(), history=lease.surface.device.history
+            )
+            != risk
         ):
             raise Fault("target_changed")
         return current
@@ -581,14 +586,27 @@ class Client:
         state = surface.device
         with state.io:
             before = lease.inspect()
-            if before.scene.reason == "payment":
+            if before.scene.reason in ("payment", "password"):
                 lease.latest = None
                 lease.refs.clear()
-                raise Fault("payment_blocked")
+                raise Fault(
+                    "payment_blocked" if before.scene.reason == "payment" else "screen_protected"
+                )
             lease.evidence(before)
             if op == "click":
                 args = lease.target(args, before)
-            risk = lease.policy.classify(before.scene, op, args, strict=lease.strict())
+            endpoint = surface.require()
+            if (
+                op in ("click", "tap", "swipe", "key")
+                and isinstance(endpoint, Endpoint)
+                and not endpoint.can_guard_input(before.scene, op, args)
+            ):
+                lease.latest = None
+                lease.refs.clear()
+                raise Fault("screen_protected")
+            risk = lease.policy.classify(
+                before.scene, op, args, strict=lease.strict(), history=lease.surface.device.history
+            )
             self._risk = risk or "none"
             review = (
                 (self.local_playbook and risk)
@@ -617,7 +635,7 @@ class Client:
                     raise
                 self._review.failure = None
                 self._review.ready.set()
-                data, elapsed = self._dispatch(lease, current, op, args)
+                data, elapsed = self._dispatch(lease, current, op, args, reviewed=True)
         response = lease.feedback(current, op, args, data, mode, wait_ms, self.live)
         # Capture only stable, projected identifiers. Never persist a screen label,
         # typed value, review ticket or pixel coordinate in a reusable task.
@@ -652,7 +670,7 @@ class Client:
         response["dispatch_ms"] = round(elapsed, 2)
         return response
 
-    def _dispatch(self, lease: Lease, current: View, op: str, args: dict):
+    def _dispatch(self, lease: Lease, current: View, op: str, args: dict, *, reviewed=False):
         """Consume the current thread's proof while still holding the device I/O lock."""
         surface = lease.surface
         state = surface.device
@@ -661,7 +679,13 @@ class Client:
         if self.audit.failed:
             raise Fault("audit_unavailable")
         if op == "text" and lease.strict():
-            state.history.reserve(args["text"], args["mode"])
+            try:
+                state.history.reserve(args["text"], args["mode"])
+            except SafetyError as exc:
+                # Revalidation covered the exact text and editor. Retain the
+                # existing prefix, never the approved value or an approval flag.
+                if not reviewed or exc.code != "unsafe_text":
+                    raise
         operation = "tap" if op == "click" else op
         safe_args = {
             k: v
@@ -682,6 +706,13 @@ class Client:
         )
         try:
             data = surface.require().dispatch(operation, safe_args)
+        except InputGuardRejected:
+            # Only raised before KEY or DOWN. A revoked gesture after DOWN
+            # keeps the uncertain outcome, even if CANCEL succeeded.
+            self._sent = False
+            if reviewed:
+                self._decision = "revoked"
+            raise Fault("screen_protected") from None
         except (LaunchConflict, LaunchUnverified) as exc:
             # Only the Android launch preflight can prove nothing was sent.
             # Keep ambiguous transport errors behind the no-replay boundary.

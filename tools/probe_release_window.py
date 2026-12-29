@@ -217,6 +217,14 @@ def still_owned(user, hwnd, host):
     return pid.value == host.pid and host.is_running()
 
 
+def quit_isolated(user, hwnd, host):
+    """Use the same Quit path as the tray, only on an owned isolated test HWND."""
+    register = function(user, "RegisterWindowMessageW", w.UINT, w.LPCWSTR)
+    post = function(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    message = register("io.naiwa.phone.desktop.IsolatedQuit")
+    return bool(message and still_owned(user, hwnd, host) and post(hwnd, message, 0, 0))
+
+
 class ProcessTreeChanged(RuntimeError):
     """An auxiliary WebView2 process started or exited within the sample."""
 
@@ -459,9 +467,8 @@ def probe(profile, measure, seconds=0, settle=0, verify_frames=False):
         for owned in [host] if host else owned_hosts(launcher, exe):
             current = window if window else main_window(user, owned.pid)
             if current and still_owned(user, current[0], owned):
-                post = function(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
-                if not post(current[0], 0x10, 0, 0):
-                    raise RuntimeError("WM_CLOSE failed")
+                if not quit_isolated(user, current[0], owned):
+                    raise RuntimeError("Isolated Quit failed")
         result = launcher.wait(timeout=25)
         _, alive = psutil.wait_procs(children, timeout=6)
     retained = any(Path(profile).glob("naiwa-webview-*"))
@@ -477,7 +484,7 @@ def probe(profile, measure, seconds=0, settle=0, verify_frames=False):
             f"Incomplete shutdown: exit={result} host={host.is_running()} daemon={demo.is_running()}"
             f" runtime={runtime.exists()} children={len(alive)} profile={retained}"
         )
-    print("WM_CLOSE: launcher exit 0, desktop exited, daemon exited, temporary runtime removed")
+    print("Quit: launcher exit 0, desktop exited, daemon exited, temporary runtime removed")
 
 
 if __name__ == "__main__":

@@ -96,6 +96,7 @@ class Scene:
     nodes: tuple[dict, ...] = ()
     masks: tuple[Box, ...] = ()
     _editor: Editor | None = field(default=None, compare=False)
+    _guard: str | None = None
     _risks: tuple[str | None, ...] = ()
     _search: frozenset[int] = frozenset()
     _exact: frozenset[int] = frozenset()

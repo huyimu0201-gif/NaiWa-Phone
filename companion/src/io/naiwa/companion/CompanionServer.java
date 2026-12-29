@@ -78,8 +78,8 @@ final class CompanionServer implements AutoCloseable {
                             .put("brand", android.os.Build.MANUFACTURER)
                             .put("api", android.os.Build.VERSION.SDK_INT)
                             .put("encoder", Capture.available())
-                            .put("keyboard", owner.canControl() && DesktopKeyboard.available())
-                            .put("access", owner.canControl()).toString());
+                            .put("keyboard", owner.ownerControl() && DesktopKeyboard.available())
+                            .put("access", owner.ownerControl()).toString());
                     break;
                 case "open":
                     if (!available.tryAcquire()) { Wire.write(out, answer(1).put("ok", false).toString()); break; }
@@ -183,6 +183,10 @@ final class CompanionServer implements AutoCloseable {
                         case "packages": reply.put("packages", SafeAccess.packages(
                                 owner, body.getString("query"))); break;
                         case "applications": reply.put("apps", SafeAccess.applications(owner)); break;
+                        case "manual":
+                            if (!token.equals(body.opt("lease"))) throw new IOException();
+                            access.manual(owner, body, reply, this::valid);
+                            break;
                         case "act": access.act(owner, body, reply, this::valid); break;
                         case "idr": capture.reset(); break;
                         case "ping": break;

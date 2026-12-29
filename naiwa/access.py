@@ -83,6 +83,26 @@ class Access:
     def snapshot(self, display: int, *, focus_only: bool = False) -> dict:
         self._edit.token = None
         result = self._send("observe", display=display, focus_only=focus_only)
+        snap = self._snapshot(result, display)
+        token = result.get("editor")
+        if (
+            isinstance(token, str)
+            and snap.get("complete") is True
+            and snap.get("sensitive") is False
+        ):
+            self._edit.token = (display, token)
+        return snap
+
+    def input_guard(self, display: int, *, needs_focus: bool, **point: int) -> dict:
+        """Read-only device check. A guard cannot grant an edit or an IME fallback."""
+        self._edit.token = None
+        result = self._send("input_guard", display=display, needs_focus=needs_focus, **point)
+        if result.get("verified") is not True or "editor" in result:
+            raise PermissionError("access_unverified")
+        return self._snapshot(result, display)
+
+    @staticmethod
+    def _snapshot(result: dict, display: int) -> dict:
         snap = result.get("snapshot")
         if (
             not isinstance(snap, dict)
@@ -93,13 +113,6 @@ class Access:
             or len(snap["nodes"]) > 1500
         ):
             raise PermissionError("access_unverified")
-        token = result.get("editor")
-        if (
-            isinstance(token, str)
-            and snap.get("complete") is True
-            and snap.get("sensitive") is False
-        ):
-            self._edit.token = (display, token)
         return snap
 
     def visual_frame(self, display: int, revision: int, window: int, package: str) -> bytes:
@@ -115,7 +128,7 @@ class Access:
         except (ValueError, TypeError, KeyError):
             raise PermissionError("visual_unverified") from None
 
-    def text(self, display: int, text: str, mode: str = "insert") -> dict:
+    def text(self, display: int, text: str, mode: str = "insert", *, owner: bool = False) -> dict:
         ticket = getattr(self._edit, "token", None)
         self._edit.token = None
         if not ticket or ticket[0] != display:
@@ -127,7 +140,26 @@ class Access:
             or bool(text) == (mode == "clear")
         ):
             raise ValueError("invalid_edit")
-        result = self._send("edit", display=display, editor=ticket[1], text=text, mode=mode)
+        manual = owner and mode == "insert"
+        result = self._send(
+            "edit",
+            display=display,
+            editor=ticket[1],
+            text=text,
+            mode=mode,
+            **({"owner": True} if manual else {}),
+        )
+        # A rejected performAction or a lost reply is *not* proof of no write.
+        if (
+            manual
+            and display == 0
+            and result.get("dispatched") is False
+            and "verified" not in result
+            and result.get("status") == "missing_set_text"
+            and ticket[1]
+            and result.get("fallback") == ticket[1]
+        ):
+            return {"dispatched": False, "fallback": ticket[1]}
         if result.get("dispatched") is not True:
             raise PermissionError("edit_not_accepted")
         receipt = {
@@ -145,18 +177,21 @@ class Access:
             receipt["resized_search"] = tuple(bounds)
         return receipt
 
-    def owner_insert(self, package: str, revision: int, uid: int, text: str) -> None:
-        """USB owner only. An empty payload checks the IME before a scrcpy write."""
+    def owner_insert(self, uid: int, text: str, *, fallback: str | None = None) -> None:
+        """USB owner only. A missing or ambiguous receipt never permits replay."""
         self._edit.token = None
         result = self._send(
-            "owner_insert", display=0, package=package, revision=revision, uid=uid, text=text
+            "owner_insert",
+            display=0,
+            uid=uid,
+            text=text,
+            **({"fallback": fallback} if fallback is not None else {}),
         )
-        status = result.get("status")
-        if status == "unavailable":
+        if result.get("status") == "changed":
+            raise PermissionError("target_changed")
+        if result.get("status") in ("unavailable", "denied"):
             raise PermissionError("owner_keyboard_required")
-        if status == "denied":
-            raise PermissionError("screen_protected")
-        if status != ("sent" if text else "ready"):
+        if result.get("status") != "sent":
             raise ConnectionError("edit_outcome_unknown")
 
     def wait_change(self, since: int, timeout: float) -> bool:

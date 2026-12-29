@@ -113,14 +113,14 @@ fn exchange(mut input: impl Write, mut output: impl Read) -> Option<()> {
 }
 
 fn run(mut command: Command) -> bool {
-    let Ok(mut process) = command
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+        .stderr(Stdio::null());
+    let Ok(mut task) = Process::spawn(&mut command) else {
         return false;
     };
+    let process = &mut task.child;
     let input = process.stdin.take().expect("piped stdin");
     let output = process.stdout.take().expect("piped stdout");
     let (send, receive) = mpsc::sync_channel(1);

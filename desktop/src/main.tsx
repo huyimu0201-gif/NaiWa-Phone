@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {useEffect} from 'react'
 import {Grips,Handset} from './Handset'
 import {Approval} from './Review'
-import {Inspector,Sidebar,Titlebar,WorkspaceFooter,WorkspaceHeader,StudioTools} from './Studio'
+import {Inspector,Sidebar,StageIdleHeatmap,Titlebar,WorkspaceFooter,WorkspaceHeader,StudioTools} from './Studio'
 import {Guide} from './Guide'
 import {Tools} from './Tools'
 import {showTutorial,start,useDesk} from './desk'
@@ -27,9 +27,12 @@ function App(){
     style={studio?layoutStyle(layout):undefined} data-rail={layout.rail} data-page={d.page}
     data-engine={d.host.demo?'demo':'local'} data-live={d.live} data-playing={d.presented}>
     {studio&&<><Titlebar layout={layout} theme={theme}/><Sidebar layout={layout}/><Grips/></>}
-    <div className="stage" hidden={!overview}>
+    <div className="stage" hidden={!overview} data-idle={studio&&!d.pane&&!d.presented?'true':undefined}>
       {studio&&<WorkspaceHeader/>}
-      <Handset/>
+      <div className="stage-body">
+        <Handset/>
+        {studio&&<StageIdleHeatmap/>}
+      </div>
       {studio&&<><StudioTools/><WorkspaceFooter/></>}
     </div>
     {studio&&(overview?<Inspector layout={layout}/>:<Tools/>)}

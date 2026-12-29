@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {ReactNode} from 'react'
-import {agents,call,defaults,direct,display,label,localTime,message,operable,phases,profiles,routes,same,screenKey,targetOf} from './api'
+import {agents,call,defaults,describeQuality,direct,display,label,localTime,message,operable,phases,planReconnect,profiles,routes,same,screenKey,targetOf,verifyReconnect} from './api'
 import * as m from 'motion/react-m'
 import {transitionFor} from './motion'
 import {Segments,useStill} from './transition'
 import {useAppearance} from './workspace'
 import {Files} from './Files'
-import type {Application,Options,Pane,Route,Scenario} from './api'
+import type {Application,Options,Pane,ReconnectPlan,Route,Scenario} from './api'
 import {Action,AppMark,Icon} from './art'
 import {Family} from './Pets'
+import {ThemeGrid} from './ThemePicker'
 import type {Glyph} from './art'
-import {agentName,connect,context,discover,get,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,sheet,toast,transfer,useDesk,viewMain,warn,windowOp,wirelessReview} from './desk'
+import {agentName,clearRecovery,connect,context,discover,get,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,resume,resumeKey,sheet,toast,transfer,useDesk,viewMain,warn,windowOp,wirelessReview} from './desk'
 import type {Sheet,StopReview} from './desk'
 
 export function Switch({on,change,children,disabled}:{on:boolean;change:()=>void;children:ReactNode;disabled?:boolean}){
@@ -35,7 +36,7 @@ export function DemoControls(){
       onClick={()=>rehearse(action)}><Icon name={icon} size={15}/>{text}</button>)}
   </div>{noRequest&&<p>演示审批请先打开 Notes 或 Reader。</p>}</>
 }
-type ConnectionReview={kind:'close';pane:Pane}|{kind:'change';pane:Pane;options:Options}|{kind:'stop';target:StopReview}
+type ConnectionReview={kind:'close';pane:Pane;epoch?:number;owners:number;stream?:string}|{kind:'change';plan:ReconnectPlan}|{kind:'stop';target:StopReview}
 
 export function Settings(){
   const d=useDesk()
@@ -93,16 +94,20 @@ export function Settings(){
   const destination=picked?.device||(!device?eligible[0]?.device:'')||''
   const mainOnly=route==='secure'||(picked??eligible[0])?.route==='secure'
   const old=d.snapshot.panes.find(p=>p.device===destination&&p.virtual===opts.virtual)
-  const current=d.snapshot.surfaces.find(x=>same(x,old))
-  const changing=current&&(current.profile!==opts.profile||current.codec!==opts.codec||current.fps!==opts.fps)
   const options={device:destination,...opts,route}
-  // A confirmation names the original pane, never the current selection after
-  // a discovery refresh, a reconnect or a switch to another display.
+  // A confirmation names the original pane, epoch and holder count, never the
+  // current selection after a refresh, reconnect, or switch to another display.
   function matches(review:ConnectionReview){
     const live=get()
+    if(review.kind==='change')return same(review.plan.pane,options)&&verifyReconnect(live.snapshot,review.plan)
     const target=review.kind==='stop'?review.target:review.pane
-    const pane=review.kind==='change'?live.snapshot.panes.find(p=>same(p,options)):live.pane
-    return !!pane&&pane.pane===target.pane&&same(pane,target)
+    const pane=live.pane
+    if(!pane||pane.pane!==target.pane||!same(pane,target))return false
+    if(review.kind==='close'){
+      const surf=live.snapshot.surfaces.find(x=>same(x,pane))
+      if(surf&&(surf.epoch!==review.epoch||(surf.owners??1)!==review.owners||surf.video?.stream!==review.stream))return false
+    }
+    return true
   }
   const stale=!!confirm&&!matches(confirm)
   useLayoutEffect(()=>{
@@ -110,7 +115,9 @@ export function Settings(){
     if(confirm)reviewBox.current?.scrollIntoView({block:'nearest',behavior:'instant'})
   },[confirm,stale])
   function apply(){
-    if(old&&changing)return ask({kind:'change',pane:old,options})
+    const decision=planReconnect(d.snapshot,options)
+    if(decision.kind==='blocked'){ask(undefined);warn(Error(decision.reason));return}
+    if(decision.kind==='confirm')return ask({kind:'change',plan:decision.plan})
     ask(undefined)
     void connect(options)
   }
@@ -123,18 +130,21 @@ export function Settings(){
   }
   function dialog(where:'close'|'change'){
     if(confirm?.kind!==where||stale)return null
-    const review=confirm,{pane}=review
+    const review=confirm
+    const pane=review.kind==='change'?review.plan.pane:review.pane
+    const destroysVirtual=review.kind==='change'?review.plan.destroysVirtual:pane.virtual
     return <div className="confirm" role="alert" ref={reviewBox}><p>{pane.device} · {display(pane.virtual)}<br/>
-      {where==='close'?'只断开本窗口的镜像。':'更换画质需要断开并重新连接此屏幕。'}
+      {review.kind==='change'&&<>{describeQuality(review.plan.previous)} → {describeQuality(review.plan.options)}<br/></>}
+      {where==='close'?'只断开本窗口的镜像。':'更换画质或帧率需要断开并重新连接此屏幕。'}
       {where==='close'&&wireless&&'不会请求停止无线，配对保留。'}
-      {pane.virtual&&'独立屏应用可能退出，请先保存进度。'}</p>
+      {destroysVirtual&&'独立屏应用可能退出，请先保存进度。'}</p>
       <div className="row"><button className="soft" onClick={()=>ask(undefined)}>取消</button>
       <button className="primary" disabled={d.busy||searching} onClick={e=>{
         if(!e.isTrusted)return
         ask(undefined)
         if(!matches(review))return warn(Error('target_changed'))
         if(review.kind==='close')void release(review.pane)
-        else void connect(review.options)
+        else void connect(review.plan.options,review.plan)
       }}>确认{where==='close'?'断开':'重连'}</button></div></div>
   }
   return <div className="settings-form">
@@ -168,9 +178,30 @@ export function Settings(){
       <button className="primary wide" disabled={!destination||d.busy||searching||(opts.virtual&&mainOnly)}
         onClick={apply}>{d.busy?'连接中…':old?'应用连接设置':'连接'+display(opts.virtual)}</button>
       {dialog('change')}
+      {d.reconnectRecovery&&d.reconnectRecovery.device===destination&&<div className="confirm" role="alert" data-testid="drawer-reconnect-recovery">
+        <p>{d.reconnectRecovery.device} · {display(d.reconnectRecovery.virtual)} 重连失败<br/>
+          {d.reconnectRecovery.reason}{d.reconnectRecovery.destroyedVirtual?'（原独立屏已关闭）':''}<br/>
+          原配置：{describeQuality(d.reconnectRecovery.previous)}</p>
+        <div className="row">
+          <button type="button" className="primary" disabled={d.busy} onClick={()=>{
+            const prev=d.reconnectRecovery!.previous
+            clearRecovery?.()
+            void connect(prev)
+          }}>按原配置重连</button>
+          {d.reconnectRecovery.virtual&&<button type="button" className="soft" disabled={d.busy} onClick={()=>{
+            const prev=d.reconnectRecovery!.previous
+            clearRecovery?.()
+            void connect({...prev,virtual:false})
+          }}>查看主屏</button>}
+        </div>
+      </div>}
       <div className={wireless?'row wireless-actions':'row'}>
         <button className="soft" onClick={()=>navigate('pair')}>{!wireless&&<Icon name="qr" size={15}/>}无线配对</button>
-        <button className="soft" disabled={!d.pane||d.busy||searching} onClick={()=>d.pane&&ask({kind:'close',pane:d.pane})}>{wireless?'断开镜像':'断开当前镜像'}</button>
+        <button className="soft" disabled={!d.pane||d.busy||searching} onClick={()=>{
+          if(!d.pane)return
+          const surf=d.snapshot.surfaces.find(x=>same(x,d.pane))
+          ask({kind:'close',pane:d.pane,epoch:surf?.epoch,owners:surf?.owners??1,stream:surf?.video?.stream})
+        }}>{wireless?'断开镜像':'断开当前镜像'}</button>
         {wireless&&<button className="soft" disabled={d.busy||!s?.online} onClick={reviewStop}
           title={d.page==='overview'?'停止当前无线':'返回当前镜像核对并停止无线'}>停止无线</button>}
       </div>
@@ -203,16 +234,15 @@ export function Settings(){
         try{
           const reply=await call('approval_mode',{mode})
           refresh()
-          toast(reply.approval_mode==='strict'?'已开启严格审批':'已恢复自动执行，支付页禁止操作')
+          toast(reply.approval_mode==='strict'?'已开启严格审批':'已恢复默认审批，敏感操作仍需确认')
         }catch(e){warn(e)}finally{saveMode(false)}
       }}>严格模式</Switch>
-      <p>{d.snapshot.approval_mode==='strict'?'发送、删除等操作需在 30 秒内逐次确认。':'极速直通 · 默认自动执行，无需逐次审批。'}
-        识别到支付页后对 Agent 黑屏并阻止操作。前台按 F8 立即冻结新派发并作废旧租约。</p>
+      <p>{d.snapshot.approval_mode==='strict'?'长按、编辑键和目标不明确的操作也需要逐次确认。':'发送、删除、支付等敏感操作及跨应用组件需要逐次确认。'}
+        密码和支付 PIN 对 Agent 始终隐藏且禁止操作。前台按 F8 立即冻结新派发并作废旧租约。</p>
     </section>
     <section>
       <h3>外观</h3>
-      <Choices label="主题" values={[['light','浅色'],['graphite','曜石深色'],['system','跟随系统']]}
-        value={theme.mode} change={theme.choose}/>
+      <ThemeGrid theme={theme} compact/>
       <Switch on={d.reduce} change={()=>preference('reduce')}>减少动画</Switch>
     </section>
     <section>
@@ -236,7 +266,7 @@ export function Settings(){
       {!!disabled?.length&&<p>已禁用工具 · {disabled.join('、')}</p>}
     </section>
     <section>
-      <button className="soft wide" onClick={()=>windowOp('close')}><Icon name="power" size={15}/>退出 NaiWa Phone</button>
+      <button className="soft wide" onClick={()=>windowOp('close')}><Icon name="power" size={15}/>隐藏到系统托盘</button>
     </section>
   </div>
 }
@@ -322,8 +352,8 @@ export function ResumeUnit({device}:{device:string}){
   const name=agentName(d.snapshot,device)
   const action=name?'恢复 '+device:'结束接管 '+device
   const next=name?name+' 将重新观察本设备':'恢复空闲直控'
-  return <button className="soft wide resume-unit" disabled={d.busy} aria-label={action} title={action+' · '+next}
-    onClick={()=>transfer(device,false)}>
+  return <button key={resumeKey(device,d.snapshot)} className="soft wide resume-unit" disabled={d.busy} aria-label={action} title={action+' · '+next}
+    onClick={e=>{if(e.isTrusted)void resume(device,d.snapshot)}}>
     <Icon name="play" size={14}/><span>{action}<small>{next}</small></span>
   </button>
 }
@@ -380,7 +410,9 @@ export function Drawer(){
   return <m.div className={'drawer-shade'+(!d.sheet?' leaving':'')} onClick={e=>{if(e.target===e.currentTarget)sheet('')}}
     initial={still?false:{opacity:0}} animate={{opacity:d.sheet?1:0}} transition={transitionFor(still)}
     onAnimationComplete={()=>{if(!d.sheet)remember('')}}>
-    <m.div className={'drawer drawer-'+shown} role="dialog" aria-label="设备抽屉" layout={still?false:'position'} layoutDependency={shown}
+    <m.div className={'drawer drawer-'+shown} role="dialog" aria-label="设备抽屉"
+      data-testid="phone-drawer" data-sheet={shown}
+      layout={still?false:'position'} layoutDependency={shown}
       initial={still?false:{transform:'translateY(56px)'}}
       animate={{transform:d.sheet?'translateY(0px)':'translateY(56px)'}}
       transition={transitionFor(still)}>
@@ -398,11 +430,11 @@ export function Drawer(){
         drag.current=undefined
       }}><i/></div>
       <div className="row drawer-head">
-        <AppMark size={26}/><b>NaiWa Phone</b>
-        <Action name="keyboard" hint="快捷键" onClick={()=>sheet('keys')} size={16}/>
-        <Action name="close" hint="收起抽屉" onClick={()=>sheet('')} size={16}/>
+        <AppMark size={20}/><b>NaiWa Phone</b>
+        <Action name="keyboard" hint="快捷键" onClick={()=>sheet('keys')} size={15}/>
+        <Action name="close" hint="收起抽屉" onClick={()=>sheet('')} size={15}/>
       </div>
-      <Segments as="nav" aria-label="设备工具">{tabs.map(([key,title,icon])=><button key={key} aria-pressed={key===shown} onClick={()=>sheet(key)}><Icon name={icon} size={14}/>{title}</button>)}</Segments>
+      <Segments as="nav" aria-label="设备工具">{tabs.map(([key,title,icon])=><button key={key} aria-pressed={key===shown} onClick={()=>sheet(key)}><Icon name={icon} size={13}/>{title}</button>)}</Segments>
       </div>
       <m.div className="drawer-content scroll" key={shown} initial={still?false:{opacity:0,transform:'translateY(5px)'}}
         animate={{opacity:1,transform:'translateY(0px)'}} transition={transitionFor(still)}>

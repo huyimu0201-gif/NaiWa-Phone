@@ -115,16 +115,22 @@ def sensitive(value: str) -> bool:
     return key in _ABBREVIATIONS or bool(_SECRET_PATTERN.search(key))
 
 
-def guard_text(text: str) -> None:
-    """Validate exact outbound text, without logging, truncating or normalizing it."""
+def validate_text(text: str) -> None:
+    """Structural limits apply even to a locally reviewed non-credential edit."""
     if (
         type(text) is not str
         or not text
         or len(text) > 16_000
         or _UNSAFE_CHAR.search(text)
         or len(text.encode("utf-8")) > 16_000
-        or sensitive(text)
     ):
+        raise SafetyError("unsafe_text")
+
+
+def guard_text(text: str) -> None:
+    """Validate exact outbound text, without logging, truncating or normalizing it."""
+    validate_text(text)
+    if sensitive(text):
         raise SafetyError("unsafe_text")
 
 
@@ -180,6 +186,11 @@ class InputHistory:
         with self._lock:
             self._prefix = ""
             self._digits = 0
+
+    def check(self, text: str) -> None:
+        """Preview a possible split code before prompting, without consuming it."""
+        with self._lock:
+            continuation(text, self._prefix, self._digits)
 
     def reserve(self, text: str, mode: str = "insert") -> None:
         """Call before dispatch. A failed or unconfirmed write must not undo protection."""

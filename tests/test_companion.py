@@ -323,8 +323,14 @@ class Phone(socketserver.ThreadingTCPServer):
             elif op == "wait":
                 assert 1 <= data["ms"] <= 150
                 _reply(sock, seq, revision=6)
-            elif op == "act":
-                assert self.proof and data["proof"] == self.proof
+            elif op in ("manual", "act"):
+                if op == "manual":
+                    assert data["lease"] == self.lease and "proof" not in data
+                    if self.access is not True:
+                        _reply(sock, seq, ok=False)
+                        continue
+                else:
+                    assert self.proof and data["proof"] == self.proof
                 self.proof = ""
                 if self.problem == "lost-ack":
                     return
@@ -356,10 +362,14 @@ class Phone(socketserver.ThreadingTCPServer):
                 self.sync_requested.set()
                 _reply(sock, seq)
             elif op == "put":
-                _reply(sock, seq, ready=self.grant)
-                if not self.grant:
+                # Once the client receives a denial it may grant its next put.
+                # This request must only consume the grant advertised in its reply.
+                ready = self.grant
+                if ready:
+                    self.grant = False
+                _reply(sock, seq, ready=ready)
+                if not ready:
                     return
-                self.grant = False
                 self.sent = _read(sock, data["size"])
                 assert hashlib.sha256(self.sent).hexdigest() == data["sha256"]
                 _reply(sock, seq, saved=True, sha256=data["sha256"])

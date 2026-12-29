@@ -13,6 +13,7 @@ import {Playbooks,SavePlaybook} from './Playbooks'
 import {CompanionWizard} from './CompanionWizard'
 import {McpConnect} from './McpConnect'
 import {ConfigLocation} from './GuideRoutes'
+import {ActivityHeatmap} from './ActivityHeatmap'
 import * as m from 'motion/react-m'
 import {useStill} from './transition'
 import {transitionFor} from './motion'
@@ -403,6 +404,7 @@ export function Audit(){
   },[pos,playing,steps.length,d.visible,raw])
   useEffect(()=>{if(playing)document.querySelector('.timeline .selected')?.scrollIntoView({block:'nearest'})},[playing,pos])
   return <Page title="审计回放" note="按步骤回看本机任务。记录仅包含动作摘要与决定，不保存屏幕或输入内容。">
+    <ActivityHeatmap tasks={d.snapshot.tasks} variant="audit"/>
     <div className="tool-split audit">
       <div className="panel task-list">
         <h3>任务记录 <span>{tasks.length}</span></h3>

@@ -80,8 +80,8 @@ Desktop sources and separately resolved dependencies
   Microsoft Edge WebView2 is a separately supplied Windows runtime.
   This source tree and Python wheel do not distribute an installer or WebView.
 
-Windows x64 distribution, version 0.4.0
-  naiwa-phone-desktop.exe and NaiWa-Phone-0.4.0-setup.exe are NaiWa Phone
+Windows x64 distribution, version 0.5.0
+  naiwa-phone-desktop.exe and NaiWa-Phone-0.5.0-setup.exe are NaiWa Phone
   components under Apache-2.0. The installer embeds the portable archive.
   The Windows build contains the official scrcpy server v5.2 and only the
   AOSP adb.exe, AdbWinApi.dll and AdbWinUsbApi.dll from Platform Tools

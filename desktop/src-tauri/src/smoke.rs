@@ -36,6 +36,12 @@ pub fn verify_shutdown(window: &WebviewWindow) {
 // Count faults without collecting page text, video tickets or any console arguments.
 pub const OBSERVE: &str = r#"
     window.nativeTestFaults = {error:0, promise:0, console:0, csp:0};
+    window.nativeFrames = {requested:0, callbacks:0};
+    const scheduleFrame = requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = fn => {
+        nativeFrames.requested++;
+        return scheduleFrame(t => { nativeFrames.callbacks++; fn(t); });
+    };
     addEventListener("error", () => nativeTestFaults.error++);
     addEventListener("unhandledrejection", () => nativeTestFaults.promise++);
     addEventListener("securitypolicyviolation", () => nativeTestFaults.csp++);
@@ -330,11 +336,17 @@ fn independent_review(window: &WebviewWindow) {
     );
     child.minimize().unwrap();
     verify_memory_state(&child, true);
+    window.close().unwrap();
+    verify_memory_state(window, true);
+    assert!(!window.is_visible().unwrap());
     post(serde_json::json!({"op":"rehearse","scenario":"review","device":"demo-1","virtual":true}));
+    eventually(|| window.is_visible().unwrap());
+    verify_memory_state(window, false);
     wait_for(
         window,
-        "document.querySelector('.review-actions .primary')?.textContent==='前往独立窗口'",
+        "document.querySelector('.approval-island-bar') && document.querySelector('.review-actions .primary')?.textContent==='前往独立窗口'",
     );
+    println!("WebView2 pending approval woke tray window without granting authority");
     // These direct bridge requests are confined to the synthetic test windows.
     // There is no extra approval entry point in a production build.
     window
@@ -430,6 +442,24 @@ fn ui(window: &WebviewWindow) {
     const FITS:&str = "document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight";
     wait_for(window, PLAYING);
     wait_for(window, FITS);
+    window
+        .eval("window.__TAURI_INTERNALS__.invoke('desktop',{request:{op:'window',action:'close'}})")
+        .unwrap();
+    verify_memory_state(window, true);
+    assert!(!window.is_visible().unwrap());
+    assert!(window
+        .state::<Arc<Host>>()
+        .daemon
+        .post(&serde_json::json!({"op":"status"}))
+        .is_ok());
+    let idle = read(window, "window.nativeFrames");
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(read(window, "window.nativeFrames"), idle);
+    tray::activate(handle, tray::OPEN).unwrap();
+    wait_for(window, PLAYING);
+    verify_memory_state(window, false);
+    assert!(window.is_visible().unwrap());
+    println!("WebView2 close-to-tray=true daemon-live=true hidden-idle-rAF=0 tray-restore=true");
     assert_eq!(read(window, "location.origin"), "https://tauri.localhost");
     assert_eq!(read(window, "isSecureContext"), true);
     assert_eq!(
@@ -561,10 +591,10 @@ fn ui(window: &WebviewWindow) {
         window,
         "[...document.querySelectorAll('.pet .naiwa')].map(e=>e.dataset.species).join(',')",
     );
-    assert_eq!(species, "dragon,clawd,whale,cat");
+    assert_eq!(species, "dragon,clawd,whale,cat,fox,rabbit");
     let animated = read(
         window,
-        "document.querySelector('.pet-row').getAnimations({subtree:true}).length",
+        "document.querySelector('.studio-pet-perch').getAnimations({subtree:true}).length",
     );
     let reduced = read(
         window,
@@ -658,7 +688,7 @@ fn ui(window: &WebviewWindow) {
     wait_for(window, FITS);
     println!("WebView2 agent-lanes=4 audit-frame-loaded=true sandbox-permissions=0");
     window
-        .eval("document.querySelectorAll('.sidebar nav button')[3].click()")
+        .eval("document.querySelector('.sidebar nav [data-guide=config]').click()")
         .unwrap();
     wait_for(
         window,
@@ -701,7 +731,7 @@ fn ui(window: &WebviewWindow) {
         idle_visible && working_visible,
         "snapped control extends beyond work area"
     );
-    tray::activate(handle, tray::MINIMIZE).unwrap();
+    window.minimize().unwrap();
     verify_memory_state(window, true);
     wait_for(
         window,
@@ -718,7 +748,7 @@ fn ui(window: &WebviewWindow) {
     verify_memory_state(window, false);
     assert!(window.is_visible().unwrap());
     assert!(!window.is_minimized().unwrap());
-    println!("WebView2 tray-minimize=true tray-restore=true");
+    println!("WebView2 minimize=true tray-restore=true");
     independent_review(window);
     let faults = read(window, "window.nativeTestFaults");
     println!("WebView2 config=preview compact-restored=true minimized-outstanding=0 resumed=true faults={faults}");
@@ -764,14 +794,9 @@ fn native_demo() {
             observer.observe(&window);
             let tx = tx.clone();
             thread::spawn(move || {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ui(&window)));
                 let _ = tx.send(result);
-                // .MainWindowHandle can point to Tao's event proxy. Target the root HWND.
-                if !window
-                    .hwnd()
-                    .is_ok_and(|hwnd| unsafe { PostMessageW(hwnd.0, WM_CLOSE, 0, 0) != 0 })
-                {
+                if tray::activate(window.app_handle(), tray::EXIT).is_err() {
                     window.app_handle().exit(1);
                 }
             });
@@ -792,7 +817,7 @@ fn native_demo() {
     }
     assert!(
         CLOSE_VERIFIED.load(Ordering::Acquire),
-        "renderer retained a frame on WM_CLOSE"
+        "renderer retained a frame on tray Quit"
     );
-    println!("WebView2 WM_CLOSE close-outstanding=0 canvas-cleared=true");
+    println!("WebView2 tray-Quit close-outstanding=0 canvas-cleared=true");
 }

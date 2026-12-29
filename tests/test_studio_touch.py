@@ -95,7 +95,7 @@ def test_intervening_long_agent_press_is_cancelled_before_up_even_with_stale_idl
             assert m.read()[1] == 3
             if intent:
                 assert intercepted.result(timeout=1) == dict(
-                    human=True, busy=True, epoch=m.binding["epoch"] + 1
+                    human=True, busy=True, epoch=m.binding["epoch"] + 1, takeover_seq=1
                 )
             else:
                 with pytest.raises(Fault, match="auto_takeover"):
@@ -130,7 +130,7 @@ def test_last_agent_departure_cancels_a_handoff_contact_and_retires_its_up(mirro
         with pytest.raises(Fault, match="stale_epoch"):
             m.desk.command(m.request("up"))
         idle = m.desk.command(initial)
-        assert idle == dict(human=True, busy=False, epoch=handoff["epoch"] + 1)
+        assert idle == dict(human=True, busy=False, epoch=handoff["epoch"] + 1, takeover_seq=1)
         m.binding["epoch"] = idle["epoch"]
         for phase, code in (("down", 0), ("up", 1)):
             m.desk.command(m.request(phase, id="contact-B"))
@@ -233,7 +233,8 @@ def test_live_contact_terminal_paths_never_synthesize_up(mirror, cause, monkeypa
     if cause == "cancel":
         m.desk.command(m.request("cancel"))
     elif cause in ("takeover", "resume"):
-        m.desk.command(dict(op=cause, device=m.alias))
+        seq = {"takeover_seq": 1} if cause == "resume" else {}
+        m.desk.command(dict(op=cause, device=m.alias, **seq))
     elif cause == "pane":
         m.desk.command(dict(op="close", pane=m.pane))
     elif cause == "host":
@@ -283,6 +284,21 @@ def test_oem_pointer_path_never_waits_for_accessibility(mirror, monkeypatch):
     assert not m.bus.received
 
 
+def test_f8_revokes_without_waiting_for_the_pointer_wire(mirror):
+    m = mirror
+    m.desk.command(m.request("down"))
+    assert m.read()[1] == 0
+    with ThreadPoolExecutor(1) as executor:
+        with m.surface.endpoint.stream._wire:
+            take = executor.submit(m.desk.command, dict(op="takeover", device=m.alias))
+            assert take.result(timeout=1)["takeover_seq"] == 2
+            assert not m.surface.device.contact.current()
+        assert m.read()[1] == 3
+    with pytest.raises(Fault, match="stale_epoch"):
+        m.desk.command(m.request("up"))
+    assert not select.select([m.ctrl], [], [], 0)[0]
+
+
 def test_pending_move_revoked_before_wire_write(mirror, monkeypatch):
     m = mirror
     m.desk.command(m.request("down"))
@@ -300,7 +316,9 @@ def test_pending_move_revoked_before_wire_write(mirror, monkeypatch):
         action = executor.submit(m.desk.command, m.request("move"))
         try:
             assert observed.wait(2)
-            resume = executor.submit(m.desk.command, dict(op="resume", device=m.alias))
+            resume = executor.submit(
+                m.desk.command, dict(op="resume", device=m.alias, takeover_seq=1)
+            )
             assert m.read()[1] == 3
         finally:
             unblock.set()
@@ -414,6 +432,89 @@ def test_after_up_rechecks_each_key_and_never_replays_early_input(editor):
     assert receipt.expires == deadline and receipt is m.surface.device.after_touch
 
 
+@pytest.mark.parametrize("identity", ["id", "session", "both"])
+def test_burst_follows_same_editor_when_first_character_reveals_clear_button(editor, identity):
+    m = editor
+    if identity != "id":
+        m.page["editor_session"] = "focused-view"
+    if identity == "session":
+        m.field["id"] = ""
+    m.click(x=190)  # This point belongs to the clear button after resizing.
+    assert m.desk.command(m.edit)["dispatched"]
+    m.field.update(text="春", box=[0, 100, 260, 200])
+    m.other.append(dict(window=1, box=[260, 100, 300, 200], clickable=True))
+    assert m.desk.command({**m.edit, "arguments": {"text": "风🌙"}})["dispatched"]
+    assert [e["text"] for e in m.edits()] == ["春", "风🌙"]
+    assert all(e["owner"] is True for e in m.edits())
+    assert not select.select([m.ctrl], [], [], 0)[0]
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_launcher_widget_only_interrupts_bound_editor_if_it_covers_it(editor, overlap):
+    m = editor
+    m.page.update(package="com.android.launcher", editor_session="focused-view")
+    m.click()
+    assert m.desk.command(m.edit)["dispatched"]
+    m.field["text"] = "春"
+    m.other.append(
+        dict(
+            package="org.example.weather",
+            window=1,
+            text="晴天",
+            box=[245, 120, 416, 242] if overlap else [500, 500, 900, 1100],
+        )
+    )
+    if overlap:
+        with pytest.raises(Fault, match="target_changed"):
+            m.desk.command(m.edit)
+        assert len(m.edits()) == 1
+    else:
+        assert m.desk.command({**m.edit, "arguments": {"text": "风"}})["dispatched"]
+        assert len(m.edits()) == 2
+    assert not select.select([m.ctrl], [], [], 0)[0]
+
+
+@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize("already_bound", [True, False])
+def test_inactive_window_without_masks_cannot_authorize_a_queued_key(
+    editor, complete, already_bound
+):
+    m = editor
+    m.page.update(editor_session="view-one")
+    m.click()
+    if already_bound:
+        m.desk.command(m.edit)
+    m.page.update(input_context=[1, False, 12, []], complete=complete, masks=[])
+    with pytest.raises(Fault, match="target_changed"):
+        m.desk.command({**m.edit, "action": "key", "arguments": {"name": "left"}})
+    assert m.surface.device.after_touch is None
+    assert not select.select([m.ctrl], [], [], 0)[0]
+
+
+@pytest.mark.parametrize("cause", ["session", "provider", "no_identity", "height", "direction"])
+def test_editor_resize_requires_same_identified_session_and_anchored_bounds(editor, cause):
+    m = editor
+    if cause == "no_identity":
+        m.field["id"] = ""
+    else:
+        m.page["editor_session"] = "focused-view"
+    m.click()
+    assert m.desk.command(m.edit)["dispatched"]
+    m.field.update(text="春", box=[0, 100, 260, 200])
+    if cause == "session":
+        m.page["editor_session"] = "new-focus"
+    elif cause == "provider":
+        m.field["package"] = "org.example.other"
+    elif cause == "height":
+        m.field["box"][3] += 1
+    elif cause == "direction":
+        m.field["box"][2] = 360
+    with pytest.raises(Fault, match="target_changed"):
+        m.desk.command(m.edit)
+    assert len(m.edits()) == 1
+    assert not select.select([m.ctrl], [], [], 0)[0]
+
+
 @pytest.mark.parametrize(
     "cause",
     [
@@ -490,13 +591,13 @@ def test_only_a_confirmed_click_on_the_same_editor_can_bind_input(editor, cause,
     if cause == "drag":
         m.contact("move", x=160)
     if cause == "unknown":
-        dispatch = m.surface.endpoint.dispatch
+        dispatch = m.surface.endpoint.manual_dispatch
 
         def unconfirmed(op, fields):
             dispatch(op, fields)
             raise ConnectionError
 
-        monkeypatch.setattr(m.surface.endpoint, "dispatch", unconfirmed)
+        monkeypatch.setattr(m.surface.endpoint, "manual_dispatch", unconfirmed)
         with pytest.raises(Fault, match="dispatch_outcome_unknown"):
             m.desk.command(m.request("up", y=110))
         assert m.read()[1] == 1
@@ -555,7 +656,7 @@ def test_completed_up_is_not_a_standing_input_capability(editor, cause):
         m.desk.command(dict(op="input", **m.binding, action="key", arguments={"name": "left"}))
         assert receive(m.ctrl, 28)[:2] == bytes((0, 0))
     elif cause == "resume":
-        m.edit["epoch"] = m.desk.command(dict(op="resume", device=m.alias))["epoch"]
+        m.edit["epoch"] = m.desk.command(dict(op="resume", device=m.alias, takeover_seq=1))["epoch"]
     elif cause == "new_pane":
         pane = m.desk.command({"op": "open", "options": {"device": m.alias}})["pane"]
         m.desk.command({"op": "close", "pane": pane})
@@ -665,7 +766,7 @@ def test_navigation_ends_even_a_still_visible_editors_receipt(editor, key):
 def test_key_received_while_up_dispatch_waits_cannot_inherit_its_receipt(editor, monkeypatch):
     m = editor
     m.contact("down")
-    dispatch = m.surface.endpoint.dispatch
+    dispatch = m.surface.endpoint.manual_dispatch
     sent, unblock = threading.Event(), threading.Event()
 
     def delayed(op, fields):
@@ -675,7 +776,7 @@ def test_key_received_while_up_dispatch_waits_cannot_inherit_its_receipt(editor,
             assert unblock.wait(3)
         return result
 
-    monkeypatch.setattr(m.surface.endpoint, "dispatch", delayed)
+    monkeypatch.setattr(m.surface.endpoint, "manual_dispatch", delayed)
     with ThreadPoolExecutor(2) as executor:
         request = executor.submit(m.desk.command, m.request("up", y=110))
         try:
@@ -758,4 +859,52 @@ def test_virtual_owner_launch_requires_same_display_and_denied_touch_never_write
     m.surface.endpoint.stream.touch_denied = True
     with pytest.raises(Fault, match="touch_unavailable"):
         m.desk.command(m.request("down"))
+    assert not select.select([m.ctrl], [], [], 0)[0]
+
+
+@pytest.mark.parametrize("mirror", [False, True], indirect=True)
+def test_owner_ascii_keeps_live_burst_when_oem_stops_reporting_nodes(editor):
+    m = editor
+    m.click()
+    m.desk.command({**m.edit, "action": "key", "arguments": {"name": "left"}})
+    assert receive(m.ctrl, 28)[:2] == bytes((0, 0))
+    m.page.update(complete=False, nodes=[])
+    assert m.desk.command({**m.edit, "arguments": {"text": "abc"}})["dispatched"]
+    assert receive(m.ctrl, 8) == bytes([1, 0, 0, 0, 3]) + b"abc"
+    assert not m.edits()
+
+
+@pytest.mark.parametrize(
+    "cause", ["mask", "session", "widget", "field", "moved", "window", "focus_read"]
+)
+@pytest.mark.parametrize("action", ["text", "key"])
+def test_partial_tree_vetoes_observed_target_change_before_raw_owner_input(
+    editor, cause, action, monkeypatch
+):
+    m = editor
+    m.page["editor_session"] = "view-one"
+    m.click()
+    m.desk.command(m.edit)
+    focused = m.surface.endpoint.snapshot()
+    m.page.update(complete=False, nodes=[])
+    if cause == "mask":
+        m.page["masks"] = [[20, 125, 250, 160]]
+    elif cause == "session":
+        m.page["editor_session"] = "view-two"
+    elif cause == "widget":
+        m.page["nodes"] = [dict(package="org.example.weather", box=[140, 150, 220, 240])]
+    elif cause == "field":
+        m.page["nodes"] = [dict(focused["nodes"][0], id="other")]
+    elif cause == "moved":
+        m.page["nodes"] = [dict(focused["nodes"][0], box=[0, 180, 300, 280])]
+    elif cause == "window":
+        m.page["input_context"] = [2, True, 0, []]
+    elif cause == "focus_read":
+        focused["editor_session"] = "view-two"
+        monkeypatch.setattr(m.surface.endpoint, "focus_snapshot", lambda: focused)
+    args = {"text": "a"} if action == "text" else {"name": "delete"}
+    with pytest.raises(Fault, match="target_changed"):
+        m.desk.command({**m.edit, "action": action, "arguments": args})
+    assert m.surface.device.after_touch is None
+    assert len(m.edits()) == 1
     assert not select.select([m.ctrl], [], [], 0)[0]

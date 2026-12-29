@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -21,12 +22,12 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 import psutil
 
 if __package__:
-    from .probe_release_window import function, main_window, still_owned
+    from .probe_release_window import function, main_window, quit_isolated, still_owned
 else:
-    from probe_release_window import function, main_window, still_owned
+    from probe_release_window import function, main_window, quit_isolated, still_owned
 
-PORTABLE = "NaiWa-Phone-0.4.0-windows-x64.zip"
-INSTALLER = "NaiWa-Phone-0.4.0-setup.exe"
+PORTABLE = "NaiWa-Phone-0.5.0-windows-x64.zip"
+INSTALLER = "NaiWa-Phone-0.5.0-setup.exe"
 SUMS = "SHA256SUMS.txt"
 HOST = "naiwa-phone-desktop.exe"
 PYTHON = "runtime/python.exe"
@@ -187,12 +188,13 @@ def isolated(home: Path) -> dict[str, str]:
     return env
 
 
-def invoke(env, *args, timeout=30) -> bytes:
+def invoke(env, *args, timeout=30, packets=None) -> bytes:
     result = subprocess.run(
         args,
         cwd=env["USERPROFILE"],
         env=env,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if packets is None else None,
+        input=packets,
         capture_output=True,
         timeout=timeout,
         creationflags=subprocess.CREATE_NO_WINDOW,
@@ -223,7 +225,7 @@ def preflight(root: Path, env) -> None:
     python = (root / PYTHON, "-I", "-B", "-X", "utf8")
     if invoke(env, *python, "-c", IMPORT_CHECK, root).strip() != b"ready":
         raise RuntimeError("Embedded Python import test failed")
-    if invoke(env, *python, root / "app/run.py", "--version").strip() != b"0.4.0":
+    if invoke(env, *python, root / "app/run.py", "--version").strip() != b"0.5.0":
         raise RuntimeError("Unexpected NaiWa version")
     version = invoke(env, root / ADB, "version")
     if not re.search(rb"(?m)^Version 36\.0\.2(?:-|\s|$)", version):
@@ -231,7 +233,7 @@ def preflight(root: Path, env) -> None:
     if digest(root / SERVER) != SERVER_SHA256:
         raise RuntimeError("Unexpected scrcpy server digest")
     print(
-        "Clean PATH: Python 3.13.16 + dependencies, NaiWa 0.4.0, adb 36.0.2, scrcpy 5.2 SHA-256 OK"
+        "Clean PATH: Python 3.13.16 + dependencies, NaiWa 0.5.0, adb 36.0.2, scrcpy 5.2 SHA-256 OK"
     )
 
 
@@ -276,6 +278,57 @@ def bundled_child(host, root: Path):
     return None
 
 
+def check_bridge(root: Path, env) -> None:
+    """Run the bundled stdio bridge while the main WebView is suspended."""
+    requests = [
+        {
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "clientInfo": {"name": "naiwa-smoke", "version": "0.5.0"},
+                "capabilities": {},
+            },
+        },
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+    ]
+    packets = "".join(json.dumps({"jsonrpc": "2.0", **row}) + "\n" for row in requests)
+    output = invoke(
+        env,
+        root / PYTHON,
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        root / "app/run.py",
+        "stdio",
+        "--name",
+        "naiwa_phone",
+        packets=packets.encode(),
+        timeout=15,
+    )
+    replies = [json.loads(line) for line in output.splitlines()]
+    if (
+        [row.get("id") for row in replies] != [1, 2]
+        or replies[0].get("result", {}).get("serverInfo", {}).get("name") != "naiwa_phone"
+        or not replies[1].get("result", {}).get("tools")
+    ):
+        raise RuntimeError("The hidden app's MCP bridge failed its read-only tools/list probe")
+
+
+def close_to_tray(user, hwnd, host) -> None:
+    post = function(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    visible = function(user, "IsWindowVisible", w.BOOL, w.HWND)
+    if not still_owned(user, hwnd, host) or not post(hwnd, 0x10, 0, 0):  # WM_CLOSE
+        raise RuntimeError("Could not send close to the owned main window")
+    deadline = time.monotonic() + 5
+    while visible(hwnd) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if visible(hwnd) or not still_owned(user, hwnd, host):
+        raise RuntimeError("WM_CLOSE failed to hide and retain the original window")
+
+
 def launch(root: Path, env) -> None:
     user = ctypes.windll.user32
     ipc = Path(env["LOCALAPPDATA"]) / "NaiWaPhone/run/agent.ipc"
@@ -290,6 +343,8 @@ def launch(root: Path, env) -> None:
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     host = psutil.Process(process.pid)
+    window = None
+    children = set()
     try:
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline and process.poll() is None:
@@ -314,13 +369,32 @@ def launch(root: Path, env) -> None:
         ):
             raise RuntimeError("Missing window, bundled daemon or isolated WebView2 profile")
         print(f"Tauri Window {window[1]}x{window[2]}: bundled Python child, --adb and --server OK")
+        children.update(host.children(recursive=True))
+        hwnd = window[0]
+        close_to_tray(user, hwnd, host)
+        check_bridge(root, env)
+        if not daemon.is_running() or not ipc.is_file() or main_window(user, host.pid):
+            raise RuntimeError("Daemon or hidden window changed during the tray MCP probe")
+        invoke(env, root / HOST, timeout=10)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            restored = main_window(user, host.pid)
+            if restored and restored[0] == hwnd:
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("Second launch did not restore the resident window")
+        if bundled_child(host, root) != daemon or list(temp.glob("naiwa-webview-*")) != profiles:
+            raise RuntimeError("Second launch replaced the daemon or created a WebView profile")
+        close_to_tray(user, hwnd, host)
+        print(
+            "WM_CLOSE: hidden, stdio tools/list OK, second launch restored the same HWND and daemon"
+        )
     finally:
-        children = host.children(recursive=True) if host.is_running() else []
-        current = main_window(user, host.pid) if process.poll() is None else None
-        sent = False
-        if current and still_owned(user, current[0], host):
-            post = function(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
-            sent = bool(post(current[0], 0x10, 0, 0))  # WM_CLOSE only for this new main window.
+        if host.is_running():
+            children.update(host.children(recursive=True))
+        current = window or (main_window(user, host.pid) if process.poll() is None else None)
+        sent = current and quit_isolated(user, current[0], host)
         try:
             status = process.wait(timeout=25)
         except subprocess.TimeoutExpired:
@@ -337,7 +411,7 @@ def launch(root: Path, env) -> None:
         or any(temp.glob("naiwa-webview-*"))
     ):
         raise RuntimeError("Incomplete shutdown or retained temporary state")
-    print("WM_CLOSE: exit 0, daemon and child processes exited, rendezvous and profile removed")
+    print("Quit from tray: exit 0, all child processes exited, rendezvous and profile removed")
 
 
 def smoke(release_dir: Path) -> None:
@@ -365,7 +439,11 @@ def smoke(release_dir: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release-dir", type=Path, required=True)
+    parser.add_argument(
+        "--release-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "dist/phase3c/release",
+    )
     options = parser.parse_args()
     if sys.platform != "win32":
         parser.error("This probe requires Windows")

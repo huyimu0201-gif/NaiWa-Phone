@@ -27,7 +27,6 @@ import java.util.Locale;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -36,11 +35,6 @@ public final class SafeAccess extends AccessibilityService {
     private static final Object CLOCK = new Object();
     private static volatile long revision = 1;
     private static volatile SafeAccess active;
-    // Ordinary Settings pages are applications. Keep OS consent surfaces and this app local.
-    private static final Pattern SYSTEM = Pattern.compile(
-            "(?:^|\\.)(?:permissioncontroller|packageinstaller|systemui|keyguard|"
-            + "devicepolicy|credentialmanager|securitycenter|installer|permissionmanager)(?:\\.|$)");
-
     static boolean ready() { return active != null; }
 
     static void changed() {
@@ -83,7 +77,7 @@ public final class SafeAccess extends AccessibilityService {
 
     private static boolean allowed(String pkg) {
         return pkg.length() <= 255 && pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
-                && !"io.naiwa.companion".equals(pkg) && !SYSTEM.matcher(pkg.toLowerCase(Locale.ROOT)).find();
+                && !"io.naiwa.companion".equals(pkg);
     }
 
     static JSONArray applications(MirrorService owner) throws Exception {
@@ -144,8 +138,9 @@ public final class SafeAccess extends AccessibilityService {
         final JSONArray nodes = new JSONArray();
         final JSONArray titles = new JSONArray();
         final SafeAccess access = active;
-        String pkg;
+        String pkg, editorPackage;
         int window, visited;
+        boolean systemWindow;
         AccessibilityNodeInfo editor;
 
         Tree(DisplayMetrics metrics) {
@@ -153,18 +148,20 @@ public final class SafeAccess extends AccessibilityService {
         }
 
         void load(MirrorService owner) throws Exception {
-            if (!owner.canControl() || access == null) throw new IOException();
+            if (!owner.canControl() || access == null || DesktopKeyboard.privateEditor()) throw new IOException();
             List<AccessibilityWindowInfo> windows = access.getWindows();
             AccessibilityWindowInfo top = null;
             try {
                 for (AccessibilityWindowInfo item : windows) {
                     if (Build.VERSION.SDK_INT >= 30 && item.getDisplayId() != Display.DEFAULT_DISPLAY) continue;
-                    if (item.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && item.isFocused()) {
+                    if (item.isFocused() && (item.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                            || item.getType() == AccessibilityWindowInfo.TYPE_SYSTEM)) {
                         if (top != null) throw new IOException();
                         top = item;
                     }
                 }
                 if (top == null || !top.isActive()) throw new IOException();
+                systemWindow = top.getType() == AccessibilityWindowInfo.TYPE_SYSTEM;
                 window = top.getId();
                 titles.put(value(top.getTitle()));
                 for (AccessibilityWindowInfo item : windows) {
@@ -187,7 +184,7 @@ public final class SafeAccess extends AccessibilityService {
                 if (root == null) throw new IOException();
                 try {
                     pkg = value(root.getPackageName());
-                    if (!allowed(pkg)) throw new IOException();
+                    if (!allowed(pkg) && !"android".equals(pkg)) throw new IOException();
                     visit(root, 0);
                 } finally { root.recycle(); }
             } finally {
@@ -198,7 +195,7 @@ public final class SafeAccess extends AccessibilityService {
 
         boolean sameDisplay(MirrorService owner) {
             DisplayMetrics now = owner.physical();
-            return access != null && access == active && owner.canControl()
+            return access != null && access == active && owner.canControl() && !DesktopKeyboard.privateEditor()
                     && now.widthPixels == screen.width() && now.heightPixels == screen.height();
         }
 
@@ -213,9 +210,10 @@ public final class SafeAccess extends AccessibilityService {
                 Rect area = new Rect();
                 item.getBoundsInScreen(area);
                 if (area.intersect(screen)) {
-                    if (!pkg.equals(value(item.getPackageName()))) throw new IOException();
+                    String provider = value(item.getPackageName());
                     if (item.isEditable() && item.isFocused()) {
                         if (editor != null) throw new IOException();
+                        editorPackage = provider;
                         editor = AccessibilityNodeInfo.obtain(item);
                     }
                     JSONObject row = new JSONObject().put("box", box(area)).put("window", window)
@@ -229,6 +227,7 @@ public final class SafeAccess extends AccessibilityService {
                             .put("clickable", item.isClickable()).put("editable", item.isEditable())
                             .put("scrollable", item.isScrollable()).put("enabled", item.isEnabled())
                             .put("focused", item.isFocused()).put("selected", item.isSelected());
+                    if (!provider.isEmpty() && !pkg.equals(provider)) row.put("package", provider);
                     if (Build.VERSION.SDK_INT >= 30) row.put("state_description", value(item.getStateDescription()));
                     if (item.isEditable() && item.isFocused()) {
                         row.put("selection_start", item.isShowingHintText() ? 0 : item.getTextSelectionStart())
@@ -250,7 +249,7 @@ public final class SafeAccess extends AccessibilityService {
             JSONArray masks = new JSONArray();
             for (Rect area : hidden) masks.put(box(area));
             return response.put("display", 0).put("width", screen.width()).put("height", screen.height())
-                    .put("package", pkg).put("revision", version).put("complete", true)
+                    .put("package", pkg).put("revision", version).put("complete", true).put("guarded", systemWindow)
                     .put("sensitive", false).put("nodes", nodes).put("masks", masks).put("window_titles", titles);
         }
 
@@ -264,7 +263,7 @@ public final class SafeAccess extends AccessibilityService {
             if (editor == null || !editor.refresh() || !editor.isFocused() || !editor.isEnabled()
                     || !editor.isEditable() || !editor.isVisibleToUser() || editor.isPassword()
                     || DesktopKeyboard.secret(editor.getInputType()) || editor.getWindowId() != window
-                    || !pkg.equals(value(editor.getPackageName()))) throw new IOException();
+                    || !editorPackage.equals(value(editor.getPackageName()))) throw new IOException();
             return editor;
         }
 
@@ -294,7 +293,7 @@ public final class SafeAccess extends AccessibilityService {
                 default:
                     if (!name.matches("delete|tab|enter|escape|space|up|down|left|right")) throw new IOException();
                     prepareKey(name);
-                    DesktopKeyboard.send(pkg, name, "", valid);
+                    DesktopKeyboard.send(editorPackage, name, "", valid);
                     result.put("input_route", "ime");
                     return;
             }
@@ -327,6 +326,83 @@ public final class SafeAccess extends AccessibilityService {
             return -1;
         }
 
+        // A calculator can expose a formula and physical-looking buttons but
+        // no InputConnection. Query only the specific key, never walk its tree.
+        boolean manualCalculator(String key, BooleanSupplier valid) throws IOException {
+            String id;
+            switch (key) {
+                case "delete": id = "del"; break;
+                case "enter": case "=": id = "eq"; break;
+                case "+": id = "op_add"; break;
+                case "-": case "−": id = "op_sub"; break;
+                case "*": case "×": id = "op_mul"; break;
+                case "/": case "÷": id = "op_div"; break;
+                case ".": id = "dec_point"; break;
+                default:
+                    if (!key.matches("[0-9]")) return false;
+                    id = "digit_" + key;
+            }
+            String prefix = "com.huawei.calculator:id/";
+            AccessibilityNodeInfo focus = access.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (focus == null) return false;
+            try {
+                if (!(prefix + "formula").equals(focus.getViewIdResourceName())
+                        || !focus.isEnabled() || !focus.isFocused()) return false;
+                AccessibilityNodeInfo root = access.getRootInActiveWindow();
+                if (root == null) return false;
+                try {
+                    if (root.getWindowId() != focus.getWindowId()
+                            || !"com.huawei.calculator".equals(String.valueOf(root.getPackageName()))) return false;
+                    List<AccessibilityNodeInfo> keys = root.findAccessibilityNodeInfosByViewId(prefix + id);
+                    try {
+                        if (keys.size() != 1) return false;
+                        AccessibilityNodeInfo target = keys.get(0);
+                        if (!target.isVisibleToUser() || !target.isEnabled() || !target.isClickable()
+                                || target.isEditable() || target.getWindowId() != focus.getWindowId()) return false;
+                        if (!valid.getAsBoolean() || !target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                            throw new IOException();
+                        return true;
+                    } finally { for (AccessibilityNodeInfo item : keys) item.recycle(); }
+                } finally { root.recycle(); }
+            } finally { focus.recycle(); }
+        }
+
+        // Fallback when the owner hasn't selected our IME. Query only the live
+        // focus, with no traversal or disclosure of its value to the desktop.
+        void manualEdit(String mode, String text, BooleanSupplier valid) throws Exception {
+            AccessibilityNodeInfo target = access.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (target == null) throw new IOException();
+            try {
+                AccessibilityWindowInfo source = target.getWindow();
+                if (source != null) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30 && source.getDisplayId() != Display.DEFAULT_DISPLAY)
+                            throw new IOException();
+                    } finally { source.recycle(); }
+                }
+                String value = text;
+                if ("insert".equals(mode)) {
+                    int a = target.getTextSelectionStart(), b = target.getTextSelectionEnd();
+                    if (target.isPassword() || DesktopKeyboard.secret(target.getInputType())) {
+                        // Never copy a masked value into a password. Only an empty
+                        // field can be set without reading or replacing prior input.
+                        if (a != 0 || b != 0 || (target.getText() != null
+                                && target.getText().length() != 0 && !target.isShowingHintText()))
+                            throw new IOException();
+                    } else {
+                        CharSequence existing = target.isShowingHintText() ? null : target.getText();
+                        String prior = existing == null ? "" : existing.toString();
+                        if (a < 0 || b < 0) a = b = prior.length();
+                        value = prior.substring(0, Math.min(a,b)) + text + prior.substring(Math.max(a,b));
+                    }
+                } else if (!"replace".equals(mode) && !"clear".equals(mode)) throw new IOException();
+                Bundle data = new Bundle();
+                data.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+                if (!valid.getAsBoolean() || !target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, data))
+                    throw new IOException();
+            } finally { target.recycle(); }
+        }
+
         void edit(JSONObject args, BooleanSupplier valid, BooleanSupplier readable, JSONObject result)
                 throws Exception {
             boolean worker = Looper.myLooper() != Looper.getMainLooper();
@@ -357,7 +433,7 @@ public final class SafeAccess extends AccessibilityService {
                 @Override public boolean setText(String expected) {
                     if (!valid.getAsBoolean()) return false;
                     if (keyboard) {
-                        try { sameInput = DesktopKeyboard.send(pkg, "insert", input, valid); return true; }
+                        try { sameInput = DesktopKeyboard.send(editorPackage, "insert", input, valid); return true; }
                         catch (Exception unknown) { return false; } // Never fall back after dispatch.
                     }
                     Bundle values = new Bundle();
@@ -380,7 +456,8 @@ public final class SafeAccess extends AccessibilityService {
                     if (top == null) throw new IOException();
                     try {
                         if (top.getId() != window || !top.isFocused() || !top.isActive()
-                                || top.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
+                                || top.getType() != (systemWindow ? AccessibilityWindowInfo.TYPE_SYSTEM
+                                        : AccessibilityWindowInfo.TYPE_APPLICATION)
                                 || (Build.VERSION.SDK_INT >= 30 && top.getDisplayId() != Display.DEFAULT_DISPLAY)) {
                             throw new IOException();
                         }
@@ -441,6 +518,53 @@ public final class SafeAccess extends AccessibilityService {
         private byte[] fingerprint;
         private long expiry;
 
+        // Only the paired desktop's explicit manual operation enters here. Never
+        // consume an Agent proof as owner authority or leave one usable afterwards.
+        void manual(MirrorService owner, JSONObject request, JSONObject reply,
+                    BooleanSupplier connected) throws Exception {
+            token = null;
+            fingerprint = null;
+            if (!owner.ownerControl() || request.has("proof")) throw new IOException();
+            JSONObject args = request.getJSONObject("args");
+            String action = request.getString("action");
+            try (Tree display = new Tree(owner.physical())) {
+                BooleanSupplier valid = () -> connected.getAsBoolean() && display.access == active
+                        && display.access != null && owner.ownerControl();
+                if (!valid.getAsBoolean()) throw new IOException();
+                switch (action) {
+                    case "tap": case "swipe":
+                        display.gesture(args, "swipe".equals(action), valid);
+                        break;
+                    case "launch": display.launch(args.getString("package"), valid); break;
+                    case "key": case "shortcut":
+                        String name = args.getString("name");
+                        if ("home".equals(name) || "back".equals(name) || "recent".equals(name)) {
+                            display.key(name, valid, reply);
+                        } else if (!DesktopKeyboard.available() && ("delete".equals(name) || "enter".equals(name))
+                                && display.manualCalculator(name, valid)) {
+                            reply.put("input_route", "accessibility");
+                        } else {
+                            DesktopKeyboard.manual(name, "", valid);
+                            reply.put("input_route", "ime");
+                        }
+                        break;
+                    case "text":
+                        String mode = args.getString("mode"), text = args.getString("text");
+                        if ("insert".equals(mode) && DesktopKeyboard.available()) {
+                            // Opaque editors (including XWeb) expose only an InputConnection.
+                            DesktopKeyboard.manual("insert", text, valid);
+                            reply.put("input_route", "ime");
+                        } else if (!"insert".equals(mode) || text.length() != 1
+                                || !display.manualCalculator(text, valid)) {
+                            display.manualEdit(mode, text, valid);
+                        }
+                        break;
+                    default: throw new IOException();
+                }
+                reply.put("dispatched", true);
+            }
+        }
+
         JSONObject snapshot(MirrorService owner, JSONObject reply) throws Exception {
             token = null;
             fingerprint = null;
@@ -486,7 +610,7 @@ public final class SafeAccess extends AccessibilityService {
                         String name = args.getString("name");
                         if (!"select_all".equals(name) && !"newline".equals(name)) throw new IOException();
                         int selectionEnd = tree.prepareKey(name);
-                        DesktopKeyboard.send(tree.pkg, name, "", selectionEnd, valid);
+                        DesktopKeyboard.send(tree.editorPackage, name, "", selectionEnd, valid);
                         reply.put("input_route", "ime");
                         break;
                     case "text":

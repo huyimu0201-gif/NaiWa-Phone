@@ -28,6 +28,7 @@ export type FileResult = {bytes:number;name?:string}
 export interface Surface extends Options {
   display:number|null
   epoch:number
+  takeover_seq:number
   online:boolean
   human:boolean
   busy:boolean
@@ -49,6 +50,7 @@ export interface Status {
   pending:Prompt[]
   tasks:Task[]
   handoffs:string[]
+  handoff_controls:{device:string;takeover_seq:number}[]
 }
 export type Host = {demo:boolean;studio:boolean;pinned:boolean;child?:Pane & {package:string}}
 export type Guide = {name:string;developer_options?:string;troubleshooting?:string;usb?:string;wireless?:string;steps?:string[]}
@@ -59,7 +61,7 @@ export type Pair = {id:string;phase:'waiting'|'paired'|'connected'|'error'|'canc
 export type Preview = {client:Client;id:string;name:string;changed:boolean;preview:string;diff:string;writable:boolean}
 export type Bound = Target & {stream:string;generation:number;epoch:number}
 export type WirelessStop = Bound & {pane:string;route:'wifi'|'secure';confirmed:true}
-export type Authority = {human:boolean;epoch:number;busy:boolean}
+export type Authority = {human:boolean;epoch:number;busy:boolean;takeover_seq:number}
 export type Point = {width:number;height:number;x:number;y:number}
 export type Key = 'back'|'home'|'recent'|'delete'|'tab'|'space'|'enter'|'up'|'down'|'left'|'right'|'escape'
 export type Input =
@@ -88,7 +90,7 @@ type Ops = {
   playbook_cancel:PlaybookOps['playbook_cancel']
   host:[{},Host]
   confirm_local:[{id:string;allow:boolean},{accepted:true}]
-  window:[{action:WindowAction;edge?:Edge;aspect?:number},Host]
+  window:[{action:WindowAction;edge?:Edge;aspect?:number;theme?:import('./workspace').ThemeId},Host]
   status:[{},Status]
   devices:[{},{devices:Device[]}]
   open:[{options:Options},Pane]
@@ -99,7 +101,7 @@ type Ops = {
   video_ticket:[Target,{port:number;ticket:string}]
   takeover:[{device:string},Authority]
   intercept:[Bound,Authority]
-  resume:[{device:string},Authority]
+  resume:[{device:string;takeover_seq:number},Authority]
   decide:[{device:string;id:string;allow:boolean},{accepted:boolean}]
   show_review:[{device:string;id:string},{shown:true}]
   approval_mode:[{mode:ApprovalMode},{approval_mode:ApprovalMode}]
@@ -148,7 +150,7 @@ export async function call<K extends keyof Ops>(
   return data as Ops[K][1]
 }
 
-export const empty:Status={panes:[],surfaces:[],handoffs:[],pending:[],tasks:[],agents:[],approval_mode:'payments-only'}
+export const empty:Status={panes:[],surfaces:[],handoffs:[],handoff_controls:[],pending:[],tasks:[],agents:[],approval_mode:'payments-only'}
 export const defaults:Quality={profile:'balanced',codec:'h264',fps:60}
 export const clients:Record<Client,string>={codex:'Codex','claude-code':'Claude Code','claude-desktop':'Claude Desktop','muse-code':'Muse Code',cursor:'Cursor',dsh:'DSH',agy:'agy'}
 export const agents:Record<AgentName,string>={codex:'Codex',claude:'Claude',dsh:'DSH',agy:'agy',cursor:'Cursor',muse:'Muse',agent:'Agent'}
@@ -166,6 +168,81 @@ export const localTime=(time?:string)=>time&&!isNaN(Date.parse(time))?
 export const direct=(s?:Surface)=>!!s?.online&&(s.human||s.busy===false)
 // File grants are independent of the phone's "allow control" checkbox.
 export const operable=(s?:Surface)=>direct(s)&&s?.capabilities?.control!=='blocked'
+
+export interface ReconnectPlan {
+  pane:Pane
+  options:Options
+  previous:Options
+  epoch:number
+  takeover_seq:number
+  display:number|null
+  generation:number
+  owners:number
+  stream:string
+  busy:boolean
+  human:boolean
+  destroysVirtual:boolean
+}
+export type ReconnectDecision =
+  | {kind:'open'}
+  | {kind:'noop'}
+  | {kind:'blocked';reason:'profile_in_use'|'virtual_display_busy'|'takeover_required'}
+  | {kind:'confirm';plan:ReconnectPlan}
+
+export function describeQuality(q:Pick<Options,'profile'|'codec'|'fps'>){
+  return profiles[q.profile]+' · '+(q.codec==='h265'?'H.265':'H.264')+' · '+q.fps+' fps'
+}
+
+export function planReconnect(snapshot:Status,options:Options):ReconnectDecision{
+  const pane=snapshot.panes.find(p=>same(p,options))
+  const surface=snapshot.surfaces.find(s=>same(s,options))
+  if(surface?.child)return {kind:'blocked',reason:'virtual_display_busy'}
+  if(!pane)return {kind:'open'}
+  const changed=!!surface&&(surface.profile!==options.profile||surface.codec!==options.codec||surface.fps!==options.fps)
+  if(!changed)return {kind:'noop'}
+  const owners=surface.owners
+  if(owners!==1)return {kind:'blocked',reason:'profile_in_use'}
+  if(surface.busy&&!surface.human)return {kind:'blocked',reason:'takeover_required'}
+  return {
+    kind:'confirm',
+    plan:{
+      pane:{...pane},
+      options:{...options},
+      previous:{
+        ...targetOf(surface),
+        route:surface.route,
+        profile:surface.profile,
+        codec:surface.codec,
+        fps:surface.fps,
+      },
+      epoch:surface.epoch,
+      takeover_seq:surface.takeover_seq,
+      display:surface.display,
+      generation:surface.video.generation,
+      owners,
+      stream:surface.video?.stream,
+      busy:surface.busy,
+      human:surface.human,
+      destroysVirtual:pane.virtual&&owners<=1,
+    },
+  }
+}
+
+export function verifyReconnect(snapshot:Status,plan:ReconnectPlan):boolean{
+  const pane=snapshot.panes.find(p=>same(p,plan.pane))
+  const surface=snapshot.surfaces.find(s=>same(s,plan.pane))
+  if(!pane||pane.pane!==plan.pane.pane)return false
+  if(!surface||surface.child)return false
+  if(surface.epoch!==plan.epoch||surface.takeover_seq!==plan.takeover_seq)return false
+  if(surface.owners!==plan.owners||surface.owners!==1)return false
+  if(surface.display!==plan.display||surface.video?.stream!==plan.stream||
+      surface.video?.generation!==plan.generation)return false
+  const previous=plan.previous
+  if(surface.route!==previous.route||surface.profile!==previous.profile||
+      surface.codec!==previous.codec||surface.fps!==previous.fps)return false
+  if(surface.busy!==plan.busy||surface.human!==plan.human)return false
+  return true
+}
 export const message=(reason:unknown)=>{
   const code=String(reason instanceof Error?reason.message:reason)
   const errors:Record<string,string>={
@@ -199,10 +276,10 @@ export const message=(reason:unknown)=>{
     touch_stream_unavailable:'当前连接不支持连续触控',size_mismatch:'屏幕尺寸已变化，请等待画面更新',
     fresh_focus_required:'输入焦点已变化，请重新点按手机输入框',
     screen_protected:'当前页面或输入框受保护，请在手机上操作',
-    owner_keyboard_required:'此自定义输入框需要安装或更新 Companion 0.4.0 并切换到「NaiWa 电脑键盘」，也可直接在手机上输入',
+    owner_keyboard_required:'此自定义输入框需要安装或更新 Companion 0.5.0 并切换到「NaiWa 电脑键盘」，也可直接在手机上输入',
     unicode_input_unavailable:'手机未提供文字输入服务，请检查调试授权或使用手机键盘',
     edit_outcome_unknown:'未能确认输入结果，请在手机上核对，内容不会重发',
-    payment_blocked:'付款页面已对 Agent 隐藏，请机主在手机上操作',
+    payment_blocked:'密码输入已对 Agent 隐藏，请机主接管',
     pairing_busy:'已有配对正在进行，请先完成或取消',pairing_unavailable:'暂时无法配对，请重新开启无线调试',
     wireless_pairing_unavailable:'当前设备不支持无线配对，可使用 USB 数据线',
     pairing_failed:'配对失败，请重新打开手机的配对码窗口，核对地址和六位配对码',
@@ -229,16 +306,16 @@ export const message=(reason:unknown)=>{
     route_in_use:'请先释放当前线路',profile_in_use:'该屏幕已由其他会话占用，请使用当前画质',
     close_other_track_first:'请先恢复 Agent 并释放另一通道的连接',
     human_control:'人工接管期间已暂停此操作',no_active_handoff:'设备已经恢复',
+    stale_takeover:'设备已再次接管，先前的继续请求已取消',
     takeover_required:'本设备正在协作，请先接管',stale_epoch:'控制权已变更，已取消输入',
     auto_takeover:'已接管本设备，请再次点击目标',target_changed:'目标已变化，请刷新画面',
     companion_main_only:'Companion 仅支持主屏。请由机主明确选择主屏，或用 USB 连接独立屏。',
     companion_busy:'Companion 已有镜像连接。请使用原窗口，或先断开原连接再试。',
     companion_usb_required:'请先连接已授权的 USB 主屏',
-    companion_apk_missing:'请从 Release 下载并核验签名包，或用 companion/sign.py 自签，存入 %LOCALAPPDATA%\\NaiWa-Companion-0.4.0.apk',
+    companion_apk_missing:'请从 Release 下载并核验签名包，或用 companion/sign.py 自签，存入 %LOCALAPPDATA%\\NaiWa-Companion-0.5.0.apk',
     companion_apk_invalid:'安装包版本、内容或签名不符，请核对来源和摘要',
     companion_install_unknown:'安装结果未确认，请在手机上核对安装授权与原签名',
     input_unverified:'未核实输入结果，请查看手机。不会重发或继续发送排队内容。',
-    companion_focus_unavailable:'手机暂时无法确认操作目标。请在手机上收起选区菜单或弹窗，离开受保护页面，再点目标。未发送操作。',
     editor_length_limit:'编辑后会超过 Companion 的 4096 个 UTF-16 单元上限，未发送',
     virtual_display_busy:'独立屏已被占用，请先关闭已有窗口',virtual_display_unavailable:'当前线路无法建立独立屏',
     package_active_on_another_display:'应用已在其他屏幕打开。请到原屏使用，或保存后从原屏最近任务中关闭再试。本次未启动。',

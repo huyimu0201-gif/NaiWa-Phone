@@ -1,4 +1,4 @@
-# Third-party notices for NaiWa Phone 0.4.0
+# Third-party notices for NaiWa Phone 0.5.0
 
 The project is licensed under Apache-2.0. Existing acknowledgements, runtime dependencies and external Android server details remain in [NOTICE](NOTICE) and the [reference inventory](docs/UPSTREAM_SYNTHESIS.md).
 
@@ -21,7 +21,7 @@ No PC automation, root daemon, third-party gadget SDK or GPL code is included fr
 
 ## Windows x64 distribution
 
-NaiWa-Phone-0.4.0-setup.exe contains the exact portable ZIP. The installer, naiwa-phone-desktop.exe, Python app, Android access helper and optional signed Companion are first-party Apache-2.0 components. The logo terms in NOTICE apply. CONTENTS.sha256 covers all payload files except itself.
+NaiWa-Phone-0.5.0-setup.exe contains the exact portable ZIP. The installer, naiwa-phone-desktop.exe, Python app, Android access helper and optional signed Companion are first-party Apache-2.0 components. The logo terms in NOTICE apply. CONTENTS.sha256 covers all payload files except itself.
 
 The source inventories live in tools/windows_runtime.json and tools/desktop_licenses.json. The packages carry copies under licenses/. The desktop inventory records the 10 production npm packages, both supported Windows Cargo graphs, lockfile hashes and loader digests. licenses/DESKTOP.txt supplies the actual dependency notices, including links to unchanged MPL-2.0 source packages. WebView2Loader.dll (GNU) or the static loader (MSVC) comes from Microsoft.Web.WebView2 1.0.3800.47 under BSD-3-Clause. Windows supplies the [WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) and .NET Framework 4.8 for setup. No browser or development toolchain is bundled.
 

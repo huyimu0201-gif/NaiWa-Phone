@@ -7,11 +7,12 @@ import {toast,useDesk,warn} from './desk'
 import {call} from './api'
 import {AppMark} from './art'
 import {spring,effectSpring,transitionFor} from './motion'
+import {useDocumentOptics,usePointerPrism} from './optics'
 
-const media=matchMedia('(prefers-reduced-motion: reduce)')
+const media=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):undefined
 const subscribe=(listener:()=>void)=>{
-  media.addEventListener('change',listener)
-  return ()=>media.removeEventListener('change',listener)
+  media?.addEventListener('change',listener)
+  return ()=>{media?.removeEventListener('change',listener)}
 }
 const Still=createContext(false)
 export const useStill=()=>useContext(Still)
@@ -21,17 +22,20 @@ export const useConfirmation=()=>useContext(Confirmation)
 
 // Use Motion's sampled physical response for CSS feedback too. No per-frame
 // JS, inherited property animation, or always-running animation scheduler.
-for(const [key,config] of [['space',spring],['effect',effectSpring]] as const){
-  const curve=physics({...config,keyframes:[0,1]}).toString()
-  if(CSS.supports('transition','transform '+curve))
-    document.documentElement.style.setProperty('--'+key+'-motion',curve)
+if(typeof CSS!=='undefined'&&typeof CSS.supports==='function'&&typeof document!=='undefined'&&document.documentElement?.style){
+  for(const [key,config] of [['space',spring],['effect',effectSpring]] as const){
+    const curve=physics({...config,keyframes:[0,1]}).toString()
+    if(CSS.supports('transition','transform '+curve))
+      document.documentElement.style.setProperty('--'+key+'-motion',curve)
+  }
 }
 
 export function MotionRoot({children}:{children:ReactNode}){
   const d=useDesk()
-  const reduced=useSyncExternalStore(subscribe,()=>media.matches)
+  const reduced=useSyncExternalStore(subscribe,()=>!!media?.matches)
   const still=reduced||d.reduce||!d.visible
   const [prompt,show]=useState<LocalRequest>()
+  useDocumentOptics(still)
   useLayoutEffect(()=>{
     if(!still)return
     // End in-flight compositor work on a live preference or visibility change.
@@ -58,12 +62,32 @@ export function MotionRoot({children}:{children:ReactNode}){
 
 // Only the selection moves. Labels and hit targets stay in their final slots,
 // including segments with unequal widths and groups with no current selection.
-export function Segments({children,className='',as:Group='div',...props}:HTMLAttributes<HTMLElement>&{as?:'nav'|'div'}){
-  const id=useId(),still=useStill()
-  return <Group className={'choices '+className} {...props}>{Children.map(children,child=>{
-    if(!isValidElement<ButtonHTMLAttributes<HTMLButtonElement>>(child)||child.props['aria-pressed']!==true)return child
-    return cloneElement(child,{},<m.span aria-hidden="true" className="selection" layoutId={still?undefined:id}
-      initial={false} transition={transitionFor(still)} style={{borderRadius:24}}/>,child.props.children)
+export function Segments({children,className='',as:Group='div',onPointerLeave,...props}:HTMLAttributes<HTMLElement>&{as?:'nav'|'div'}){
+  const id=useId(),hoverId=useId(),still=useStill()
+  const [hovered,setHovered]=useState<number|null>(null)
+  return <Group className={'choices '+className}
+    onPointerLeave={e=>{setHovered(null);onPointerLeave?.(e)}}
+    onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setHovered(null)}}
+    {...props}>{Children.map(children,(child,index)=>{
+    if(!isValidElement<ButtonHTMLAttributes<HTMLButtonElement>>(child))return child
+    const pressed=child.props['aria-pressed']===true
+    const showHover=!still&&!pressed&&!child.props.disabled&&hovered===index
+    const {onPointerEnter,onFocus}=child.props
+    return cloneElement(child,{
+      onPointerEnter:e=>{
+        if(!child.props.disabled)setHovered(index)
+        onPointerEnter?.(e)
+      },
+      onFocus:e=>{
+        if(!child.props.disabled)setHovered(index)
+        onFocus?.(e)
+      },
+    },
+    showHover&&<m.span aria-hidden="true" className="segment-hover-spot" layoutId={hoverId}
+      initial={false} transition={transitionFor(still)} style={{borderRadius:24}}/>,
+    pressed&&<m.span aria-hidden="true" className="selection" layoutId={still?undefined:id}
+      initial={false} transition={transitionFor(still)} style={{borderRadius:24}}/>,
+    child.props.children)
   })}</Group>
 }
 
@@ -107,6 +131,7 @@ export function cancelLocal(dialog:HTMLDialogElement){
 function LocalDialog({request:q}:{request:LocalRequest}){
   const ref=useRef<HTMLDialogElement>(null)
   const still=useStill()
+  const prism=usePointerPrism<HTMLDivElement>()
   useLayoutEffect(()=>{
     const dialog=ref.current!
     dialog.showModal()
@@ -114,8 +139,10 @@ function LocalDialog({request:q}:{request:LocalRequest}){
   },[])
   return <dialog className="local-confirm" ref={ref} aria-labelledby="local-title" aria-describedby="local-detail"
     onCancel={e=>{e.preventDefault();cancelLocal(e.currentTarget)}}>
-    <m.div initial={still?false:{opacity:0,transform:'scale(.98)'}}
-      animate={{opacity:1,transform:'scale(1)'}} transition={transitionFor(still)}>
+    <m.div className="local-confirm-card frost prism-surface" {...prism}
+      initial={still?false:{opacity:0,transform:'translateY(-10px) scale(.96)'}}
+      animate={{opacity:1,transform:'translateY(0px) scale(1)'}} transition={transitionFor(still)}>
+      <i className="prism-rim" aria-hidden="true"/>
       <LocalConfirmation request={q}/>
     </m.div>
   </dialog>

@@ -27,9 +27,9 @@ if __package__:
 else:
     import build
 
-APK_NAME = "NaiWa-Companion-0.4.0.apk"
+APK_NAME = "NaiWa-Companion-0.5.0.apk"
 CERT_NAME = APK_NAME.removesuffix(".apk") + ".signer-sha256.txt"
-UNSIGNED_SHA256 = "c14ef12ccbb4b505e0e365e22032114c8d9ce43e138218955395c28cd30acc88"
+UNSIGNED_SHA256 = "bbc8b4eeae004fd5b8f52abdb0bff7972d75f8379ca9508ac662ca3dbf9007e6"
 APKSIG_URL = (
     "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.6.1/apksig-8.6.1.jar"
 )

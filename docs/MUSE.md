@@ -70,5 +70,5 @@ try {
 
 - 按本轮使用范围关闭工具。例如 `naiwa-phone serve --disable-tool phone_text --disable-tool phone_launch`。禁用列表对所有入口生效，工具清单和 `phone_step` 中对应的快捷动作同步收窄。手工构造已禁调用也会被网关拒绝。工具级禁用控制对应的 API，并不限制其他工具能在手机界面完成的所有等价操作。
 - 使用 `phone_step` 优先读取控件，按需调用 `phone_see`。两个通道的会话标识、令牌均彼此隔离，远程端仅有 `/mcp` 与最小化的 `/status`，无原始视频、桌面审批、文件传输及安装接口。代理转交图片时在本机额外复核原会话与租约，撤权便丢弃尚未提交的图。已交付的数据无法追回。
-- 写入后观察 `ready`、`pageChanged` 和 `newTitle`，输入另读 `verified`。两次连续派发未确认后，先用 `phone_step` 的 `read`、`phone_elements` 或 `phone_see` 成功观察再继续。超时或断线后禁止盲目重发。支付页面黑屏并阻止 Agent 操控。机主接管后，须由机主恢复，Agent 重新读取才能继续。
+- 写入后观察 `ready`、`pageChanged` 和 `newTitle`，输入另读 `verified`。两次连续派发未确认后，先用 `phone_step` 的 `read`、`phone_elements` 或 `phone_see` 成功观察再继续。超时或断线后禁止盲目重发。密码、支付密码和 PIN 输入界面对 Agent 黑屏并禁止操作，其他受保护操作需要机主单次审批。机主接管后，须由机主恢复，Agent 重新读取才能继续。
 - 关于 MCP 握手、取消和会话回收，见[协议说明](ARCHITECTURE.md)。

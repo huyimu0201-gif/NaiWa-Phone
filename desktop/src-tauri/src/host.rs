@@ -44,7 +44,6 @@ pub struct Host {
     windows: Registry,
     clipboard: Clipboard,
     closed: AtomicBool,
-    closing: AtomicBool,
     pub confirmation: Confirmation,
     // Never replay a queued command behind an in-app confirmation.
     dialog: Mutex<()>,
@@ -97,7 +96,6 @@ impl Host {
             windows: Registry::default(),
             clipboard: Clipboard::default(),
             closed: AtomicBool::new(false),
-            closing: AtomicBool::new(false),
             confirmation: Confirmation::default(),
             dialog: Mutex::new(()),
         }
@@ -199,10 +197,7 @@ impl Host {
                     .get_webview_window(&label)
                     .ok_or("bad_window")?;
                 self.trusted(&peer)?;
-                peer.unminimize()
-                    .and_then(|_| peer.show())
-                    .and_then(|_| peer.set_focus())
-                    .map_err(|_| "bad_window")?;
+                crate::tray::restore(&peer).map_err(|_| "bad_window")?;
                 let _ = peer.eval("window.dispatchEvent(new CustomEvent('naiwa-peer'))");
                 return Ok(json!({"shown":true}));
             }
@@ -250,9 +245,10 @@ impl Host {
                     action,
                     edge,
                     aspect,
+                    theme,
                 } = request
                 {
-                    layout.apply(window, action, edge, aspect)?;
+                    layout.apply(window, action, edge, aspect, theme)?;
                 }
                 let mut info = layout.state(demo);
                 if let Some(child) = &child {
@@ -454,7 +450,7 @@ impl Host {
         })?;
         let result = projection::public(&request, &reply, self.daemon.port)?;
         match &request {
-            Takeover { device } | Resume { device } => {
+            Takeover { device } | Resume { device, .. } => {
                 self.notify_peers(window, device, Some(&result))
             }
             Intercept(binding) => self.notify_peers(window, &binding.device, Some(&result)),
@@ -506,20 +502,6 @@ pub async fn desktop(
     .map_err(|_| "host_unavailable")?
 }
 
-fn has_work(status: &Value) -> bool {
-    ["pending", "handoffs"]
-        .iter()
-        .any(|k| status[*k].as_array().is_some_and(|r| !r.is_empty()))
-        || status["surfaces"].as_array().is_some_and(|rows| {
-            rows.iter()
-                .any(|s| s["owners"].as_u64().is_some_and(|n| n > 0))
-        })
-        || status["agents"].as_array().is_some_and(|rows| {
-            rows.iter()
-                .any(|a| !matches!(a["phase"].as_str(), Some("done" | "error" | "denied")))
-        })
-}
-
 fn finish_renderer(frame: &WebviewWindow) {
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = frame.eval_with_callback(
@@ -552,45 +534,16 @@ pub fn child_closed(window: &WebviewWindow, destroyed: bool) {
     });
 }
 
-pub fn close(window: &WebviewWindow) {
-    if window.label() != "main" {
-        child_closed(window, false);
-        return;
-    }
+// Explicit tray Quit is final, even with a hidden window, a pending local
+// confirmation or live Agent work. No renderer action is required to exit.
+pub fn quit(window: &WebviewWindow) {
     let host = window.state::<Arc<Host>>().inner().clone();
-    if host.closing.swap(true, Ordering::AcqRel) {
+    if host.closed.swap(true, Ordering::AcqRel) {
         return;
     }
+    host.confirmation.cancel();
     let frame = window.clone();
     std::thread::spawn(move || {
-        if !host.daemon.demo {
-            let Ok(_exclusive) = host.dialog.try_lock() else {
-                host.closing.store(false, Ordering::Release);
-                return;
-            };
-            let busy = host
-                .daemon
-                .post(&json!({"op":"status"}))
-                .map_or(true, |s| has_work(&s));
-            if busy {
-                let _ = frame
-                    .unminimize()
-                    .and_then(|_| frame.show())
-                    .and_then(|_| frame.set_focus());
-                if ask(
-                    &frame,
-                    "退出 NaiWa Phone",
-                    "退出将断开所有镜像并结束关联的 Agent 任务。请先保存独立屏中的进度。",
-                    "确认退出",
-                )
-                .is_err()
-                {
-                    host.closing.store(false, Ordering::Release);
-                    return;
-                }
-            }
-        }
-        host.closed.store(true, Ordering::Release);
         // Let the renderer close its decoder and zero the canvas before releasing the window.
         // Bound shutdown even when the renderer has already disappeared.
         for (label, child) in frame.app_handle().webview_windows() {
@@ -753,21 +706,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn active_leases_handoffs_and_live_tasks_need_an_exit_prompt() {
-        let idle = json!({"surfaces":[{"owners":0}],"agents":[{"phase":"done"},{"phase":"error"},{"phase":"denied"}],"pending":[],"handoffs":[]});
-        assert!(!has_work(&idle));
-        for (key, row) in [
-            ("pending", json!({"id":"one"})),
-            ("handoffs", json!("demo-a")),
-            ("agents", json!({"phase":"working"})),
-            ("surfaces", json!({"owners":1})),
-        ] {
-            let mut status = idle.clone();
-            status[key] = json!([row]);
-            assert!(has_work(&status));
-        }
-    }
     #[test]
     fn origin_and_document_are_both_required() {
         let good = if cfg!(windows) {

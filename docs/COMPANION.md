@@ -4,7 +4,7 @@ Companion 是可选的主屏通道。免安装的 USB、无线调试和独立显
 
 ## 安装维护者签名版
 
-USB 主屏的自定义输入需要 Companion 0.4.0。安装后由机主选择「NaiWa 电脑键盘」。先在项目的 GitHub Releases 中选择对应的桌面版本。提供签名版时，该版本会同时列出 `NaiWa-Companion-0.4.0.apk`、`NaiWa-Companion-0.4.0.signer-sha256.txt` 和 `SHA256SUMS.txt`。未配置发布签名的版本仍支持免安装 USB 投屏。源码里的 `NaiWa-Companion-unsigned.apk` 不能直接安装。
+USB 主屏的自定义输入需要 Companion 0.5.0。安装后由机主选择「NaiWa 电脑键盘」。先在项目的 GitHub Releases 中选择对应的桌面版本。提供签名版时，该版本会同时列出 `NaiWa-Companion-0.5.0.apk`、`NaiWa-Companion-0.5.0.signer-sha256.txt` 和 `SHA256SUMS.txt`。未配置发布签名的版本仍支持免安装 USB 投屏。源码里的 `NaiWa-Companion-unsigned.apk` 不能直接安装。
 
 - **电脑安装**。若 Windows 包已附带签名版，按[从 Studio 一键安装](#从-studio-一键安装)连接 USB 主屏，在电脑点一次安装。也可将单独下载并核验过的 APK 放进 `%LOCALAPPDATA%`，保留原文件名。此处的同名文件优先，请先确认其签名来源。
 - **手机安装**。在手机上下载该版 APK，或将核验后的原文件传到手机。在文件管理器中打开它，按系统提示仅为本次使用的来源允许安装，完成后可关闭该许可。
@@ -14,11 +14,11 @@ USB 主屏的自定义输入需要 Companion 0.4.0。安装后由机主选择「
 在下载目录中用 PowerShell 运行下列命令。`apksigner` 来自 [Android SDK Build Tools](https://developer.android.com/tools/apksigner)。
 
 ```powershell
-$apk = 'NaiWa-Companion-0.4.0.apk'
+$apk = 'NaiWa-Companion-0.5.0.apk'
 Get-FileHash -Algorithm SHA256 -LiteralPath $apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 apksigner verify --verbose --print-certs $apk
-Get-Content -LiteralPath .\NaiWa-Companion-0.4.0.signer-sha256.txt
+Get-Content -LiteralPath .\NaiWa-Companion-0.5.0.signer-sha256.txt
 ```
 
 文件 SHA-256 应与 `SHA256SUMS.txt` 的同名行一致。验签命令须成功，`Signer #1 certificate SHA-256 digest` 应与指纹文件和你从独立可信渠道取得的维护者指纹一致，比较时忽略大小写。首次安装前请向维护者确认指纹，单独依赖同一下载页上的两份文件无法验证发布者身份。证书指纹和 APK 文件摘要是两个不同的值。指纹不符时停止安装。
@@ -29,7 +29,7 @@ Get-Content -LiteralPath .\NaiWa-Companion-0.4.0.signer-sha256.txt
 
 打开应用即可看到投屏、电脑键盘和无障碍操控三张卡片。
 
-在 USB 主屏手动输入时，标准编辑框继续使用一次性无障碍令牌。自定义控件没有标准编辑节点时，桌面检查完整画面证据，临时助手复核窗口和版本。助手通过 Android Binder 调用权限受限的输入服务，核对提供方包名与 UID，服务仅接受持有 DUMP 权限的 Android shell UID，输入法核对应用、输入会话、锁屏状态和密码类型。短 ASCII 文本通过校验后走 scrcpy，中文和混合文本由输入法一次提交。此路径不访问系统剪贴板，不提供给 Agent 或剧本。输入结果不明时请先在手机上检查，程序不会重试。
+USB 主屏手动键入短 ASCII 文本时，桌面直接通过 scrcpy 发送按键。中文和混合文本优先使用标准编辑框的焦点凭据。没有可用节点时，临时助手核对 Companion 的 UID 和提供方身份，通过受 Android shell 权限保护的 Binder 通道，将内容交给本人已选中的「NaiWa 电脑键盘」。输入法核对当前会话、主屏和解锁状态，无需完整无障碍树。该路径不访问剪贴板，不提供给 Agent 或剧本。结果不明时不重发。
 
 | 入口 | 点按后的操作 |
 | --- | --- |
@@ -65,7 +65,7 @@ python companion/sign.py --self-test --apksig $env:APKSIG_JAR
 python -m pytest -q -W error tests/test_companion_icon.py tests/test_companion_sign.py tests/test_companion.py tests/test_studio_companion.py tests/test_studio_install.py tests/test_engine_folders.py tests/test_access_java.py
 ```
 
-- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.4.0 未签名包为 736311 字节，SHA-256 为 `c14ef12ccbb4b505e0e365e22032114c8d9ce43e138218955395c28cd30acc88`。
+- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.5.0 更新启动图标和[共享徽标](../brand/PRISM.md)后的未签名包为 530671 字节，SHA-256 为 `bbc8b4eeae004fd5b8f52abdb0bff7972d75f8379ca9508ac662ca3dbf9007e6`。
 - `build.py --apksig` 仅对临时副本验证 v3 签名能力，临时签名身份通过内存管道传递，验证后清理临时目录。发布版使用维护者签名，开发者也可自行签名。不要上传个人自签 APK、配对资料或签名材料。
 - 包名 `io.naiwa.companion`，最低 API 29，目标 API 35。Android 14 以上的整屏请求使用公开 API，在旧平台类库上通过运行时查找调用。实机编码能力、整屏回调、各系统设置入口和厂商兼容性仍需设备验证。编译通过不代表 Android 10–17 全部已实测。
 
@@ -93,7 +93,7 @@ python companion/release_sign.py --output-dir dist/phase3c/release
 python companion/release_sign.py --verify --output-dir dist/phase3c/release
 ```
 
-第一条命令先核验固定的未签名包。三项都为空时跳过签名，不生成 APK 或指纹文件，此时无需执行第二条命令。部分缺失、口令错误、证书指纹变化、原始包变更或同名输出已存在都会失败。签名步骤只在内存中解开密钥库，通过管道将密钥传给项目的签名检查程序。签名后核对 v3 签名、证书及包内每个条目，输出 `NaiWa-Companion-0.4.0.apk` 和 `NaiWa-Companion-0.4.0.signer-sha256.txt`。第二条命令可在清除全部签名环境变量后独立离线复核。
+第一条命令先核验固定的未签名包。三项都为空时跳过签名，不生成 APK 或指纹文件，此时无需执行第二条命令。部分缺失、口令错误、证书指纹变化、原始包变更或同名输出已存在都会失败。签名步骤只在内存中解开密钥库，通过管道将密钥传给项目的签名检查程序。签名后核对 v3 签名、证书及包内每个条目，输出 `NaiWa-Companion-0.5.0.apk` 和 `NaiWa-Companion-0.5.0.signer-sha256.txt`。第二条命令可在清除全部签名环境变量后独立离线复核。
 
 首次签名时自动从 Google Maven 下载 [apksig 8.6.1](https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.6.1/apksig-8.6.1.jar.sha256)，核对 SHA-256 `c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89` 后缓存在 `dist/phase3c/tools/apksig-8.6.1.jar`。离线签名与验签均可另加 `--apksig $env:APKSIG_JAR` 指定已下载的同版 JAR，仍会校验摘要。运行 `python -m pytest -q tests/test_release_sign.py` 时，具备该缓存或已配置此 JAR 环境变量即可用一次性身份验证完整流程，不读取维护者密钥。
 
@@ -103,7 +103,7 @@ python companion/release_sign.py --verify --output-dir dist/phase3c/release
 
 ```powershell
 $identity = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-Signer'
-$signed = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-0.4.0.apk'
+$signed = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-0.5.0.apk'
 python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output $signed --create
 ```
 
@@ -113,15 +113,15 @@ python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output 
 
 ## 从 Studio 一键安装
 
-1. 保留 Windows 包随附的维护者签名版，或把已核验的发布版或个人自签版放在 `%LOCALAPPDATA%\NaiWa-Companion-0.4.0.apk`。电脑端优先使用该路径下的文件，文件不存在时才查找随附版本。
+1. 保留 Windows 包随附的维护者签名版，或把已核验的发布版或个人自签版放在 `%LOCALAPPDATA%\NaiWa-Companion-0.5.0.apk`。电脑端优先使用该路径下的文件，文件不存在时才查找随附版本。
 2. USB 连接手机，确认调试许可。在 Studio 中连接这台手机的主屏，结束占用该设备的 Agent 任务。打开连接面板，点击安装 Companion。若手机系统另有安装确认，请在手机完成。
-3. 收到成功回执后，在手机应用列表打开 NaiWa Companion。系统键盘、无障碍、证书配对和录屏仍由机主决定。若等待超时或未收到成功回执，先看手机上安装是否已完成，再检查厂商 USB 安装设置和旧版本签名。应用不会自动重试、卸载旧版或降级。
+3. 收到成功回执后，在手机应用列表打开「NaiWa 伴侣」。系统键盘、无障碍、证书配对和录屏仍由机主决定。若等待超时或未收到成功回执，先看手机上安装是否已完成，再检查厂商 USB 安装设置和旧版本签名。应用不会自动重试、卸载旧版或降级。
 
 该入口只供本地桌面使用。未签名包、其他版内容、路径替换、模拟器、无线连接和副窗均不接受。推送前核对当前机身、原有 ADB 传输编号以及包内全部条目的 SHA-256 汇总，再将已检查的同一份字节流交给 Android 包管理器。维护者和个人签名工具均使用 apksig 验证，安装时由 Android 验证签名和升级身份。MCP 不提供安装工具。
 
 ## 启动图标
 
-Companion 0.4.0（`versionCode=5`）的普通和圆形启动入口共用 `@mipmap/ic_launcher`。唯一图源为项目所有者提供的 [phone_logo.png](../brand/phone_logo.png)。构建脚本在临时目录中按比例缩放整幅透明原图。对 mdpi 至 xxxhdpi 五档分别生成边长 48、72、96、144、192 像素的图标，并居中放入边长 108、162、216、324、432 像素的透明前景。系统负责应用启动器形状，背景色保留为 `#D0E8E8`。手机投屏通知的小图标独立保留。
+Companion 0.5.0（`versionCode=6`）的普通和圆形启动入口共用 `@mipmap/ic_launcher` 和名称「NaiWa 伴侣」。图源为项目所有者提供的 [phone_logo.png](../brand/phone_logo.png)。从 mdpi 到 xxxhdpi，传统图标边长分别为 48、72、96、144、192 像素。自适应图标将原图缩放至边长 74、112、148、222、296 像素，居中放入边长 108、162、216、324、432 像素的透明画布。前景目标宽度为画布的 68.75%，两侧留白按像素取整。系统应用启动器蒙版，背景色保留为 `#D0E8E8`。手机投屏通知的小图标独立保留。
 
 [启动图标测试](../tests/test_companion_icon.py) 核对原图摘要、透明留白及圆形安全区。构建验收从 APK 中解出全部十张 PNG，比对尺寸和每个 RGBA 像素，并核对 `android:icon`、`android:roundIcon` 和图层的编译后引用。0.3.0 已通过临时 v3 签名、签名证书和签名前后包内文件一致性校验。未安装到手机，厂商桌面实际显示效果仍待实机核对。
 
@@ -207,12 +207,10 @@ Companion 0.4.0（`versionCode=5`）的普通和圆形启动入口共用 `@mipma
 
 ## 电脑键盘中文直输
 
-1. 在 Companion 的「电脑键盘」区先点「启用 NaiWa 电脑键盘」，由本人在系统中启用，再回到同一按钮点「切换输入法」。在已获本次操控授权的主屏打开空白测试便笺，点按普通输入框。看到绿色输入条后可在桌面再次体检，查看 Unicode 一栏。体检只查询状态。
-2. 在电脑中文输入法完成选词，如 `奶蛙你好🙂`。组合候选只显示在电脑。手机通过当前可见的输入法向同一个前台应用执行一次 `commitText`。测试中间插入、选区替换、`Ctrl+A` 和 `Shift+Enter`。用手机端实际文本核对未重复写入、未拆分表情。需要退出时轻触绿色输入条，切回原键盘。
-3. 应用同时检查主屏、编辑器归属、焦点、敏感属性和短期凭据。编辑后的整段文字最多为 4096 个 UTF-16 代码单元，选区替换会先扣除选中部分。常用汉字占 1 个单元，单个表情可能占 2 个或更多单元。超过上限会在提交前拒绝。输入法未启用时，完整可读的普通编辑框可由无障碍整值写入并核对选区。密码框、系统授权页和无法确认的目标拒绝写入。快捷键依赖可见的电脑键盘。
-4. 电脑键盘提交后，如果手机仍显示原文或光标尚未到位，后台最多等 80 毫秒，再核对一次原编辑框。期间切换输入法、失去焦点或撤销授权都会中止核对。遇到断线、超时、缺失回读确认或读回不一致时不自动改道、不补发。先查看手机上的文字和光标位置，再决定下一步。
-5. 在非空普通编辑框按 `Ctrl+A` 时，手机刷新并核对原编辑框和当前选区，只将该框的 UTF-16 长度交给可见的电脑键盘，直接设置选区，不调用系统全选菜单。若应用仍自行弹出浮层，后续操作会继续受保护。请本人关闭浮层、重新确认焦点，再检查选区是否正确。
-6. 部分系统搜索框会在首次输入时显示清除按钮，清空后收起。手机只在原节点、窗口、焦点及类型仍匹配且回读文字完全一致时，为这种变化附上 `resized_search` 回执。该回执只允许搜索框右边缘按预期方向移动，距离上限为两倍框高。电脑键盘和无障碍两种输入均适用。回执仅供本次回读核对，下一次写入须重新验证。
+1. 在 Companion 的「电脑键盘」区先点「启用 NaiWa 电脑键盘」，由本人在系统中启用，再回到同一按钮点「切换输入法」。在已获本次操控授权的主屏打开空白测试便笺，点按普通输入框。看到深色输入条后可在桌面再次体检，查看 Unicode 一栏。体检只查询状态。
+2. 在电脑中文输入法完成选词，如 `奶蛙你好🙂`。组合候选只显示在电脑。手机通过当前可见的输入法向同一个前台应用执行一次 `commitText`。测试中间插入、选区替换、`Ctrl+A` 和 `Shift+Enter`。用手机端实际文本核对未重复写入、未拆分表情。需要退出时轻触深色输入条，切回原键盘。
+3. 在无线主屏上，手势和导航键由已授权的无障碍服务直接派发。手动键入优先使用当前可见的「NaiWa 电脑键盘」，不依赖页面层级。未切换输入法时，普通文本可使用系统当前焦点的整值写入。对 XWeb 等没有标准编辑节点的视图和需要保留既有密码的输入框，请使用电脑键盘。快捷键依赖当前输入连接，应用可能不支持全部快捷键。
+4. 机主输入成功回执表示指令已派发。手机端读回受限时，请查看实际输入结果。未收到回执时不自动改道、不重发。Agent 文本仍需单次焦点凭据和同一编辑框的读回校验，密码框和 PIN 输入始终拦截。
 
 ## 本次投屏共享目录
 
@@ -244,13 +242,14 @@ Companion 0.4.0（`versionCode=5`）的普通和圆形启动入口共用 `@mipma
 | 控制 | 4 字节无符号大端长度加 UTF-8 JSON。请求上限 64 KiB，响应上限 2 MiB。`v=1`，每连接 `seq` 从 1 递增，响应回显同一序号。 |
 | 连接 | `info` 不获取画面。`open` 选择 `profile`、`codec`、`fps`，返回主屏逻辑尺寸、编码尺寸及随机租约。第二条连接通过 `video` 绑定该租约，仅允许一个视频消费者。 |
 | 视频 | 每包是大端 `>BQI` 的 13 字节头和负载，依次为类型、微秒 PTS、字节数。类型 0 为依赖帧，1 为关键帧，2 为编码配置，3 为空心跳。负载上限 8 MiB。硬件编码器请求零 B 帧。拥堵时丢弃失效的整组依赖帧，等待新关键帧。 |
-| 控制动作 | `snapshot` 返回主屏逻辑坐标。仅完整、安全的树可签发 5 秒单次凭据。`act` 会重读界面并核对指纹、焦点、代次与遮挡区。电脑侧仅同一工作线程可消费凭据。`wait` 通过无障碍事件唤醒。`packages` 只枚举有启动入口的应用。`applications` 由系统包管理器读取本地语言应用名，搜索留在电脑端。`idr` 请求刷新，`ping` 维持空闲控制连接。 |
+| 机主操作 | `manual` 只接受机主已授权的本次完整投屏和对应的控制连接。每次操作都会作废既有 Agent 凭据。 |
+| Agent 操作 | `snapshot` 返回主屏逻辑坐标。仅完整、安全的树可签发 5 秒单次凭据。`act` 会重读界面并核对指纹、焦点、代次与遮挡区。电脑侧仅同一工作线程可消费凭据。`wait` 通过无障碍事件唤醒。`packages` 只枚举有启动入口的应用。`applications` 由系统包管理器读取本地语言应用名，搜索留在电脑端。`idr` 请求刷新，`ping` 维持空闲控制连接。 |
 | 文件 | `put` 和 `get` 使用单独的 TLS 连接。`put` 先获得 `ready`，再按声明长度发送原始字节，待手机回读确认。`get` 先返回长度与 SHA-256，再返回原始字节。 |
 | 目录 | `directory` 通过第三条独立双向 TLS 连接绑定当前主屏视频租约。验证通过后只接受一次 `NWF1` 请求。手机复核前台状态、当前租约和授权版本，拒绝并发传输。 |
 
 Android 14 及以上，操控会话明确请求 `MediaProjectionConfig.createConfigForDefaultDisplay()`，还须等待整屏尺寸回调。单应用录屏即使恰好与整屏同尺寸，也不会由只读升级为可控。显示器旋转、尺寸或密度变化会终止旧租约并撤销旧操作依据。重新连接时沿用用户尚未撤销的前台录屏授权，调整原虚拟显示器并绑定新编码表面。操控位置由视频像素中心换算到手机逻辑像素。
 
-手机端允许普通系统设置页，保留密码框、系统授权页、焦点不确定或层级不完整时的写入限制。桌面侧按 [安全策略](SAFETY.md) 对 Agent 执行支付界面保护、可选严格审批及人工接管。原始视频只发给获授权的人工端。Agent 不会收到原始帧、配对口令或文件传输内容。
+手机端要求本人授权本次整屏操控。机主手势、导航和输入不要求完整控件树。Agent 和剧本仍须逐次核验页面。密码框和支付 PIN 不提供操作凭据，其他受保护动作由本人单次批准。原始视频只发给人工端。详见[安全策略](SAFETY.md)。
 
 H.264 清晰档长边上限 1920、请求码率 7.5 Mbps，均衡档长边上限 1600、请求码率 6 Mbps。视频帧率沿用电脑端选择。H.265 保留原档位，实际尺寸和码率受手机硬件编码器约束。
 
@@ -258,4 +257,4 @@ H.264 清晰档长边上限 1920、请求码率 7.5 Mbps，均衡档长边上限
 
 `tests/test_companion.py` 使用临时加密身份和本机回环，覆盖 Python 到真实 JVM JSSE 的互认、错证拒绝、帧队列、同尺寸单应用只读约束、两种编码的合成数据、半像素映射、stdio 转发器经 Streamable HTTP 到双向 TLS 的调用、Gateway 写入及接管、隐私投影、重连后旧会话失效、断线不重放、单文件校验与拒绝覆盖。JSSE 回环使用无扩展的手机样式自签证书，走两端真实 TLS 和 `NWF1` 实现，以内存目录代替 Android 存储。`tests/test_studio_companion.py` 经临时 TLS 服务校验中文提交、快捷键、真实标签投影、文件授权与撤销。JVM 单独校验中文、表情和 UTF-16 选区边界。
 
-下一轮华为真机复验时，先关闭 USB 免安装会话，再以 Companion 单独启动，依次核对证书、获准投屏、绿色键盘条、中文选词、四个根目录的授权范围、重名和撤销。用同一无敏感测试样本双向传输并对比两份摘要。最后停止投屏，确认桌面失去镜像、旧授权不可用。AndroidKeyStore、MediaCodec、MediaProjection、无障碍、IME、系统文件选择器和 MediaStore 均待实机验证。本轮没有安装 APK 或连接实体手机。
+下一轮华为真机复验时，先关闭 USB 免安装会话，再以 Companion 单独启动，依次核对证书、获准投屏、深色键盘条、中文选词、四个根目录的授权范围、重名和撤销。用同一无敏感测试样本双向传输并对比两份摘要。最后停止投屏，确认桌面失去镜像、旧授权不可用。AndroidKeyStore、MediaCodec、MediaProjection、无障碍、IME、系统文件选择器和 MediaStore 均待实机验证。本轮没有安装 APK 或连接实体手机。

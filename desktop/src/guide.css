@@ -4,7 +4,7 @@
   margin:0;padding:0;overflow:hidden;color:var(--fg);background:transparent;
   --veil:rgba(15,20,34,.28);--guide-shadow:rgba(15,23,42,.18)
 }
-[data-theme=graphite] .guide-dialog{--veil:rgba(4,5,8,.56);--guide-shadow:rgba(0,0,0,.52)}
+[data-tone=dark] .guide-dialog{--veil:rgba(4,5,8,.56);--guide-shadow:rgba(0,0,0,.52)}
 .guide-dialog::backdrop{background:transparent}
 .guide-shade{position:absolute;inset:0;clip-path:inset(8px round 20px);pointer-events:none}
 .guide-dim,.guide-ring{position:absolute;pointer-events:none}

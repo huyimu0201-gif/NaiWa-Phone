@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <resources>
-    <string name="app_name">NaiWa Companion</string>
+    <string name="app_name">NaiWa 伴侣</string>
     <string name="keyboard">NaiWa 电脑键盘</string>
     <string name="access_name">NaiWa · 已配对电脑操控</string>
     <string name="access_info">仅在你主动投屏并允许操控期间，已配对电脑可读取界面、点击和输入。只接受主屏操作。请先关闭敏感页面。停止投屏会立即中止远程访问。</string>

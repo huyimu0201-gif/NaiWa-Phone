@@ -168,7 +168,7 @@ def test_demo_parent_independent_app_current_decision_and_profile_restart(tmp_pa
         )
 
     async def run():
-        async with native_parent(runtime) as (http, address, secret, _):
+        async with native_parent(runtime) as (http, address, secret, proc):
 
             async def local(op, **data):
                 return await admin(http, address, secret, op=op, **data)
@@ -200,6 +200,7 @@ def test_demo_parent_independent_app_current_decision_and_profile_restart(tmp_pa
             async with asyncio.timeout(3):
                 while not (pending := (await local("status"))["pending"]):
                     await asyncio.sleep(0.01)
+            assert await asyncio.wait_for(proc.stdout.readexactly(1), timeout=2) == b"R"
             (review,) = pending
             assert review["current"] and not review["virtual"] and review["package"] == READER
             assert (await local("decide", device=review["device"], id=review["id"], allow=False))[
@@ -255,10 +256,9 @@ def test_stdio_role_projection_survives_real_bridge_and_cannot_call_desktop(tmp_
                         tool(10, "phone_handoff", session=lease["session"])
                     )
                     assert result["result"]["structuredContent"]["human"]
-                    assert (await admin(http, address, secret, op="status"))["agents"][-1][
-                        "phase"
-                    ] == "handoff"
-                    await admin(http, address, secret, op="resume", **DISPLAY)
+                    held = await admin(http, address, secret, op="status")
+                    assert held["agents"][-1]["phase"] == "handoff"
+                    await admin(http, address, secret, op="resume", **held["handoff_controls"][0])
                 finally:
                     session.close()
                     await proxy.close()

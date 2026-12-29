@@ -7,9 +7,14 @@ import {Segments,useStill} from './transition'
 import {transitionFor} from './motion'
 import type {Agent,Checkup,Device,Target} from './api'
 import {Action,AppMark,Icon} from './art'
-import {Pet} from './Pets'
+import {ActivityHeatmap} from './ActivityHeatmap'
+import {DynamicIsland} from './DynamicIsland'
+import {RollingNumber} from './NumberRoll'
+import {usePointerPrism} from './optics'
+import {Pet,StudioPetPerch} from './Pets'
+import {ThemePopoverButton} from './ThemePicker'
 import type {Glyph} from './art'
-import {compact,connect,disconnected,discover,get,keypress,navigate,select,sheet,showTutorial,useDesk,windowOp} from './desk'
+import {backgroundPending,compact,connect,disconnected,discover,emergencyDevice,get,keypress,navigate,openReview,select,sheet,showTutorial,useDesk,windowOp} from './desk'
 import type {Page,Sheet} from './desk'
 import {DemoControls,ResumeUnit} from './Drawer'
 import {AgentBar,move} from './Handset'
@@ -21,51 +26,67 @@ export function Titlebar({layout,theme}:{layout:Layout;theme:Theme}){
   const {host,live,page,presented,sheet,reviewing,surface}=useDesk()
   const primary=page==='overview'&&presented&&!sheet&&!reviewing&&!surface?.busy&&!surface?.human
   return <header className="titlebar" onPointerDown={move}>
-    <Action name="window" data-guide="menu" hint={layout.rail?'展开侧栏':'折叠侧栏'} onClick={layout.toggle} aria-pressed={!layout.rail||layout.peek}/>
-    <AppMark size={28}/><h1>NaiWa <span>Studio</span></h1>
-    <span className="demo-label">{host.demo?'离线演示':'真机模式'}</span>
-    <div className="spring"/>
-    <span className="secure"><Icon name="lock" size={14}/>{live?'本机连接':'服务已断开'}</span>
-    <Action name={theme.dark?'sun':'moon'} hint={theme.dark?'切换至浅色':'切换至曜石深色'} onClick={theme.toggle}/>
-    <Action name="help" hint="帮助与新手教程" onClick={()=>showTutorial()}/>
-    <button className={'to-compact '+(primary?'primary':'soft')} data-guide="compact" title="收起工作台 · Alt + S" onClick={compact}><Icon name="phone" size={16}/>收起工作台</button>
-    <i className="rule"/>
-    <Action name="pin" hint="窗口置顶" aria-pressed={host.pinned} onClick={()=>windowOp('pin')}/>
-    <Action name="minus" hint="最小化窗口" onClick={()=>windowOp('minimize')}/>
-    <Action name="close" hint="关闭应用" className="danger" onClick={()=>windowOp('close')}/>
+    <div className="titlebar-left row">
+      <Action name="window" data-guide="menu" hint={layout.rail?'展开侧栏':'折叠侧栏'} onClick={layout.toggle} aria-pressed={!layout.rail||layout.peek}/>
+      <AppMark size={26}/><h1>NaiWa <span>Studio</span></h1>
+      <span className="demo-label">{host.demo?'离线演示':'真机模式'}</span>
+    </div>
+    <DynamicIsland theme={theme}/>
+    <div className="titlebar-right row">
+      <span className="secure"><Icon name="lock" size={13}/>{live?'本机连接':'服务已断开'}</span>
+      <ThemePopoverButton theme={theme}/>
+      <Action name="help" hint="帮助与新手教程" onClick={()=>showTutorial()}/>
+      <button className={'to-compact '+(primary?'primary':'soft')} data-guide="compact" title="收起工作台 · Alt + S" onClick={compact}><Icon name="phone" size={16}/><span>收起工作台</span></button>
+      <i className="rule"/>
+      <Action name="pin" hint="窗口置顶" aria-pressed={host.pinned} onClick={()=>windowOp('pin')}/>
+      <Action name="minus" hint="最小化窗口" onClick={()=>windowOp('minimize')}/>
+      <Action name="close" hint="隐藏到系统托盘" className="danger" onClick={()=>windowOp('close')}/>
+    </div>
   </header>
 }
-function Unit({row,i,leave}:{row:Device;i:number;leave:()=>void}){
+function Unit({row,i,leave,hovered,hoverId,onHover}:{row:Device;i:number;leave:()=>void;hovered:boolean;hoverId:string;onHover:(id:string)=>void}){
   const d=useDesk()
+  const still=useStill()
   const panes=d.snapshot.panes.filter(p=>p.device===row.device)
   const surface=d.snapshot.surfaces.find(s=>s.device===row.device&&s.online&&!s.child)
+  const pending=d.snapshot.pending.find(p=>p.device===row.device)
   const handoff=d.snapshot.handoffs.includes(row.device)
   const selected=d.target?.device===row.device
   const viewing=panes.some(p=>d.snapshot.surfaces.some(s=>same(s,p)&&s.online))
   const closed=selected?disconnected(d):[true,false].some(virtual=>disconnected(d,{device:row.device,virtual}))
-  const text=handoff?'已接管':viewing?'可观看':row.state!=='device'?'待授权':closed?'镜像已断开':surface?'在线 · 可连接':'设备在线'
+  const text=pending?'待审批':handoff?'已接管':viewing?'可观看':row.state!=='device'?'待授权':closed?'镜像已断开':surface?'在线 · 可连接':'设备在线'
   function choose(){
     leave()
+    if(pending){openReview(pending);return}
     const target=panes.find(p=>same(p,d.target))??panes[0]
     if(!target&&surface&&d.host.demo){
       const {codec,profile,fps,route}=surface
       void connect({...targetOf(surface),codec,profile,fps,route})
     }else select(target??(surface?targetOf(surface):{device:row.device,virtual:false}))
   }
-  return <button className={'device tone-'+i%4} aria-pressed={selected} disabled={d.busy}
-    title={label(row)+' · '+text} aria-label={label(row)+' · '+text} onClick={choose}>
+  return <button className={'device prism-surface prism-ripple tone-'+i%4+(pending?' has-pending':'')} aria-pressed={selected} disabled={d.busy}
+    title={label(row)+' · '+text} aria-label={label(row)+' · '+text}
+    onPointerEnter={()=>onHover(row.device)} onFocus={()=>onHover(row.device)}
+    onClick={choose}>
+    {!still&&hovered&&!selected&&<m.i aria-hidden="true" className="device-hover-spot" layoutId={hoverId}
+      style={{borderRadius:12}} transition={transitionFor(still)}/>}
     <span className="device-case"><i/>{i+1}</span>
     <span className="device-id"><b>{brands[row.brand]||'Android'} <span>{row.device}</span></b>
       <small>{routes[row.route]} · {text}</small>
     </span>
-    <i className={'online-dot '+(handoff?'hold':viewing?'on':'')} title={text}/>
+    {pending&&<span className="device-pending-badge" data-testid={'sidebar-pending-'+row.device}>待批</span>}
+    <i className={'online-dot '+(pending||handoff?'hold':viewing?'on':'')} title={text}/>
   </button>
 }
 export function Sidebar({layout}:{layout:Layout}){
   const d=useDesk()
   const still=useStill()
   const navId=useId()
+  const navHoverId=useId()
+  const devHoverId=useId()
   const [looking,busy]=useState(false)
+  const [hoveredNav,setHoveredNav]=useState<Page|null>(null)
+  const [hoveredDev,setHoveredDev]=useState<string|null>(null)
   const rows=d.devices.slice()
   for(const s of d.snapshot.surfaces)
     if(!rows.some(r=>s.device===r.device))rows.push({device:s.device,brand:'generic',route:s.route,state:'device'})
@@ -78,10 +99,15 @@ export function Sidebar({layout}:{layout:Layout}){
       layout={!still&&!layout.overlay} layoutDependency={layout.rail} style={{originX:0}}
       initial={still?false:{opacity:0}}
       animate={{opacity:1}} transition={transitionFor(still)}>
-      <nav>
+      <nav onPointerLeave={()=>setHoveredNav(null)}
+        onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setHoveredNav(null)}}>
         {nav.map(([page,icon,title])=><button key={page} title={title} aria-label={title} data-guide={page}
+          className="prism-surface prism-ripple"
           aria-current={page===d.page?'page':undefined}
+          onPointerEnter={()=>setHoveredNav(page)} onFocus={()=>setHoveredNav(page)}
           onClick={()=>go(page)}>
+          {!still&&hoveredNav===page&&page!==d.page&&<m.i aria-hidden="true" className="nav-hover-spot" layoutId={navHoverId}
+            style={{borderRadius:12}} transition={transitionFor(still)}/>}
           {page===d.page&&<m.i aria-hidden="true" className="nav-selection" layoutId={still?undefined:navId}
             style={{borderRadius:12}} transition={transitionFor(still)}/>}
           <Icon name={icon} size={18}/><span>{title}</span></button>)}
@@ -89,8 +115,10 @@ export function Sidebar({layout}:{layout:Layout}){
       <div className="device-head row"><span>设备</span><small>{rows.length}</small><div className="spring"/>
         <Action name="refresh" data-guide="devices" hint="刷新设备列表" size={15} disabled={looking} className={looking?'turning':''}
           onClick={async()=>{busy(true);await discover();busy(false)}}/></div>
-      <div className="devices scroll">
-        {rows.map((row,i)=><Unit key={row.device} row={row} i={i} leave={leave}/>)}
+      <div className="devices scroll" onPointerLeave={()=>setHoveredDev(null)}
+        onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setHoveredDev(null)}}>
+        {rows.map((row,i)=><Unit key={row.device} row={row} i={i} leave={leave}
+          hovered={hoveredDev===row.device} hoverId={devHoverId} onHover={setHoveredDev}/>)}
         {!rows.length&&<button className="soft wide" onClick={discover} aria-label="发现本机设备"><Icon name="search"/><span>发现本机设备</span></button>}
         {held.map(device=><ResumeUnit key={device} device={device}/>)}
       </div>
@@ -108,8 +136,8 @@ const actions:[Sheet,Glyph,string,string][]=[
 ]
 export function StudioTools(){
   const {sheet:current}=useDesk()
-  return <div role="group" aria-label="镜像工具" className="studio-tools frost">
-    {actions.map(([id,icon,title,keys])=><button key={id} data-guide={id} aria-pressed={id===current}
+  return <div role="group" aria-label="镜像工具" className="studio-tools frost prism-surface">
+    {actions.map(([id,icon,title,keys])=><button key={id} data-guide={id} className="prism-surface" aria-pressed={id===current}
       aria-label={'打开'+title} title={title+(keys?' · '+keys:'')}
       onClick={()=>sheet(id===current?'':id)}>
       <Icon name={icon} size={19}/><span>{title}</span>
@@ -122,8 +150,9 @@ export function WorkspaceHeader(){
   const device=d.devices.find(x=>x.device===d.target?.device)
   const controls=s?.route==='secure'&&s.capabilities?.control!=='available'
     ?s.capabilities?.control==='blocked'?'仅可观看 · 手机未授权操控':'可观看 · 操控待核验':'可直接操控'
+  const orbState=d.presented?(s?.busy&&!s?.human?'active':s?.human?'handoff':'ready'):'idle'
   return <div className="preview-heading row">
-    <i className={'online-dot '+(d.presented?'on':'')}/>
+    <i className="prism-orb prism-orb--sm" data-orb-state={orbState} aria-hidden="true"/>
     <strong>{device?brands[device.brand]||'Android':'设备预览'}</strong>
     <span>{d.target?.device}</span>
     {d.presented&&(s?.busy||s?.human)&&!d.reviewing&&!d.sheet?<AgentBar/>:<span className="live-label">{d.presented?(s?.human?'已接管':s?.busy?'协作中':controls):
@@ -131,6 +160,48 @@ export function WorkspaceHeader(){
     <div className="spring"/>
     {s&&<span className="profile">{s.codec==='h265'?'H.265':'H.264'} · {profiles[s.profile]}</span>}
     <Action name="more" hint="镜像设置" onClick={()=>sheet('connect')} size={18}/>
+  </div>
+}
+function StageQuickStart(){
+  const d=useDesk()
+  const prism=usePointerPrism<HTMLElement>()
+  const ready=!!d.target
+  return <div className="quickstart-wrap">
+    <div className="quickstart-mascot" aria-hidden="true">
+      <img src="./naiwa-hero-idle.webp" alt="" width="112" height="112" draggable={false}/>
+    </div>
+    <section className="quickstart-card frost prism-surface" data-testid="stage-quickstart" aria-label="快速连接" {...prism}>
+      <div className="quickstart-head">
+        <span className="quickstart-icon" aria-hidden="true"><Icon name="phone" size={16}/></span>
+        <div>
+          <h3>{ready?'设备已就绪':'连接一台 Android 设备'}</h3>
+          <small>USB 或局域网无线 · 仅本机回环</small>
+        </div>
+      </div>
+      <ol className="quickstart-steps">
+        <li><b>1</b><span>手机开启「USB 调试」，用数据线连接电脑</span></li>
+        <li><b>2</b><span>在手机上允许本机的调试授权</span></li>
+        <li><b>3</b><span>选择设备，打开镜像</span></li>
+      </ol>
+      <div className="quickstart-actions">
+        {ready
+          ? <button type="button" className="primary" disabled={d.busy} onClick={()=>sheet('connect')}><Icon name="settings" size={15}/>连接设置</button>
+          : <button type="button" className="primary" disabled={d.busy} onClick={discover}><Icon name="usb" size={15}/>发现设备</button>}
+        <button type="button" className="soft" onClick={()=>navigate('pair')}><Icon name="qr" size={15}/>无线配对</button>
+        <button type="button" className="soft" onClick={()=>navigate('guide')}><Icon name="health" size={15}/>设备体检</button>
+      </div>
+      <small className="quickstart-note">本次服务有任务后，这里会改为显示任务记录。</small>
+    </section>
+  </div>
+}
+export function StageIdleHeatmap(){
+  const d=useDesk()
+  if(!d.host.studio||d.pane||d.presented)return null
+  if(d.snapshot.tasks.length===0)return <div className="stage-idle-card is-quickstart">
+    <StageQuickStart/>
+  </div>
+  return <div className="stage-idle-card">
+    <ActivityHeatmap tasks={d.snapshot.tasks} variant="stage"/>
   </div>
 }
 export function WorkspaceFooter(){
@@ -149,24 +220,26 @@ export function WorkspaceFooter(){
   }
   const interactive=operable(s)&&d.presented
   return <div className="preview-foot">
-    {target&&<div className="preview-commands row between">
-      <Segments data-guide="screens" role="group" aria-label="镜像屏幕">
-        {[false,true].map(v=><button key={String(v)} disabled={d.busy||v&&(primaryOnly||inChild)}
-          title={v&&primaryOnly?'Companion 仅支持主屏':v&&inChild?'独立屏已在应用窗口中打开':display(v)}
-          aria-pressed={v===target.virtual} onClick={()=>pick(v)}>{display(v)}</button>)}
-      </Segments>
-      {d.pane?<div className="system-keys row frost" data-guide="navigation">
-        <Action name="back" hint="返回" disabled={!interactive} onClick={()=>keypress('back')}/>
-        <Action name="home" hint="主页" disabled={!interactive} onClick={()=>keypress('home')}/>
-        <Action name="recent" hint="最近任务" disabled={!interactive} onClick={()=>keypress('recent')}/>
-      </div>:<button className="primary" disabled={d.busy||device&&device.state!=='device'||target.virtual&&(primaryOnly||inChild)}
-        onClick={()=>open(target)}>{disconnected(d)?'重新连接':'查看'}{display(target.virtual)}</button>}
-      {d.presented&&s?<VideoReadout key={s.video.stream}/>:<small>{d.busy?'正在连接':'待连接'}</small>}
-    </div>}
-    {!target&&<div className="preview-empty row">
-      <button className="primary" onClick={discover}><Icon name="usb" size={16}/>发现设备</button>
-      <button className="soft" onClick={()=>navigate('pair')}><Icon name="qr" size={16}/>无线配对</button>
-    </div>}
+    <div className="preview-foot-dock frost prism-surface">
+      <StudioPetPerch/>
+      {target?<div className="preview-commands row between">
+        <Segments data-guide="screens" role="group" aria-label="镜像屏幕">
+          {[false,true].map(v=><button key={String(v)} disabled={d.busy||v&&(primaryOnly||inChild)}
+            title={v&&primaryOnly?'Companion 仅支持主屏':v&&inChild?'独立屏已在应用窗口中打开':display(v)}
+            aria-pressed={v===target.virtual} onClick={()=>pick(v)}>{display(v)}</button>)}
+        </Segments>
+        {d.pane?<div className="system-keys row" data-guide="navigation">
+          <Action name="back" hint="返回" disabled={!interactive} onClick={()=>keypress('back')}/>
+          <Action name="home" hint="主页" disabled={!interactive} onClick={()=>keypress('home')}/>
+          <Action name="recent" hint="最近任务" disabled={!interactive} onClick={()=>keypress('recent')}/>
+        </div>:<button className="primary" disabled={d.busy||device&&device.state!=='device'||target.virtual&&(primaryOnly||inChild)}
+          onClick={()=>open(target)}>{disconnected(d)?'重新连接':'查看'}{display(target.virtual)}</button>}
+        {d.presented&&s?<VideoReadout key={s.video.stream}/>:<small>{d.busy?'正在连接':'待连接'}</small>}
+      </div>:<div className="preview-empty row">
+        <button className="primary" onClick={discover}><Icon name="usb" size={16}/>发现设备</button>
+        <button className="soft" onClick={()=>navigate('pair')}><Icon name="qr" size={16}/>无线配对</button>
+      </div>}
+    </div>
   </div>
 }
 export const checkLabels:Record<string,string>={adb:'设备连接',video:'视频编码',virtual_display:'独立屏',touch:'触控权限',unicode:'文字输入',accessibility:'控件读取',secure:'加密连接',transport:'传输通道'}
@@ -223,7 +296,7 @@ function Lane({agent:a}:{agent:Agent}){
     <span className="lane-data">
       <span className="row"><b>{agents[a.client]}</b><small>{a.device} · {display(a.virtual)}</small><span className="spring"/><em>{phases[a.phase]}</em></span>
       <span className="progress">{steps.map(step=><span title={step===a.steps?a.action:'步骤 '+step} key={step}/>)}
-        <small>{a.steps} 步</small></span>
+        <small><RollingNumber value={a.steps} suffix=" 步"/></small></span>
     </span>
   </button>
 }
@@ -261,12 +334,14 @@ function Divider({layout}:{layout:Layout}){
 export function Inspector({layout}:{layout:Layout}){
   const d=useDesk(),still=useStill()
   const tasks=[...d.snapshot.tasks].sort((a,b)=>b.time.localeCompare(a.time)).slice(0,4)
+  const bgPending=backgroundPending(d)
+  const f8Device=emergencyDevice(d)
   return <>
     <Divider layout={layout}/>
     <m.aside className="inspector scroll" initial={still?false:{transform:'translateX(12px)',opacity:0}}
         animate={{transform:'translateX(0px)',opacity:1}} transition={transitionFor(still)}>
       <section className="inspector-part lanes">
-        <div className="row between part-title"><h2>协作任务 <span>{d.snapshot.agents.length}</span></h2>
+        <div className="row between part-title"><h2>协作任务 <span><RollingNumber value={d.snapshot.agents.length}/></span></h2>
           <button className="text-btn" onClick={()=>navigate('audit')}>查看回放<Icon name="right" size={13}/></button></div>
         {d.snapshot.agents.map(a=><Lane key={a.task} agent={a}/>)}
         {!d.snapshot.agents.length&&<div className="lane-empty">
@@ -277,13 +352,20 @@ export function Inspector({layout}:{layout:Layout}){
       </section>
       <section className="inspector-part safety">
         <div className="row between part-title"><h2>操作审批</h2>
-          <button className="text-btn" data-guide="policy" onClick={()=>navigate('settings')}>{d.snapshot.approval_mode==='strict'?'严格模式':'极速直通'}<Icon name="right" size={13}/></button>
+          <button className="text-btn" data-guide="policy" onClick={()=>navigate('settings')}>{d.snapshot.approval_mode==='strict'?'严格模式':'默认审批'}<Icon name="right" size={13}/></button>
         </div>
-        <div className="row"><span className="safe-mark"><Icon name="shield" size={18}/></span>
-          <div><b>{d.surface?.human?'本设备由你接管':d.snapshot.pending.length?d.snapshot.pending.length+' 项待审批':'没有待审批的操作'}</b>
-            <small>{d.snapshot.approval_mode==='strict'?'新请求将在这里显示，30 秒内有效':'支付页对 Agent 黑屏并禁止操作'}</small></div>
+        <div className={'safety-card prism-surface row'+(d.snapshot.pending.length?' has-pending':'')}><span className="safe-mark"><Icon name="shield" size={18}/></span>
+          <div><b>{d.snapshot.pending.length?d.snapshot.pending.length+' 项待审批':d.surface?.human?'本设备由你接管':'没有待审批的操作'}</b>
+            <small>{bgPending.length?'其他设备待审批不会打断当前操控，点击下方切换复核':d.snapshot.approval_mode==='strict'?'新请求将在这里显示，30 秒内有效':'密码始终禁止，其余敏感操作需确认'}</small></div>
         </div>
-        <div className="safety-key row between" data-guide="handoff"><span><Icon name="hand" size={16}/>随时接管当前设备</span><kbd>F8</kbd></div>
+        {bgPending.length>0&&<div className="safety-pending-list" data-testid="inspector-bg-pending">
+          {bgPending.map(req=><button key={req.id} type="button" className="safety-pending-item prism-surface row between"
+            disabled={d.busy} onClick={()=>openReview(req)}>
+            <span><b>{req.device}</b> · {display(req.virtual)}<small>{req.operation}{req.target?' · '+req.target:''}</small></span>
+            <em>切换复核</em>
+          </button>)}
+        </div>}
+        <div className="safety-key prism-surface row between" data-guide="handoff"><span><Icon name="hand" size={16}/>{f8Device?'随时接管 '+f8Device:'随时接管当前设备'}</span><kbd>F8</kbd></div>
       </section>
       <section className="inspector-part recent-audit">
         <div className="row between part-title"><h2>最近审计</h2>

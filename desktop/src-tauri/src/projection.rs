@@ -106,7 +106,7 @@ pub fn status(v: &Value, demo: bool) -> HostResult<Value> {
     for s in v["surfaces"].as_array().ok_or(BAD)? {
         let mut surface = fields(
             s,
-            "device virtual display human epoch online owners profile route codec fps busy",
+            "device virtual display human epoch takeover_seq online owners profile route codec fps busy",
         )?;
         if s["virtual"] == true && s["waiting_for_app"] == true {
             surface["waiting_for_app"] = json!(true);
@@ -132,6 +132,9 @@ pub fn status(v: &Value, demo: bool) -> HostResult<Value> {
         "agents": rows(&v["agents"],"client phase task device virtual action steps")?,
         "handoffs": strings(&v["handoffs"])?,
     });
+    if let Some(controls) = v.get("handoff_controls") {
+        out["handoff_controls"] = rows(controls, "device takeover_seq")?;
+    }
     if let Some(mode) = v.get("approval_mode") {
         if !matches!(mode.as_str(), Some("payments-only" | "strict")) {
             return Err(BAD.into());
@@ -186,7 +189,9 @@ pub fn public(req: &Request, reply: &Value, port: u16) -> HostResult<Value> {
             }
             Ok(json!({"port":port,"ticket":ticket}))
         }
-        Resume { .. } | Takeover { .. } | Intercept(_) => fields(reply, "human epoch busy"),
+        Resume { .. } | Takeover { .. } | Intercept(_) => {
+            fields(reply, "human epoch busy takeover_seq")
+        }
         Decide { .. } => fields(reply, "accepted"),
         ApprovalMode { .. } => fields(reply, "approval_mode"),
         Input { .. } => fields(reply, "dispatched"),
@@ -292,16 +297,19 @@ mod tests {
     #[test]
     fn secrets_and_unknown_fields_do_not_cross_the_bridge() {
         let private = json!({
-            "panes":[], "surfaces":[{"device":"test","private":"hidden","virtual":true,"waiting_for_app":true,
+            "panes":[], "surfaces":[{"device":"test","private":"hidden","virtual":true,"waiting_for_app":true,"takeover_seq":8,
                 "capabilities":{"power":true,"unknown":"hidden"},"video":{"stream":"frame","field":"hidden"}}],
             "pending":[{"binding":"hidden","id":"point"}],"handoffs":[],"tasks":[{"brand":"pixel","secret":"hidden"}],
             "agents":[{"client":"codex","session":"hidden"}],
+            "handoff_controls":[{"device":"test","takeover_seq":8,"private":"hidden"}],
             "remote":{"enabled":true,"verified":true,"port":8787,"token":"hidden"},
             "disabled_tools":["phone_text"],
         });
         let safe = status(&private, false).unwrap();
         assert!(!safe.to_string().contains("hidden"));
         assert_eq!(safe["surfaces"][0]["waiting_for_app"], true);
+        assert_eq!(safe["surfaces"][0]["takeover_seq"], 8);
+        assert_eq!(safe["handoff_controls"][0]["takeover_seq"], 8);
         assert_eq!(safe["pending"][0]["id"], "point");
         assert_eq!(
             safe["remote"],

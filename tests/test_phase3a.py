@@ -23,7 +23,7 @@ from naiwa.safety.payment import payment_screen
 
 @pytest.fixture
 def lab(tmp_path):
-    pool = Pool([DemoProvider()])
+    pool = Pool([DemoProvider()], notify=lambda _: None, approval_seconds=3)
     gateway = Gateway(pool, audit_dir=tmp_path)
     desktop = Desktop(gateway)
     client = gateway.client()
@@ -43,8 +43,12 @@ def lab(tmp_path):
 @pytest.mark.parametrize("mode", ["strict", "payments-only"])
 @pytest.mark.parametrize(
     "field,label",
-    [("text", value) for value in ("收银台", "确认付款", "交易金额", "Pay now", "支付密码")]
-    + [("state_description", "确认支付"), ("error", "支付密码"), ("desc", "x" * 300 + "收银台")],
+    [
+        ("text", "输入支付密码"),
+        ("state_description", "付款密码"),
+        ("error", "支付密码"),
+        ("desc", "x" * 300 + "payment password"),
+    ],
 )
 def test_payment_transition_no_ref_no_image_no_action_but_owner_can_tap(
     lab, monkeypatch, field, label, mode
@@ -115,12 +119,24 @@ def test_payment_distinguishes_prompts_from_navigation_prices_and_drafts():
     assert payment_screen({"activity": "org.example.plugin.wallet.WalletPayUI"})
 
 
-def test_default_auto_permissions_receipts_and_length_only_audit(lab):
+def test_default_elevated_permissions_approval_and_length_only_audit(lab):
     desktop, client, surface, page = lab
     token = page["session"]
     controls = client.call("phone_step")["controls"]
     camera = next(c for c in controls if c["label"] == "Allow camera")
-    response = client.call("phone_click", {"session": token, "ref": camera["ref"], "wait_ms": 0})
+    with ThreadPoolExecutor(1) as workers:
+        action = workers.submit(
+            client.call, "phone_click", {"session": token, "ref": camera["ref"], "wait_ms": 0}
+        )
+        deadline = time.monotonic() + 2
+        while not desktop.status()["pending"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        (prompt,) = desktop.status()["pending"]
+        assert prompt["reason"] == "permission" and not surface.endpoint.actions
+        assert desktop.command(
+            dict(op="decide", id=prompt["id"], device=prompt["device"], allow=True)
+        )["accepted"]
+        response = action.result(timeout=2)
     assert response["dispatched"] and not desktop.status()["pending"]
     focus = client.call("phone_step")["controls"][0]
     client.call("phone_click", {"session": token, "ref": focus["ref"]})

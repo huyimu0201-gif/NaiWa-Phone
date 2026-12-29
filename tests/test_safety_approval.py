@@ -135,6 +135,11 @@ def test_revocation_wakes_a_pending_review_and_rejects_late_approval(event, erro
         ticket = updates.get(timeout=2)["id"]
         if event == "client":
             online.clear()
+        elif event == "resume":
+            # Wake the blocked waiter only after both transitions.
+            with gate._lock:
+                gate.takeover()
+                gate.resume(gate.takeover_seq)
         else:
             getattr(gate, event)()
         with pytest.raises(SafetyError, match=error):
@@ -146,7 +151,7 @@ def test_revocation_wakes_a_pending_review_and_rejects_late_approval(event, erro
         assert gate.taken_over
         with pytest.raises(SafetyError, match="human_control"):
             gate.check(gate.epoch)
-        gate.resume()
+        gate.resume(gate.takeover_seq)
         assert not gate.taken_over
         with pytest.raises(SafetyError, match="stale_epoch"):
             gate.check(0)
@@ -295,6 +300,9 @@ def test_accepted_refusal_survives_delayed_waiter_and_cleanup(allow, event, erro
             online.clear()
         elif event == "publish":
             raise ConnectionError("publish failed")
+        elif event == "resume":
+            gate.takeover()
+            gate.resume(gate.takeover_seq)
         elif event != "dismiss":
             getattr(gate, event)()
 

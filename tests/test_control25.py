@@ -178,7 +178,7 @@ def test_intervening_agent_consumes_press_across_displays_only_on_its_device(rig
         click(side_agent, screen, "Details")
     assert click(second_phone, second_phone.call("phone_step"), "Details")["ready"]
     assert rig.manual("tap", DETAILS)["dispatched"] and rig.main.selected
-    rig.run(dict(op="resume", device="demo-1"))
+    rig.run(dict(op="resume", **state["handoff_controls"][0]))
     with pytest.raises(Fault, match="stale_epoch"):
         rig.run(before)
     assert rig.main.actions == ["tap"]
@@ -197,7 +197,7 @@ def test_agent_handoff_and_resume_are_correlated_once_for_each_active_device_tas
     session = owner.call("phone_step")["session"]
     owner.call("phone_handoff", {"session": session})
     assert rig.status()["handoffs"] == ["demo-1"]
-    rig.run(dict(op="resume", device="demo-1"))
+    rig.run(dict(op="resume", **rig.status()["handoff_controls"][0]))
     for journal, tool in ((owner.audit, "phone_handoff"), (peer.audit, "peer_handoff")):
         captured = [
             (r["tool"], r["outcome"]) for r in journal.rows if r["action"] in ("handoff", "resume")
@@ -211,7 +211,7 @@ def test_agent_handoff_and_resume_are_correlated_once_for_each_active_device_tas
 
 def test_intercept_is_bound_to_a_current_desktop_view_and_never_carries_input(rig):
     intent = dict(op="intercept", **rig.bind())
-    idle = dict(human=False, busy=False, epoch=intent["epoch"])
+    idle = dict(human=False, busy=False, epoch=intent["epoch"], takeover_seq=0)
     assert rig.run(intent) == idle
     rig.connect(SIDE)
     busy = {**idle, "busy": True}
@@ -223,28 +223,154 @@ def test_intercept_is_bound_to_a_current_desktop_view_and_never_carries_input(ri
     for stale in (dict(stream="retired"), dict(generation=0), dict(epoch=idle["epoch"] + 1)):
         assert rig.run({**intent, **stale}) == busy
     assert not rig.status()["handoffs"]
-    assert rig.run(intent) == dict(human=True, busy=True, epoch=idle["epoch"] + 1)
+    assert rig.run(intent) == dict(human=True, busy=True, epoch=idle["epoch"] + 1, takeover_seq=1)
     assert not rig.main.actions
 
 
-def test_two_windows_can_only_take_once_and_cannot_retake_after_resume(rig):
+def test_two_intercepts_take_once_but_explicit_f8_always_advances(rig):
     rig.run(dict(op="open", options=SIDE))
     intents = [dict(op="intercept", **rig.bind(screen)) for screen in (MAIN, SIDE)]
     before = intents[0]["epoch"]
     agent = rig.connect(SIDE)
-    taken = dict(human=True, busy=True, epoch=before + 1)
+    taken = dict(human=True, busy=True, epoch=before + 1, takeover_seq=1)
     with ThreadPoolExecutor(2) as jobs:
         assert list(jobs.map(rig.run, intents)) == [taken, taken]
     assert rig.run(dict(op="intercept", **rig.bind())) == taken
+    taken = dict(human=True, busy=True, epoch=before + 2, takeover_seq=2)
     assert rig.run(dict(op="takeover", **SIDE)) == taken
     for surface in rig.status()["surfaces"]:
         assert {key: surface[key] for key in taken} == taken
     assert [r["tool"] for r in agent.audit.rows].count("desktop_takeover") == 1
-    resumed = dict(human=False, busy=True, epoch=before + 2)
-    assert rig.run(dict(op="resume", **MAIN)) == resumed
+    resumed = dict(human=False, busy=True, epoch=before + 3, takeover_seq=2)
+    assert rig.run(dict(op="resume", takeover_seq=taken["takeover_seq"], **MAIN)) == resumed
     for old in intents:
         assert rig.run(old) == resumed
     assert not rig.status()["handoffs"] and not any(ep.actions for ep in rig.provider.opened)
+
+
+@pytest.mark.parametrize("other", [MAIN, SIDE], ids=["same-window", "sibling-window"])
+@pytest.mark.parametrize("delayed", ["before-command", "behind-io"])
+def test_later_f8_wins_against_every_earlier_resume(rig, monkeypatch, other, delayed):
+    rig.run(dict(op="open", options=SIDE))
+    agent = rig.connect()
+    page = agent.call("phone_step")
+    state = rig.pool.device(MAIN["device"])
+    first = rig.run(dict(op="takeover", **MAIN))
+    old = dict(op="resume", takeover_seq=first["takeover_seq"], **MAIN)
+    assert first["human"] and first["busy"]
+    # Hold the first intent either on the way in or after the precheck.
+    arrived, release = threading.Barrier(2, timeout=3), threading.Event()
+    original = state.gate.check_resume
+
+    def check(seq):
+        original(seq)
+        if delayed == "behind-io" and seq == old["takeover_seq"]:
+            arrived.wait()
+
+    def early_resume():
+        if delayed == "before-command":
+            arrived.wait()
+            assert release.wait(3)
+        return rig.run(old)
+
+    monkeypatch.setattr(state.gate, "check_resume", check)
+    with ThreadPoolExecutor(2) as jobs:
+        with state.io:
+            pending = jobs.submit(early_resume)
+            try:
+                arrived.wait()
+                for i in range(1, 4):
+                    latest = jobs.submit(rig.run, dict(op="takeover", **other)).result(timeout=1)
+                    assert latest["human"] and latest["takeover_seq"] == first["takeover_seq"] + i
+                    assert not agent.can_publish(page["session"])
+            finally:
+                release.set()
+        with pytest.raises(Fault, match="stale_takeover"):
+            pending.result(timeout=1)
+    assert state.control_snapshot() == latest
+    assert not any(row["tool"] == "desktop_resume" for row in agent.audit.rows)
+    with pytest.raises(Fault, match="human_control"):
+        click(agent, page, "Details")
+    current = rig.run({**old, "takeover_seq": latest["takeover_seq"]})
+    assert not current["human"] and current["takeover_seq"] == latest["takeover_seq"]
+    with pytest.raises(Fault, match="no_active_handoff"):
+        rig.run({**old, "takeover_seq": latest["takeover_seq"]})
+    with pytest.raises(Fault):
+        click(agent, page, "Details")
+    assert not rig.main.actions
+    assert click(agent, agent.call("phone_step"), "Details")["dispatched"]
+
+
+def test_resume_never_infers_sequence_and_detached_handoff_survives(rig):
+    held = rig.run(dict(op="takeover", **MAIN))
+    rig.run(dict(op="close", pane=rig.pane["pane"]))
+    state = rig.status()
+    assert not state["surfaces"]
+    assert state["handoff_controls"] == [dict(device="demo-1", takeover_seq=held["takeover_seq"])]
+    for invalid in [None, True, 0, "1", 1.0, 1 << 53]:
+        data = {} if invalid is None else dict(takeover_seq=invalid)
+        with pytest.raises(Fault, match="invalid_local_request"):
+            rig.run(dict(op="resume", **MAIN, **data))
+    renewed = rig.run(dict(op="takeover", **MAIN))
+    assert renewed["takeover_seq"] == held["takeover_seq"] + 1
+    with pytest.raises(Fault, match="stale_takeover"):
+        rig.run(dict(op="resume", **state["handoff_controls"][0]))
+    assert not rig.run(dict(op="resume", **rig.status()["handoff_controls"][0]))["human"]
+
+
+def test_simultaneous_f8_returns_distinct_commit_receipts(rig, monkeypatch):
+    rig.connect()
+    entered, release = threading.Event(), threading.Event()
+    original = rig.gateway.local_transfer
+
+    def slow_audit(*args):
+        entered.set()
+        assert release.wait(3)
+        original(*args)
+
+    monkeypatch.setattr(rig.gateway, "local_transfer", slow_audit)
+    with ThreadPoolExecutor(2) as jobs:
+        first = jobs.submit(rig.run, dict(op="takeover", **MAIN))
+        try:
+            assert entered.wait(2)
+            last = jobs.submit(rig.run, dict(op="takeover", **SIDE)).result(timeout=1)
+            assert last["takeover_seq"] == 2
+        finally:
+            release.set()
+        assert first.result(timeout=1)["takeover_seq"] == 1
+
+
+@pytest.mark.parametrize("sent", [False, True], ids=["approved", "already-sent"])
+def test_takeover_after_approval_never_replays_or_claims_recall(rig, monkeypatch, sent):
+    agent = rig.connect()
+    page = agent.call("phone_step")
+    target, name = (rig.main, "dispatch") if sent else (agent, "_dispatch")
+    original = getattr(target, name)
+    stalled, release = threading.Event(), threading.Event()
+
+    def dispatch(*args, **kwargs):
+        if sent:
+            result = original(*args, **kwargs)
+        stalled.set()
+        assert release.wait(3)
+        return result if sent else original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, dispatch)
+    with ThreadPoolExecutor(2) as jobs:
+        action = jobs.submit(click, agent, page, "Allow camera")
+        ticket = rig.prompts.get(timeout=2)
+        try:
+            assert decide(rig, ticket, True)["accepted"]
+            assert stalled.wait(2)
+            assert jobs.submit(rig.run, dict(op="takeover", **MAIN)).result(timeout=1)["human"]
+            assert not agent.can_publish(page["session"])
+            assert not rig.pool.device("demo-1").gate.decide(ticket["id"], True)
+        finally:
+            release.set()
+        with pytest.raises(Fault, match="dispatch_outcome_unknown" if sent else "human_control"):
+            action.result(timeout=2)
+    assert rig.main.actions == (["tap"] if sent else [])
+    assert agent.audit.rows[-1]["outcome"] == ("unknown" if sent else "blocked")
 
 
 def test_last_agent_exit_retires_pointer_without_advancing_mcp_epoch(rig):
@@ -259,7 +385,7 @@ def test_last_agent_exit_retires_pointer_without_advancing_mcp_epoch(rig):
     assert rig.bind() == before
     second.disconnect()
     assert state.gate.epoch == original
-    idle = dict(human=False, busy=False, epoch=before["epoch"] + 1)
+    idle = dict(human=False, busy=False, epoch=before["epoch"] + 1, takeover_seq=0)
     assert rig.run(intent) == idle
     with pytest.raises(Fault, match="stale_epoch"):
         rig.run(up)
@@ -269,7 +395,9 @@ def test_last_agent_exit_retires_pointer_without_advancing_mcp_epoch(rig):
     with pytest.raises(Fault, match="stale_epoch"):
         rig.run(up)
     assert not state.gate.taken_over and not rig.main.actions
-    assert rig.run(next_intent) == dict(human=True, busy=True, epoch=idle["epoch"] + 1)
+    assert rig.run(next_intent) == dict(
+        human=True, busy=True, epoch=idle["epoch"] + 1, takeover_seq=1
+    )
     assert state.gate.epoch == original + 1
     assert rig.manual("tap", DETAILS) == {"dispatched": True}
     assert rig.main.actions == ["tap"]
@@ -311,8 +439,9 @@ def test_invalid_or_missing_frame_never_changes_control_or_replays(rig):
 def test_idle_takeover_and_resume_do_not_invent_tasks_or_reactivate_closed_lanes(rig):
     for op in ("takeover", "resume"):
         before = rig.bind()["epoch"]
-        assert rig.run(dict(op=op, device="demo-1")) == dict(
-            human=op == "takeover", busy=False, epoch=before + 1
+        seq = {} if op == "takeover" else {"takeover_seq": 1}
+        assert rig.run(dict(op=op, device="demo-1", **seq)) == dict(
+            human=op == "takeover", busy=False, epoch=before + 1, takeover_seq=1
         )
         state = rig.status()
         assert not state["agents"] and not state["tasks"]
@@ -320,7 +449,7 @@ def test_idle_takeover_and_resume_do_not_invent_tasks_or_reactivate_closed_lanes
     agent = rig.connect()
     rig.run(dict(op="takeover", device="demo-1"))
     agent.disconnect()
-    rig.run(dict(op="resume", device="demo-1"))
+    rig.run(dict(op="resume", device="demo-1", takeover_seq=2))
     state = rig.status()
     assert not state["handoffs"] and not state["surfaces"][0]["busy"]
     assert [row["phase"] for row in state["agents"]] == ["done"]
@@ -483,7 +612,7 @@ def test_verified_android_calculator_pad_default_and_strict_side_window(rig, mon
     assert not client.call("phone_step")["protected"]
     rig.gateway.approval.select("strict")
     page = client.call("phone_step")
-    assert page["protected"] and not page["controls"]
+    assert not page["protected"] and page["controls"]
 
 
 @pytest.mark.parametrize("problem", ["display", "dispatch", "cancel", "blocked", "transition"])
@@ -590,7 +719,12 @@ def test_same_display_application_switch_invalidates_old_video_binding(rig):
 def test_mode_is_local_one_action_only_and_does_not_auto_accept_pending(rig):
     c = rig.connect()
     assert rig.status()["approval_mode"] == "payments-only"
-    assert click(c, c.call("phone_step"), "Send")["dispatched"]
+    with ThreadPoolExecutor(1) as executor:
+        action = executor.submit(click, c, c.call("phone_step"), "Send")
+        event = rig.prompts.get(timeout=2)
+        assert event["reason"] == "send" and not rig.main.actions
+        assert decide(rig, event, True)["accepted"]
+        assert action.result(timeout=2)["dispatched"]
     assert rig.prompts.empty() and rig.main.actions == ["tap"]
     assert rig.run({"op": "approval_mode", "mode": "strict"}) == {"approval_mode": "strict"}
     with ThreadPoolExecutor(1) as executor:
@@ -715,7 +849,8 @@ def test_owner_always_controls_while_agent_privacy_follows_mode(rig, monkeypatch
     rig.run(dict(op="close", pane=side["pane"]))
     c = rig.connect()
     page = c.call("phone_step")
-    assert page["protected"] is (mode == "strict" or sensitive == "付款金额")
+    assert page["protected"] is (sensitive == "密码")
+    assert sensitive not in str(page["controls"])
     assert rig.prompts.empty() and rig.main.actions == ["tap"]
     assert sensitive not in c.audit.report()
 
@@ -790,7 +925,7 @@ def test_takeover_during_agent_open_does_not_leave_a_phantom_busy_lease(rig, mon
         assert not rig.status()["agents"]
         assert not rig.status()["surfaces"][0]["busy"]
         assert not rig.provider.opened[1].alive()
-        rig.run(dict(op="resume", device="demo-1"))
+        rig.run(dict(op="resume", device="demo-1", takeover_seq=1))
         assert rig.manual("tap", DETAILS)["dispatched"]
     finally:
         client.disconnect()
@@ -866,3 +1001,165 @@ def test_long_desktop_report_stays_within_ipc_budget_without_losing_decisions(tm
     assert desktop.index("已拒绝") < desktop.index("已恢复")
     assert len(json.dumps({"html": desktop}).encode()) < 4 * 1024 * 1024
     assert audit.report().count("<tr class=") == 4103
+
+
+@pytest.mark.parametrize("mode", ["payments-only", "strict"])
+@pytest.mark.parametrize("guard", ["widget", "payment", "guarded"])
+def test_guarded_agent_requires_exactly_one_desktop_approval(rig, monkeypatch, mode, guard):
+    rig.gateway.approval.select(mode)
+    original = rig.main.snapshot
+
+    def guarded():
+        data = original()
+        if guard == "widget":
+            data["package"] = "com.android.launcher"
+            data["nodes"][1]["package"] = "com.taobao.taobao"
+        elif guard == "payment":
+            data["window_titles"] = ["收银台 · 确认付款"]
+        else:
+            data["package"] = "org.example.wallet"
+        return data
+
+    monkeypatch.setattr(rig.main, "snapshot", guarded)
+    c = rig.connect()
+    page = c.call("phone_step")
+    assert not page["protected"] and page["controls"]
+    with ThreadPoolExecutor(1) as executor:
+        action = executor.submit(
+            c.call, "phone_tap", {**DETAILS, "session": page["session"], "wait_ms": 0}
+        )
+        event = rig.prompts.get(timeout=2)
+        assert event["reason"] == guard and rig.status()["pending"][0]["current"]
+        assert not action.done() and not rig.main.actions
+        assert decide(rig, event, True)["accepted"]
+        assert action.result(timeout=2)["dispatched"] and rig.main.actions == ["tap"]
+        with pytest.raises(Fault, match="expired_review"):
+            decide(rig, event, True)
+        assert not rig.status()["pending"]
+
+
+@pytest.mark.parametrize("mode", ["payments-only", "strict"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"password": True},
+        {"isPassword": True},
+        {"inputType": 0x80081},
+        {"input_type": 0x91},
+        {"input_type": "0xe1"},
+        {"inputType": 0x12},
+        {"hint": "输入支付密码"},
+        {"hint": "Enter PIN"},
+        {"id": "bank:id/pay_pwd"},
+        {"class": "com.example.PinEntryView"},
+        {"desc": "交易密碼"},
+        {"class": "keypad"},
+        {"class": "split"},
+        {"class": "idpad"},
+        {"class": "spokenpad"},
+    ],
+)
+def test_password_pin_never_gets_approval_or_public_values(rig, monkeypatch, mode, field):
+    from io import BytesIO
+
+    from PIL import Image
+
+    rig.gateway.approval.select(mode)
+    original = rig.main.snapshot
+
+    def secret():
+        page = original()
+        editor = page["nodes"][0]
+        editor.update(editable=True, focused=True, text="NEVER_EXPORT", **field)
+        if field.get("class") == "keypad":
+            page["nodes"].extend(
+                dict(text=str(i), clickable=True, box=[30 * i, 400, 30 * i + 20, 430])
+                for i in (4, 1, 8, 0, 3, 7, 2, 6, 9, 5)
+            )
+        if field.get("class") in ("idpad", "spokenpad"):
+            for i in range(10):
+                key = (
+                    {"id": f"bank:id/key_{i}"}
+                    if field["class"] == "idpad"
+                    else {"desc": f"Digit {i}"}
+                )
+                page["nodes"].append(
+                    dict(clickable=True, box=[30 * i, 400, 30 * i + 20, 430], **key)
+                )
+        if field.get("class") == "split":
+            page["nodes"].extend(
+                [dict(text="支付密", box=[1, 1, 65, 20]), dict(text="码", box=[67, 1, 83, 20])]
+            )
+        return page
+
+    monkeypatch.setattr(rig.main, "snapshot", secret)
+    client = rig.connect()
+    page = client.call("phone_step")
+    assert page["protected"] and not page["controls"]
+    assert not client.call("phone_elements")["items"]
+    pic = client.call("phone_see")
+    assert Image.open(BytesIO(pic["jpeg"])).getbbox() is None
+    for op, args in [
+        ("text", {"text": "7"}),
+        ("key", {"name": "enter"}),
+        ("tap", DETAILS),
+        ("click", {"ref": "expired1"}),
+        ("swipe", dict(DETAILS, x2=190, y2=400)),
+    ]:
+        with pytest.raises(Fault):
+            client.call("phone_" + op, {"session": page["session"], **args})
+    assert rig.prompts.empty() and not rig.main.actions and not rig.status()["pending"]
+    assert "NEVER_EXPORT" not in str(rig.status()) + client.audit.report()
+
+
+@pytest.mark.parametrize("change", ["password", "payment_pin", "provider", "takeover"])
+def test_guarded_approval_cannot_be_reused_after_change_or_takeover(rig, monkeypatch, change):
+    original = rig.main.snapshot
+    extra = {"package": "com.example.widget"}
+
+    def guarded():
+        view = original()
+        view["nodes"][1].update(extra)
+        return view
+
+    monkeypatch.setattr(rig.main, "snapshot", guarded)
+    client = rig.connect()
+    page = client.call("phone_step")
+    with ThreadPoolExecutor(1) as executor:
+        action = executor.submit(
+            client.call, "phone_tap", {**DETAILS, "session": page["session"], "wait_ms": 0}
+        )
+        event = rig.prompts.get(timeout=2)
+        if change == "takeover":
+            rig.run(dict(op="takeover", device=event["device"]))
+            assert not client.can_publish(page["session"])
+        elif change == "provider":
+            extra["package"] = "com.example.other"
+        elif change == "payment_pin":
+            extra["hint"] = "Enter payment PIN"
+        else:
+            extra["password"] = True
+        with pytest.raises(Fault, match="target_changed|expired_review"):
+            decide(rig, event, True)
+        with pytest.raises(Fault):
+            action.result(timeout=2)
+    assert not rig.main.actions and not rig.status()["pending"]
+
+
+def test_strict_non_password_numeric_input_can_be_reviewed_but_never_echoed(rig):
+    rig.gateway.approval.select("strict")
+    rig.main.focused = True
+    client = rig.connect()
+    page = client.call("phone_step")
+    assert not page["protected"]
+    with ThreadPoolExecutor(1) as executor:
+        action = executor.submit(
+            client.call, "phone_text", dict(session=page["session"], text="2031", wait_ms=0)
+        )
+        prompt = rig.prompts.get(timeout=2)
+        assert prompt["reason"] == "guarded" and "2031" not in repr(prompt)
+        assert not rig.main.actions
+        assert decide(rig, prompt, True)["accepted"]
+        assert action.result(timeout=2)["dispatched"]
+    assert rig.main.value == "2031" and rig.main.actions == ["text"]
+    assert "2031" not in client.audit.report()

@@ -64,6 +64,18 @@ class Lab(Adb):
         self.visual_jpeg = None
         self.online = True
         self.revision = 7
+        self.node = {
+            "box": [0, 100, 300, 200],
+            "id": "field",
+            "enabled": True,
+            "editable": True,
+            "focused": True,
+            "text": "",
+            "window": 1,
+            "class": "android.widget.EditText",
+            "inputType": 1,
+        }
+        self.read_hook = None
         self.edit_lost = False
         self.edit_verified = True
         self.access_count = 0
@@ -175,8 +187,11 @@ class Lab(Adb):
                 response = {"id": req["id"], "ok": True, "display": display}
                 if req["op"] == "wait":
                     response["changed"] = self.revision != req["revision"]
-                elif req["op"] == "observe":
-                    response["editor"] = "opaque-editor"
+                elif req["op"] in {"observe", "input_guard"}:
+                    if req["op"] == "observe":
+                        response["editor"] = "opaque-editor"
+                    else:
+                        response["verified"] = True
                     response["snapshot"] = {
                         "display": display,
                         "width": 1080,
@@ -185,18 +200,11 @@ class Lab(Adb):
                         "complete": True,
                         "revision": self.revision,
                         "package": "org.example.calendar",
-                        "nodes": [
-                            {
-                                "box": [0, 100, 300, 200],
-                                "id": "field",
-                                "enabled": True,
-                                "editable": True,
-                                "focused": True,
-                                "text": "",
-                                "window": 1,
-                            }
-                        ],
+                        "nodes": [self.node.copy()],
+                        "input_context": [1, True, 12 if self.node["focused"] else None, []],
                     }
+                    if self.read_hook:
+                        self.read_hook(req, response)
                     if self.visual_jpeg is not None:
                         response.pop("editor")
                         response["snapshot"].update(
@@ -429,6 +437,7 @@ def test_guarded_launch_and_scoped_injection_wire_format(lab):
     ep.snapshot()
     assert ep.dispatch("key", {"name": "enter"})["input_route"] == "sdk"
     assert receive(control, 28) == struct.pack(">BBIIIBBIII", 0, 0, 66, 0, 0, 0, 1, 66, 0, 0)
+    bus.node.update(box=[0, 0, 1080, 2160], scrollable=True)
     ep.snapshot()
     params = {"width": 720, "height": 1440, "x": 350, "y": 140, "ms": 10}
     ep.dispatch("tap", params)
@@ -457,8 +466,12 @@ def test_hid_is_used_only_after_positive_display_association(lab):
     bus.registered = 42
     ep = owner.open(alias, True, "detail", "h264", 90, VideoHub())
     ep.snapshot()
-    assert ep.dispatch("key", {"name": "tab"})["input_route"] == "uhid"
+    assert ep.dispatch("key", {"name": "tab"})["input_route"] == "sdk"
     control = bus.peers(ep)["control"]
+    assert receive(control, 28) == struct.pack(">BBIIIBBIII", 0, 0, 61, 0, 0, 0, 1, 61, 0, 0)
+    assert (
+        ep.manual_dispatch("key", {"name": "tab", "_live": lambda: True})["input_route"] == "uhid"
+    )
     kind, ident, vendor, product, n = struct.unpack(">BHHHB", receive(control, 8))
     assert (kind, ident, vendor, product) == (12, 1, 0, 0)
     assert receive(control, n).decode() == "NaiWa-" + ep.stream.identifier
@@ -851,6 +864,7 @@ def test_os_band_limits_leave_main_explicit_and_never_switch_displays(lab, api):
 
 def test_guarded_handoff_cancels_a_long_press_without_releasing_or_retrying(lab):
     owner, alias, bus = lab
+    bus.node.update(box=[0, 0, 1080, 2160])
     ep = owner.open(alias, True, "balanced", "h264", 60, VideoHub())
     control = bus.peers(ep)["control"]
     cancel = threading.Event()
@@ -900,6 +914,7 @@ def test_cancelled_before_first_input_byte_never_reaches_control(lab, op, args):
 
 def test_rotating_in_the_middle_of_a_press_cancels_in_the_new_coordinate_system(lab):
     owner, alias, bus = lab
+    bus.node.update(box=[0, 0, 1080, 2160])
     ep = owner.open(alias, True, "balanced", "h264", 60, VideoHub())
     peer = bus.peers(ep)
 
@@ -916,3 +931,349 @@ def test_rotating_in_the_middle_of_a_press_cancels_in_the_new_coordinate_system(
         with pytest.raises(EngineError, match="stale_video_session"):
             future.result(timeout=1)
     assert not select.select([peer["control"]], [], [], 0)[0]
+
+
+_TAP = {"x": 100, "y": 100, "width": 720, "height": 1440, "ms": 10}
+
+
+@pytest.mark.parametrize(
+    ("op", "args"),
+    [
+        ("key", {"name": "enter"}),
+        ("tap", _TAP),
+        ("swipe", {**_TAP, "x2": 100, "y2": 120}),
+    ],
+)
+@pytest.mark.parametrize("protected", [True, False])
+def test_agent_must_refresh_proof_after_waiting_for_the_wire(lab, monkeypatch, op, args, protected):
+    owner, alias, bus = lab
+    bus.node.update(scrollable=True, password=False)
+    ep = owner.open(alias, False, "balanced", "h264", 60, VideoHub())
+    control = bus.peers(ep)["control"]
+    lock = ep.stream._wire
+    busy = threading.Event()
+
+    class ObservedWire:
+        def acquire(self, blocking=True):
+            acquired = lock.acquire(blocking)
+            if not acquired:
+                busy.set()
+            return acquired
+
+        def release(self):
+            lock.release()
+
+        def __enter__(self):
+            lock.acquire()
+
+        def __exit__(self, *_):
+            lock.release()
+
+    def dispatch():
+        ep.snapshot()
+        return ep.dispatch(op, args)
+
+    monkeypatch.setattr(ep.stream, "_wire", ObservedWire())
+    with ThreadPoolExecutor(1) as executor:
+        with lock:
+            future = executor.submit(dispatch)
+            assert busy.wait(3)
+            assert [r["op"] for r in bus.received] == ["observe", "input_guard"]
+            bus.node["password"] = protected
+        if protected:
+            with pytest.raises(PermissionError, match="screen_protected"):
+                future.result(3)
+        else:
+            assert future.result(3)["dispatched"]
+            events = {"key": 28, "tap": 64, "swipe": 96}[op]
+            assert len(receive(control, events)) == events
+    assert bus.received[2]["op"] == "input_guard"
+    assert not select.select([control], [], [], 0)[0]
+
+
+@pytest.mark.parametrize(
+    ("op", "args"),
+    [
+        ("key", {"name": "enter"}),
+        ("tap", _TAP),
+        ("swipe", {**_TAP, "x2": 100, "y2": 120}),
+    ],
+)
+@pytest.mark.parametrize(
+    "change",
+    ["password", "web", "pin", "window", "ime", "focus", "unverified", "denied", "truncated"],
+)
+def test_agent_device_guard_refuses_last_instant_changes_even_without_new_revision(
+    lab, op, args, change
+):
+    owner, alias, bus = lab
+    bus.ud, bus.registered = True, 0
+    bus.node["scrollable"] = True
+    ep = owner.open(alias, False, "balanced", "h264", 60, VideoHub())
+    ep.snapshot()
+
+    def changed(req, reply):
+        assert req["op"] == "input_guard" and req["display"] == 0
+        assert req["needs_focus"] == (op == "key")
+        snap = reply["snapshot"]
+        node = snap["nodes"][0]
+        if change == "password":
+            node["password"] = True
+        elif change == "web":
+            node.update({"class": "android.webkit.WebView", "inputType": 0x800E1})
+        elif change == "pin":
+            node["inputType"] = 0x12
+        elif change == "window":
+            node["window"] = snap["input_context"][0] = 2
+        elif change == "ime":
+            snap["input_context"][3] = [49]
+        elif change == "focus":
+            snap["input_context"][2] = 99
+        elif change == "unverified":
+            reply.pop("verified")
+        elif change == "denied":
+            reply["ok"] = False
+        else:
+            snap["complete"] = False
+
+    bus.read_hook = changed
+    with pytest.raises(PermissionError, match="screen_protected"):
+        ep.dispatch(op, {**args, "manual": True, "owner": True, "_live": lambda: True})
+    with pytest.raises(PermissionError, match="fresh_observation"):
+        ep.dispatch(op, args)
+    assert [r["op"] for r in bus.received] == ["observe", "input_guard"]
+    assert not select.select([bus.peers(ep)["control"]], [], [], 0)[0]
+
+
+@pytest.mark.parametrize("mode", ["payments-only", "strict"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"password": True},
+        {"inputType": 0x81},
+        {"inputType": 0x91},
+        {"inputType": 0xE1},
+        {"inputType": 0x12},
+        {"hint": "支付密码"},
+        {"id": "pin_entry"},
+    ],
+)
+def test_protected_fields_have_no_events_tickets_or_echo_even_for_direct_dispatch(lab, mode, field):
+    from naiwa.contract import Fault
+    from naiwa.gateway import Gateway
+    from naiwa.pool import Pool
+
+    owner, alias, bus = lab
+    bus.node.update(field, text="synthetic-private-value")
+    prompts = []
+    pool = Pool([owner], notify=prompts.append, approval_seconds=1)
+    client = Gateway(pool, approval_mode=mode).client()
+    try:
+        page = client.call("phone_step")
+        assert page["protected"] and page["controls"] == []
+        assert "synthetic-private-value" not in str(page)
+        code = "payment_blocked" if field.get("hint") == "支付密码" else "screen_protected"
+        with pytest.raises(Fault, match=code):
+            client.call("phone_key", {"session": page["session"], "name": "enter"})
+        assert not any(prompts)
+        ep = next(iter(owner._active))
+        ep.snapshot()
+        with pytest.raises(PermissionError, match="screen_protected"):
+            ep.dispatch("tap", _TAP)
+        assert not select.select([bus.peers(ep)["control"]], [], [], 0)[0]
+    finally:
+        client.disconnect()
+        pool.close()
+
+
+@pytest.mark.parametrize("mode", ["payments-only", "strict"])
+@pytest.mark.parametrize("playbook", [False, True])
+def test_payment_review_cannot_bypass_device_recheck_or_replay_then_fresh_review_works(
+    lab, mode, playbook
+):
+    from naiwa.contract import Fault
+    from naiwa.gateway import Gateway
+    from naiwa.pool import Pool
+
+    owner, alias, bus = lab
+    bus.node.update(
+        {
+            "class": "android.widget.Button",
+            "clickable": True,
+            "editable": False,
+            "focused": False,
+            "inputType": 0,
+            "text": "确认付款",
+        }
+    )
+    reviews = []
+
+    def allow(event):
+        if event:
+            reviews.append(event["id"])
+            assert pool.device(alias).gate.decide(event["id"], True)
+
+    def switch_after_approval(req, reply):
+        if req["op"] == "input_guard":
+            assert len(reviews) == 1
+            snap = reply["snapshot"]
+            snap["nodes"][0]["window"] = snap["input_context"][0] = 2
+
+    pool = Pool([owner], notify=allow, approval_seconds=2)
+    client = Gateway(pool, approval_mode=mode).client()
+    client.local_playbook = playbook
+    try:
+        bus.read_hook = switch_after_approval
+        page = client.call("phone_step")
+        ep = next(iter(owner._active))
+        control = bus.peers(ep)["control"]
+        action = dict(
+            action="click", session=page["session"], target=page["controls"][0]["ref"], wait_ms=0
+        )
+        with pytest.raises(Fault, match="screen_protected"):
+            client.call("phone_step", action)
+        assert len(reviews) == 1 and not pool.device(alias).gate.decide(reviews[0], True)
+        bus.read_hook = None
+        with pytest.raises(Fault, match="observe_again|stale_reference"):
+            client.call("phone_step", action)
+        assert not select.select([control], [], [], 0)[0]
+        action["target"] = client.call("phone_step")["controls"][0]["ref"]
+        assert client.call("phone_step", action)["dispatched"]
+        assert len(set(reviews)) == 2
+        assert [receive(control, 32)[:2] for _ in range(2)] == [b"\x02\x00", b"\x02\x01"]
+        assert not select.select([control], [], [], 0)[0]
+    finally:
+        client.disconnect()
+        pool.close()
+
+
+def test_opaque_canvas_hands_off_and_owner_still_has_no_guard_or_clipboard(lab):
+    owner, alias, bus = lab
+    bus.node.update(
+        {
+            "class": "Canvas",
+            "id": "",
+            "text": "",
+            "focused": False,
+            "inputType": 0,
+            "editable": False,
+            "clickable": True,
+        }
+    )
+    ep = owner.open(alias, False, "balanced", "h264", 60, VideoHub())
+    ep.snapshot()
+    control = bus.peers(ep)["control"]
+    with pytest.raises(PermissionError, match="screen_protected"):
+        ep.dispatch("tap", _TAP)
+    assert not select.select([control], [], [], 0)[0]
+    bus.sensitive = True
+    assert ep.manual_dispatch("tap", {**_TAP, "_live": lambda: True})["dispatched"]
+    assert ep.manual_dispatch("key", {"name": "enter", "_live": lambda: True})["dispatched"]
+    assert [receive(control, 32)[:2] for _ in range(2)] == [b"\x02\x00", b"\x02\x01"]
+    assert receive(control, 28)[:2] == b"\x00\x00"
+    assert [r["op"] for r in bus.received] == ["observe", "input_guard"]
+    assert not select.select([control], [], [], 0)[0]
+
+
+def test_agent_cancellation_while_device_guard_is_in_flight_never_commits(lab):
+    owner, alias, bus = lab
+    ep = owner.open(alias, False, "balanced", "h264", 60, VideoHub())
+    cancelled = threading.Event()
+    ep.snapshot()
+    bus.read_hook = lambda req, reply: cancelled.set()
+    with pytest.raises(EngineError, match="gesture_cancelled"):
+        ep.dispatch("key", {"name": "enter", "_live": lambda: not cancelled.is_set()})
+    assert cancelled.is_set() and not select.select([bus.peers(ep)["control"]], [], [], 0)[0]
+
+
+@pytest.mark.parametrize("change", ["missing_guard", "occluded", "no_input_type", "ambiguous"])
+def test_agent_cannot_seek_approval_for_unverifiable_window_or_focus(lab, change):
+    from naiwa.contract import Fault
+    from naiwa.gateway import Gateway
+    from naiwa.pool import Pool
+
+    owner, _, bus = lab
+
+    def unavailable(req, reply):
+        snap = reply["snapshot"]
+        if change == "missing_guard":
+            snap.pop("input_context")
+        elif change == "occluded":
+            snap["input_context"][1] = False
+        elif change == "no_input_type":
+            snap["nodes"][0]["inputType"] = 0
+        else:
+            snap["nodes"].append({**bus.node, "id": "second", "box": [0, 300, 300, 400]})
+
+    bus.read_hook = unavailable
+    reviews = []
+    pool = Pool([owner], notify=reviews.append, approval_seconds=1)
+    client = Gateway(pool, approval_mode="strict").client()
+    try:
+        page = client.call("phone_step")
+        with pytest.raises(Fault, match="screen_protected"):
+            client.call("phone_key", dict(name="enter", session=page["session"]))
+        ep = next(iter(owner._active))
+        assert not any(reviews) and all(r["op"] == "observe" for r in bus.received)
+        assert not select.select([bus.peers(ep)["control"]], [], [], 0)[0]
+    finally:
+        client.disconnect()
+        pool.close()
+
+
+@pytest.mark.parametrize("change", ["ime", "editor_session"])
+def test_unchanged_geometry_does_not_restore_an_approval_after_input_switch(lab, change):
+    from naiwa.contract import Fault
+    from naiwa.gateway import Gateway
+    from naiwa.pool import Pool
+
+    owner, alias, bus = lab
+    reviews = []
+
+    def approve(event):
+        if event:
+            reviews.append(event["id"])
+            assert pool.device(alias).gate.decide(event["id"], True)
+
+    def observe(req, reply):
+        snap = reply["snapshot"]
+        snap["input_context"][3] = [10 if not reviews or change != "ime" else 11]
+        snap["editor_session"] = "A" if not reviews or change != "editor_session" else "B"
+
+    bus.read_hook = observe
+    pool = Pool([owner], notify=approve, approval_seconds=2)
+    client = Gateway(pool, approval_mode="strict").client()
+    try:
+        page = client.call("phone_step")
+        with pytest.raises(Fault, match="target_changed"):
+            client.call("phone_key", dict(name="enter", session=page["session"]))
+        ep = next(iter(owner._active))
+        assert len(reviews) == 1 and all(r["op"] == "observe" for r in bus.received)
+        assert not select.select([bus.peers(ep)["control"]], [], [], 0)[0]
+    finally:
+        client.disconnect()
+        pool.close()
+
+
+def test_guard_detects_pin_pad_during_swipe_and_sends_cancel_without_move_or_up(lab):
+    owner, alias, bus = lab
+    ep = owner.open(alias, False, "balanced", "h264", 60, VideoHub())
+    bus.node["scrollable"] = True
+    ep.snapshot()
+    checks = []
+
+    def switch(req, reply):
+        checks.append(req["op"])
+        if len(checks) == 2:
+            reply["snapshot"]["nodes"].extend(
+                dict(window=1, box=[i * 40, 400, i * 40 + 35, 450], text=str(i), clickable=True)
+                for i in range(10)
+            )
+
+    bus.read_hook = switch
+    with pytest.raises(EngineError, match="gesture_cancelled"):
+        ep.dispatch("swipe", {**_TAP, "x2": 100, "y2": 120})
+    control = bus.peers(ep)["control"]
+    assert checks == ["input_guard", "input_guard"]
+    assert [receive(control, 32)[:2] for _ in range(2)] == [b"\x02\x00", b"\x02\x03"]
+    assert not select.select([control], [], [], 0)[0]

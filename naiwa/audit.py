@@ -51,6 +51,8 @@ _ACTIONS = {
     "step",
 }
 _RISKS = {
+    "widget",
+    "guarded",
     "none",
     "payment",
     "verification",
@@ -310,6 +312,8 @@ def _cell(row, key):
         label = raw[:10] + " " + raw[11:23]
     if key == "outcome" and row["decision"] == "denied":
         label = _LABELS["denied"]
+    elif key == "outcome" and raw == "unknown":
+        label = "结果待核对"
     if key == "action" and raw in ("handoff", "resume"):
         label = "交接本设备" if raw == "handoff" else "恢复本设备"
     return f'<td class="{key}" title="{escape(raw)}">{escape(label)}</td>'

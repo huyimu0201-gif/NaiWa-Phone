@@ -224,7 +224,7 @@ def test_device_scope_close_and_human_authority(lab):
         c.call("phone_handoff", {"session": page["session"], "resume": True})
     with pytest.raises(Fault):
         c.call("phone_approve", {"approve": True})
-    desktop.command({"op": "resume", "device": "demo-1"})
+    desktop.command({"op": "resume", "takeover_seq": 1, "device": "demo-1"})
     with pytest.raises(Fault):
         other.call("phone_step", click(another))
     renewed = other.call("phone_step")
@@ -275,18 +275,27 @@ def test_multi_device_selection_and_track_interlock(lab):
     second.call("phone_close")
     with pytest.raises(Fault, match="close_other_track_first"):
         third.call("phone_connect", {"device": "secure-1", "virtual": False})
-    desktop.command({"op": "resume", "device": "demo-1"})
+    desktop.command({"op": "resume", "takeover_seq": 1, "device": "demo-1"})
     assert third.call("phone_connect", {"device": "secure-1", "virtual": False})["encrypted"]
     third.disconnect()
 
 
 def test_protected_observation_and_custom_blocks(lab):
-    p, g, _, c, _ = lab
+    p, g, d, c, events = lab
     g.policy = Policy(blocked_apps=["org.example.reader"])
     page = c.call("phone_step")
     assert c.call("phone_find_package", {"query": "reader"}) == []
-    with pytest.raises(Fault, match="blocked_app"):
-        c.call("phone_launch", {"session": page["session"], "package": "org.example.reader"})
+    with ThreadPoolExecutor(1) as workers:
+        action = workers.submit(
+            c.call, "phone_launch", {"session": page["session"], "package": "org.example.reader"}
+        )
+        prompt = events.get(timeout=1)
+        assert prompt["reason"] == "guarded" and not p.opened[0].actions
+        assert d.command(dict(op="decide", id=prompt["id"], device=prompt["device"], allow=False))[
+            "accepted"
+        ]
+        with pytest.raises(Fault, match="approval_denied"):
+            action.result(timeout=1)
     p.opened[0].sensitive = True
     assert c.call("phone_step")["controls"] == []
     shot = c.call("phone_see")
@@ -411,7 +420,7 @@ def test_human_input_bound_to_video_and_control_epoch(lab):
     assert not ep.actions
     assert desktop.command(command)["dispatched"]
     assert ep.selected
-    desktop.command({"op": "resume", "device": page["device"]})
+    desktop.command({"op": "resume", "takeover_seq": 1, "device": page["device"]})
     reentered = desktop.command({"op": "takeover", "device": page["device"]})
     with pytest.raises(Fault, match="stale_epoch"):
         desktop.command(command)
@@ -473,7 +482,7 @@ def test_inactive_alias_cannot_take_over_a_different_track(lab):
     active.call("phone_close")
     with pytest.raises(Fault, match="close_other_track_first"):
         c.call("phone_checkup", {"device": "demo-1"})
-    desktop.command({"op": "resume", "device": "secure-2"})
+    desktop.command({"op": "resume", "takeover_seq": 1, "device": "secure-2"})
     assert len(c.call("phone_checkup", {"device": "demo-1"})["checks"]) == 6
 
 
@@ -523,7 +532,7 @@ def test_takeover_keeps_route_reserved_until_the_gate_is_set(lab):
     def delayed(take, epoch=None):
         started.set()
         assert finish.wait(2)
-        transfer(take, epoch)
+        return transfer(take, epoch)
 
     device.transfer = delayed
     with ThreadPoolExecutor() as executor:

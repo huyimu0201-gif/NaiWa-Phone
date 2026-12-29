@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {useSyncExternalStore} from 'react'
-import {agents, call, defaults, direct, display, empty, message, same, screenKey, targetOf} from './api'
-import type {Authority, Bound, Device, Edge, Host, Input, Key, Options, Pane, Point, Prompt, Scenario, Status, Target, WindowAction, Surface, WirelessStop} from './api'
+import {agents, call, defaults, direct, display, empty, message, planReconnect, same, screenKey, targetOf, verifyReconnect} from './api'
+import type {Authority, Bound, Device, Edge, Host, Input, Key, Options, Pane, Point, Prompt, ReconnectPlan, Scenario, Status, Target, WindowAction, Surface, WirelessStop} from './api'
 import type {PaintedFrame} from './video'
 import {mapPoint} from './video'
 import {beforeResize, finishResize, prepareResize} from './motion'
@@ -9,6 +9,14 @@ import {beforeResize, finishResize, prepareResize} from './motion'
 export type Page = 'overview'|'playbooks'|'pair'|'config'|'audit'|'guide'|'settings'
 export type Sheet = 'apps'|'files'|'connect'|'activity'|'keys'|''
 export type Choice = 'hidden'|'reduce'
+export interface ReconnectRecovery {
+  device:string
+  virtual:boolean
+  previous:Options
+  attempted:Options
+  reason:string
+  destroyedVirtual:boolean
+}
 export interface State {
   host:Host
   visible:boolean
@@ -22,6 +30,7 @@ export interface State {
   surface?:Surface
   pane?:Pane
   reviewing?:Prompt
+  reconnectRecovery?:ReconnectRecovery
   page:Page
   sheet:Sheet
   busy:boolean
@@ -41,6 +50,8 @@ function setting(name:Choice|'keepPets'){
   try {return localStorage.getItem('naiwa.ui.'+name)==='1'}catch{return false}
 }
 const listeners=new Set<()=>void>()
+let explicitReviewId:string|undefined
+let returnTarget:Target|undefined
 let state:State={
   host:{demo:false,pinned:false,studio:false},visible:!document.hidden,live:false,initialized:false,tutorial:false,
   devices:[],disconnected:new Set(),snapshot:empty,page:'overview',sheet:'',busy:false,moving:false,
@@ -55,8 +66,26 @@ function publish(change:Partial<State>){
     // Don't keep an unbounded history of devices that have left this session.
     next.disconnected=new Set([...closed].slice(-64))
   }
-  // Keep the same request selected until it goes away. Never reuse a press on the next one.
-  next.reviewing=next.snapshot.pending.find(p=>p.id===state.reviewing?.id)??next.snapshot.pending[0]
+  // Keep background device approvals decoupled from the currently viewed device's
+  // active manual control. Only promote a request to `reviewing` when it belongs
+  // to the active device or was explicitly opened by the owner.
+  if(explicitReviewId&&!next.snapshot.pending.some(p=>p.id===explicitReviewId)){
+    explicitReviewId=undefined
+    returnTarget=undefined
+  }
+  const activeDevice=next.host.child?.device??next.target?.device
+  const localPending=activeDevice?next.snapshot.pending.filter(p=>p.device===activeDevice):[]
+  const explicit=explicitReviewId?next.snapshot.pending.find(p=>p.id===explicitReviewId):undefined
+  if(explicit){
+    next.reviewing=explicit
+  }else if(localPending.length){
+    // Keep the same request selected until it goes away. Never reuse a press on the next one.
+    next.reviewing=localPending.find(p=>p.id===state.reviewing?.id)
+      ??localPending.find(p=>same(p,next.target))
+      ??localPending[0]
+  }else{
+    next.reviewing=undefined
+  }
   if(next.reviewing||!next.host.studio||next.page!=='overview'||next.sheet)next.tutorial=false
   if(next.reviewing){
     next.sheet=''
@@ -65,6 +94,8 @@ function publish(change:Partial<State>){
       next.page='overview'
     }
   }
+  if(next.reconnectRecovery&&next.snapshot.panes.some(p=>same(p,next.reconnectRecovery)))
+    next.reconnectRecovery=undefined
   next.pane=next.snapshot.panes.find(p=>same(p,next.target))
   next.surface=next.snapshot.surfaces.find(p=>same(p,next.target))
   const previous=state.surface
@@ -92,6 +123,42 @@ function publish(change:Partial<State>){
 }
 export const get=()=>state
 export const useDesk=()=>useSyncExternalStore(cb=>{listeners.add(cb);return ()=>{listeners.delete(cb)}},get)
+export function backgroundPending(d:State=state){
+  const activeId=d.reviewing?.id
+  return d.snapshot.pending.filter(p=>p.id!==activeId)
+}
+export function canDeferReview(d:State,q?:Prompt){
+  if(!q||d.host.child||!explicitReviewId||explicitReviewId!==q.id)return false
+  return !!returnTarget&&returnTarget.device!==q.device
+}
+export function openReview(request:Prompt){
+  if(state.busy||state.host.child)return
+  const live=state.snapshot.pending.find(p=>p.id===request.id&&p.device===request.device)
+  if(!live){refresh();return toast('此请求已失效')}
+  const previous=state.target&&state.target.device!==live.device?targetOf(state.target):undefined
+  const hasPane=state.snapshot.panes.some(p=>same(p,live))
+  const surface=state.snapshot.surfaces.find(s=>same(s,live)&&s.display===live.display)
+  explicitReviewId=live.id
+  returnTarget=previous
+  if(hasPane||!surface?.child){
+    const video=surface?.video
+    const ratio=video?.height?video.width/video.height:state.ratio
+    publish({target:targetOf(live),page:'overview',sheet:'',tutorial:false,ratio})
+  }else{
+    publish({sheet:'',tutorial:false})
+  }
+}
+export function deferReview(){
+  const q=state.reviewing
+  if(!canDeferReview(state,q))return
+  const back=returnTarget
+  explicitReviewId=undefined
+  returnTarget=undefined
+  publish(back?{target:back}:{target:state.target})
+}
+export function clearRecovery(){
+  if(state.reconnectRecovery)publish({reconnectRecovery:undefined})
+}
 // A denied action can leave an agent connected. Conversely, completed lanes
 // may stay in the inspector after their physical lease is gone.
 function occupied(snapshot:Status,device?:string){
@@ -200,7 +267,7 @@ async function poll(){
     pending=false
     if(!retiring&&state.visible){
       const delay=pollAgain?0:failures?Math.min(8000,500*2**failures):
-        state.reviewing?350:occupied(state.snapshot)?450:state.surface?1500:2400
+        state.reviewing||state.snapshot.pending.length?350:occupied(state.snapshot)?450:state.surface?1500:2400
       pollAgain=false
       timer=window.setTimeout(poll,delay)
     }
@@ -245,6 +312,7 @@ export async function start(){
   }catch(e){publish({fault:message(e),live:false});first=true}
 }
 
+let hostVisible=true
 let activeClose:(()=>void)|undefined
 export function bindVideo(close?:()=>void){activeClose=close}
 function visible(show:boolean){
@@ -252,6 +320,7 @@ function visible(show:boolean){
   if(!show){
     latest++
     clearTimeout(timer)
+    invalidateInput()
     activeClose?.()
     publish({visible:false,snapshot:empty,live:false})
   }else{
@@ -261,6 +330,8 @@ function visible(show:boolean){
 }
 function shutdown(){
   retiring=true
+  explicitReviewId=undefined
+  returnTarget=undefined
   latest++
   clearTimeout(timer)
   invalidateInput()
@@ -269,14 +340,17 @@ function shutdown(){
 }
 window.addEventListener('pagehide',shutdown)
 window.addEventListener('naiwa-close',shutdown)
-window.addEventListener('naiwa-visibility',e=>visible((e as CustomEvent<boolean>).detail&&!document.hidden))
+window.addEventListener('naiwa-visibility',e=>{
+  hostVisible=(e as CustomEvent<boolean>).detail
+  visible(hostVisible&&!document.hidden)
+})
 window.addEventListener('naiwa-peer',e=>{
   if(retiring||!state.visible||!state.initialized)return
   const detail=(e as CustomEvent<{device:string;authority?:Authority}>).detail
   if(detail?.authority)commitAuthority(detail.device,detail.authority)
   refresh()
 })
-document.addEventListener('visibilitychange',()=>visible(!document.hidden))
+document.addEventListener('visibilitychange',()=>visible(hostVisible&&!document.hidden))
 window.addEventListener('blur',()=>invalidateInput())
 
 export async function windowOp(action:WindowAction,edge?:Edge,aspect?:number){
@@ -285,7 +359,8 @@ export async function windowOp(action:WindowAction,edge?:Edge,aspect?:number){
   if(resizing)beforeResize()
   try{
     if(action==='studio')await prepareResize()
-    const host=await call('window',{action,edge,aspect})
+    const theme=action==='studio'?document.documentElement.dataset.theme as import('./workspace').ThemeId:undefined
+    const host=await call('window',{action,edge,aspect,theme})
     if(action==='pin')publish({host:{...state.host,pinned:host.pinned}})
     else if(resizing)
       publish({host,sheet:'',page:'overview'})
@@ -315,22 +390,75 @@ export function select(target:Target){
   if(state.busy||state.reviewing||state.host.child)return
   const screen=state.snapshot.surfaces.find(s=>same(s,target))
   if(screen?.child)return warn(Error('virtual_display_busy'))
+  explicitReviewId=undefined
+  returnTarget=undefined
   const video=screen?.video
   const ratio=video?.height ? video.width/video.height : state.ratio
   publish({target:targetOf(target),sheet:'',ratio,page:'overview'})
 }
-export async function connect(options:Options){
-  if(state.busy||state.reviewing||state.host.child)return
-  publish({busy:true})
+export async function connect(options:Options,verified?:ReconnectPlan){
+  if(state.busy||state.reviewing||state.host.child)return false
+  const old=state.snapshot.panes.find(p=>same(p,options))
+  const existing=state.snapshot.surfaces.find(s=>same(s,options))
+  const change=!!existing&&(['profile','codec','fps'] as const).some(k=>options[k]!==existing[k])
+  if(verified){
+    if(!verifyReconnect(state.snapshot,verified)||!same(verified.options,options)||
+        verified.options.profile!==options.profile||verified.options.codec!==options.codec||
+        verified.options.fps!==options.fps||verified.options.route!==options.route){
+      warn(Error('target_changed'))
+      return false
+    }
+  }else if(old&&change){
+    const decision=planReconnect(state.snapshot,options)
+    if(decision.kind==='blocked'){warn(Error(decision.reason));return false}
+    if(decision.kind==='confirm'){warn(Error('target_changed'));return false}
+  }
+  const previousOptions:Options|undefined=verified?.previous??(existing?{
+    ...targetOf(existing),route:existing.route,profile:existing.profile,codec:existing.codec,fps:existing.fps
+  }:undefined)
+  const destroysVirtual=!!(old&&change&&old.virtual&&(existing?.owners??1)<=1)
+  let closedOld=false
+  publish({busy:true,reconnectRecovery:state.reconnectRecovery&&same(state.reconnectRecovery,options)?undefined:state.reconnectRecovery})
   try {
-    const old=state.snapshot.panes.find(p=>same(p,options))
-    const existing=state.snapshot.surfaces.find(s=>same(s,options))
-    const change=existing&&(['profile','codec','fps'] as const).some(k=>options[k]!==existing[k])
-    if(old&&change&&(existing?.owners??0)>1)throw Error('profile_in_use')
-    if(old&&change)await call('close',{pane:old.pane})
+    if(old&&change){
+      // The confirmation may outlive a video restart or an owner joining
+      // between two polls. A failed read must leave the original pane intact.
+      const fresh=await call('status')
+      if(!verified||!verifyReconnect(fresh,verified)||!verifyReconnect(state.snapshot,verified)||
+          !state.live||state.reviewing||retiring)throw Error('target_changed')
+      await call('close',{pane:old.pane})
+      closedOld=true
+      if(same(old,state.target))activeClose?.()
+      publish({
+        presented:same(old,state.target)?false:state.presented,
+        snapshot:{
+          ...state.snapshot,
+          panes:state.snapshot.panes.filter(p=>p.pane!==old.pane),
+          surfaces:(existing?.owners??1)<=1
+            ?state.snapshot.surfaces.filter(s=>!same(s,old))
+            :state.snapshot.surfaces.map(s=>same(s,old)?{...s,owners:Math.max(0,s.owners-1)}:s),
+        },
+      })
+    }
     const pane=old&&!change?old:await call('open',{options})
-    publish({target:targetOf(pane),sheet:'',page:'overview'})
-  }catch(e){warn(e)}
+    publish({target:targetOf(pane),sheet:'',page:'overview',reconnectRecovery:undefined})
+    return true
+  }catch(e){
+    if(closedOld&&previousOptions){
+      publish({
+        reconnectRecovery:{
+          device:options.device,
+          virtual:options.virtual,
+          previous:previousOptions,
+          attempted:options,
+          reason:message(e),
+          destroyedVirtual:destroysVirtual,
+        },
+      })
+    }
+    warn(e)
+    return false
+  }
   finally{publish({busy:false});refresh()}
 }
 
@@ -436,42 +564,77 @@ export function reviewMatches(q:Prompt){
 
 function commitAuthority(device:string,result:Authority){
   if(!state.live||!Number.isSafeInteger(result.epoch)||typeof result.human!=='boolean'||
-     typeof result.busy!=='boolean'||!state.snapshot.surfaces.some(s=>s.device===device&&s.epoch<=result.epoch))return
+     typeof result.busy!=='boolean'||!Number.isSafeInteger(result.takeover_seq)||result.takeover_seq<0||
+     state.snapshot.surfaces.some(s=>s.device===device&&(s.epoch>result.epoch||s.takeover_seq>result.takeover_seq))||
+     state.snapshot.handoff_controls?.some(c=>c.device===device&&c.takeover_seq>result.takeover_seq))return false
   latest++
+  lastStatus=''
   const held=new Set(state.snapshot.handoffs)
+  const handoff_controls=(state.snapshot.handoff_controls??[]).filter(c=>c.device!==device)
+  if(result.human)handoff_controls.push({device,takeover_seq:result.takeover_seq})
   if(result.human)held.add(device);else held.delete(device)
-  publish({snapshot:{...state.snapshot,handoffs:[...held],surfaces:state.snapshot.surfaces.map(s=>
-    s.device===device&&result.epoch>=s.epoch?{...s,human:result.human,epoch:result.epoch,busy:result.busy}:s)}})
+  publish({snapshot:{...state.snapshot,handoffs:[...held],handoff_controls,surfaces:state.snapshot.surfaces.map(s=>
+    s.device===device?{...s,human:result.human,epoch:result.epoch,busy:result.busy,takeover_seq:result.takeover_seq}:s)}})
+  return true
 }
-export async function transfer(device:string,human:boolean,press?:Bound,urgent=false){
+function observedTakeover(device:string,observed:Status){
+  const surface=observed.surfaces.find(s=>s.device===device)
+  return surface?(surface.human?surface.takeover_seq:undefined):
+    observed.handoff_controls?.find(c=>c.device===device)?.takeover_seq
+}
+// Retire the old button even if F8 arrives between pointer-down and pointer-up.
+export function resumeKey(device:string|undefined,snapshot:Status){
+  return device+'/'+(device?observedTakeover(device,snapshot):undefined)
+}
+// Bind the rendered intent, including when a peer event beats this handler.
+// Never refresh and retry a stale resume with a newer sequence.
+export function resume(device:string,snapshot:Status){
+  return transfer(device,false,undefined,false,snapshot)
+}
+export async function transfer(device:string,human:boolean,press?:Bound,urgent=false,observed=state.snapshot){
   if(activeReview&&!(urgent&&human))return
+  const takeover_seq=observedTakeover(device,observed)
+  if(!human&&(!Number.isSafeInteger(takeover_seq)||!takeover_seq||takeover_seq<1)){
+    refresh()
+    return warn(Error('stale_takeover'))
+  }
   const request=activeReview=++reviewVersion
+  const reviewDisplay=state.reviewing?.device===device?state.reviewing.display:undefined
   invalidateInput()
   try{
-    const result=press?await call('intercept',press):await call(human?'takeover':'resume',{device})
+    const result=press?await call('intercept',press):human?await call('takeover',{device}):
+      await call('resume',{device,takeover_seq:takeover_seq!})
     if(request!==activeReview)return
     // Commit the confirmed epoch before the next pointer-down. Never replay its trigger.
-    commitAuthority(device,result)
+    if(!commitAuthority(device,result))return
+    if(!press&&result.human!==human)return warn(Error('stale_takeover'))
     if(press&&!result.human)return toast(result.busy?'控制权已变化，请重新点击':'本设备已空闲，可直接操控')
     if(human&&!press){
+      if(explicitReviewId&&state.reviewing?.device===device)returnTarget=undefined
       const local=state.snapshot.surfaces.filter(s=>s.device===device&&state.snapshot.panes.some(p=>same(s,p)))
-      const target=local.find(s=>s.display===state.reviewing?.display)??local.find(s=>same(s,state.target))??local[0]
+      const target=local.find(s=>s.display===reviewDisplay)??local.find(s=>same(s,state.target))??local[0]
       if(target)publish({target:targetOf(target),sheet:same(target,state.target)?state.sheet:'',page:'overview'})
     }
     const name=agentName(state.snapshot,device)
-    toast(human?(name?'已接管本设备，Agent 已暂停':'已接管本设备'):
-      name?'本设备已交还，'+name+' 需重新观察':'已结束本设备的接管')
+    toast(human?(name?'已接管 '+device+'，Agent 已暂停':'已接管 '+device):
+      name?device+' 已交还，'+name+' 需重新观察':'已结束 '+device+' 的接管')
   }catch(e){if(request===activeReview)warn(e)}
   finally{if(request===activeReview){activeReview=0;refresh()}}
+}
+
+// The island and the keyboard must always name the same physical device.
+export function emergencyDevice(d:State){
+  const selected=d.reviewing?.device??d.surface?.device??d.target?.device
+  if(selected!==undefined||d.host.child)return selected
+  const busy=new Set(d.snapshot.surfaces.filter(s=>s.busy).map(s=>s.device))
+  return busy.size===1?[...busy][0]:undefined
 }
 
 // Emergency handoff never waits for a pending decision or active input stream.
 export function emergencyStop(){
   dismissTutorial()
   if(retiring||!state.visible||!state.initialized)return
-  const busy=new Set(state.snapshot.surfaces.filter(s=>s.busy).map(s=>s.device))
-  const device=state.reviewing?.device??state.surface?.device??state.target?.device??
-    (!state.host.child&&busy.size===1?[...busy][0]:undefined)
+  const device=emergencyDevice(state)
   if(!device)return toast('请先选择要接管的设备')
   return transfer(device,true,undefined,true)
 }

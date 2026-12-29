@@ -42,7 +42,7 @@ class Console:
     def read(self, desktop: Desktop, stop: Callable[[], None]):
         self._print(
             "NaiWa operator console · status | approve/deny <code> | "
-            "takeover/resume <device> | quit"
+            "takeover <device> | resume <device> <takeover_seq> | quit"
         )
         while True:
             try:
@@ -60,8 +60,14 @@ class Console:
                         state["pending"] = len(state["pending"])
                         state["panes"] = len(state["panes"])
                         self._print(json.dumps(state))
-                    case [("takeover" | "resume") as op, alias]:
-                        self._print(desktop.command({"op": op, "device": alias}))
+                    case ["takeover", alias]:
+                        self._print(desktop.command({"op": "takeover", "device": alias}))
+                    case ["resume", alias, seq]:
+                        self._print(
+                            desktop.command(
+                                {"op": "resume", "device": alias, "takeover_seq": int(seq)}
+                            )
+                        )
                     case [("approve" | "deny") as op, code]:
                         with self._lock:
                             matches = [

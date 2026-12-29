@@ -5,7 +5,7 @@ export interface Step {number:string;utc:string;tool:string;action:string;outcom
 
 // Approval authorizes an attempt. What happened afterwards takes precedence
 // in both the player and the GIF, particularly when a retry could duplicate it.
-const interrupted=new Set(['未确认','已拦截','隐私保护','异常','已拒绝'])
+const interrupted=new Set(['未确认','结果待核对','已拦截','隐私保护','异常','已拒绝'])
 const control=new Set(['人工接管','已恢复'])
 export function describeStep(step:Step){
   const {risk,outcome,decision}=step

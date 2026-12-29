@@ -13,60 +13,174 @@ from dataclasses import dataclass
 from .contract import Fault
 from .engine import Endpoint
 from .pool import Surface
+from .safety.scene import Box, overlaps
 from .studio import focused_editor
 
 _LIFETIME = 5.0
 _AFTER_UP = 1.0
 
 
-def _editor_at(snapshot, scene, x, y, *, focused=False) -> bytes | None:
-    """Identify one ordinary editor in the safe projection, even before it gains focus."""
-    if scene.source != "access" or scene.protected:
-        return None
-    hit = None
-    for node in scene.nodes:
-        left, top, right, bottom = node["box"]
-        if not (left <= x < right and top <= y < bottom):
-            continue
-        if not node["editable"]:
-            if (node["clickable"] or node["long_clickable"]) and not node["scrollable"]:
-                return None
-            continue
-        if hit or not node["enabled"]:
-            return None
-        hit = node
-    if not hit:
-        return None
-    rows = [
-        row
-        for row in snapshot["nodes"]
-        if row.get("editable") is True
-        and row.get("window") == hit["window"]
-        and tuple(row["box"]) == hit["logical_box"]
-    ]
-    if len(rows) != 1:
-        return None
-    row = rows[0]
-    resource = row.get("id") or row.get("resource_id")
-    if (
-        row.get("password", False) is not False
-        or row.get("enabled") is not True
-        or (focused and (not hit["focused"] or focused_editor(snapshot, scene) is not row))
-    ):
-        return None
+def window_changed(snapshot, window=None):
+    # Android can flag a higher, full-window overlay without a partial mask.
+    # Older helpers may have no window context at all.
+    context = snapshot.get("input_context")
+    return context is not None and (
+        not isinstance(context, list)
+        or len(context) != 4
+        or (window is not None and context[0] != window)
+        or context[1] is not True
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Editor:
+    identity: bytes
+    package: str
+    window: int
+    session: str | None
+    box: Box
+    empty: bool
+    identifiable: bool
+
+    def follows(self, old: _Editor) -> bool:
+        if (
+            self.identity != old.identity
+            or self.package != old.package
+            or self.window != old.window
+            or self.session != old.session
+        ):
+            return False
+        if self.box == old.box:
+            return True
+        # The first/last character toggles a trailing clear button. Never
+        # infer view identity from a similar-looking rectangle alone.
+        left, top, right, bottom = self.box
+        return (
+            self.identifiable
+            and old.identifiable
+            and (left, top, bottom) == (old.box[0], old.box[1], old.box[3])
+            and 0 < abs(right - old.box[2]) <= 2 * (bottom - top)
+            and self.empty != old.empty
+            and old.empty == (right < old.box[2])
+        )
+
+    def veto_change(self, snapshot):
+        """A partial tree cannot grant a target, but can still disprove one."""
+
+        def valid_box(box):
+            return (
+                isinstance(box, (list, tuple))
+                and len(box) == 4
+                and all(type(c) is int for c in box)
+            )
+
+        masks = snapshot.get("masks", ())
+        if (
+            snapshot.get("package") not in (None, "", self.package)
+            or snapshot.get("window", self.window) != self.window
+            or window_changed(snapshot, self.window)
+            or (self.session and snapshot.get("editor_session", self.session) != self.session)
+            or snapshot.get("overlay")
+            or snapshot.get("system_overlay")
+            or not isinstance(masks, (tuple, list))
+            or any(valid_box(mask) and overlaps(mask, self.box) for mask in masks)
+        ):
+            raise Fault("target_changed")
+        for row in snapshot.get("nodes", ()):
+            if not isinstance(row, dict):
+                continue
+            foreign = row.get("package", self.package) != self.package
+            box = row.get("box")
+            if row.get("focused") and (
+                foreign
+                or row.get("window", self.window) != self.window
+                or row.get("editable") is False
+                or row.get("enabled") is False
+                or row.get("password")
+                or _view_identity(snapshot, row) != self.identity
+                or (valid_box(box) and any(box[i] != self.box[i] for i in (0, 1, 3)))
+            ):
+                raise Fault("target_changed")
+            if (
+                valid_box(box)
+                and overlaps(box, self.box)
+                and (
+                    foreign
+                    or (row.get("editable") and row.get("focused") is False)
+                    or (
+                        not row.get("editable")
+                        and not row.get("scrollable")
+                        and (row.get("clickable") or row.get("long_clickable"))
+                    )
+                )
+            ):
+                raise Fault("target_changed")
+
+
+def _view_identity(snapshot, row):
     # Never retain the snapshot, entered value, selection, hint or request callback.
     identity = (
-        scene.package,
-        scene.display,
-        snapshot["width"],
-        snapshot["height"],
-        hit["window"],
-        hit["logical_box"],
-        resource,
+        snapshot.get("display"),
+        snapshot.get("width"),
+        snapshot.get("height"),
+        row.get("id") or row.get("resource_id"),
         row.get("class"),
         row.get("inputType", row.get("input_type")),
     )
     return hashlib.sha256(repr(identity).encode()).digest()
+
+
+def _editor_at(snapshot, scene, x, y, *, bound: bool) -> _Editor | None:
+    """Use the tap to acquire focus once, then follow that unobstructed view."""
+    if scene.source != "access" or scene.protected:
+        return None
+    try:
+        row = focused_editor(snapshot, scene)
+    except Fault:
+        return None
+    hit = next((n for n in scene.nodes if n["editable"] and n["focused"]), None)
+    if not hit or row.get("window") != hit["window"] or tuple(row["box"]) != hit["logical_box"]:
+        return None
+    if window_changed(snapshot, hit["window"]):
+        return None
+    left, top, right, bottom = hit["box"]
+    if not bound and not (left <= x < right and top <= y < bottom):
+        return None
+    for node in scene.nodes:
+        if node is hit or not overlaps(node["box"], hit["box"]):
+            continue
+        if node["editable"] or (
+            (node["clickable"] or node["long_clickable"]) and not node["scrollable"]
+        ):
+            return None
+    provider = row.get("package", scene.package)
+    if any(
+        other.get("package", scene.package) != provider
+        and overlaps(other["box"], hit["logical_box"])
+        for other in snapshot["nodes"]
+    ):
+        return None
+    resource = row.get("id") or row.get("resource_id")
+    session = snapshot.get("editor_session")
+    if session is not None and (type(session) is not str or not 0 < len(session) <= 128):
+        return None
+    unique = bool(resource) and not any(
+        other is not row
+        and other.get("editable")
+        and other.get("window") == hit["window"]
+        and other.get("package", scene.package) == provider
+        and (other.get("id") or other.get("resource_id")) == resource
+        for other in snapshot["nodes"]
+    )
+    return _Editor(
+        _view_identity(snapshot, row),
+        provider,
+        hit["window"],
+        session,
+        hit["logical_box"],
+        row["text"] == "",
+        bool(session) or unique,
+    )
 
 
 @dataclass(slots=True, repr=False)
@@ -79,7 +193,7 @@ class TouchReceipt:
     occupancy: int
     x: int
     y: int
-    editor: bytes | None
+    editor: _Editor | None
     expires: float
 
     def cancel(self):
@@ -104,8 +218,8 @@ class TouchReceipt:
     def verify(self, snapshot, scene):
         # A tap need not be an editor. Resolve only when a key overtakes UP,
         # then bind the full remaining burst to that one focused editor.
-        current = _editor_at(snapshot, scene, self.x, self.y, focused=True)
-        if not current or (self.editor is not None and current != self.editor):
+        current = _editor_at(snapshot, scene, self.x, self.y, bound=self.editor is not None)
+        if not current or (self.editor is not None and not current.follows(self.editor)):
             raise Fault("target_changed")
         self.editor = current
 
@@ -137,6 +251,14 @@ class Contact:
             and self.video.stats()["subscribers"] > 0
             and self.endpoint.alive()
         )
+
+    def revoke(self):
+        # F8 must not wait behind a blocked scrcpy send. Retire the live
+        # predicate synchronously, then cancel only this pointer on the wire.
+        if not self._cancelled.is_set():
+            self._cancelled.set()
+            self._timer.cancel()
+            threading.Thread(target=self.cancel, daemon=True).start()
 
     def cancel(self):
         # May also run from the deadline thread or from the window-loss path.

@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
@@ -13,6 +14,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -41,6 +44,7 @@ public final class MainActivity extends Activity {
     private ConsoleView console;
     private LinearLayout pairing, folders, single;
     private TextView status, identity, shared, captureHint, keyboardHint, accessHint;
+    private TextView castBadge, keyboardBadge, accessBadge;
     private Button cast, paired, fileSharing, keyboard, access, notifications;
     private boolean pairedComputer;
     private CheckBox control;
@@ -53,12 +57,35 @@ public final class MainActivity extends Activity {
         if (getLastNonConfigurationInstance() instanceof MirrorService) {
             fileOwner = (MirrorService) getLastNonConfigurationInstance();
         }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        Window window = getWindow();
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE
+                | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setNavigationBarDividerColor(Color.TRANSPARENT);
+        window.setStatusBarContrastEnforced(false);
+        window.setNavigationBarContrastEnforced(false);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        } else {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
         pair = new Pairing(this);
         console = new ConsoleView(this);
         setContentView(console);
+        // On Huawei API 31, PhoneWindow dereferences its decor before returning the controller.
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = window.getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsAppearance(0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        }
 
         console.section("局域网投屏");
+        castBadge = console.badge();
         status = console.label("", 15, false);
         paired = button("", inactive, v -> console.reveal(pairing));
         control = console.control();
@@ -79,6 +106,7 @@ public final class MainActivity extends Activity {
         fileSharing.setVisibility(View.GONE);
 
         console.section("电脑键盘");
+        keyboardBadge = console.badge();
         keyboardHint = console.label("", 14, false);
         keyboard = button("", null, v -> {
             if (keyboardEnabled()) getSystemService(InputMethodManager.class).showInputMethodPicker();
@@ -86,6 +114,7 @@ public final class MainActivity extends Activity {
         });
 
         console.section("无障碍操控");
+        accessBadge = console.badge();
         accessHint = console.label("", 14, false);
         access = button("", null, v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 .putExtra(Intent.EXTRA_COMPONENT_NAME, new ComponentName(this, SafeAccess.class))));
@@ -169,11 +198,15 @@ public final class MainActivity extends Activity {
             chosen = enabled && current != null && new ComponentName(this, DesktopKeyboard.class)
                     .equals(ComponentName.unflattenFromString(current));
         } catch (RuntimeException restricted) { /* Some OEMs limit settings queries. */ }
+        console.updateBadge(keyboardBadge, chosen ? "已选中" : enabled ? "待切换" : "未启用", chosen);
+        console.primary(keyboard, !chosen);
         keyboard.setText(enabled ? "切换输入法" : "启用 NaiWa 电脑键盘");
-        keyboardHint.setText(chosen ? "已选中。点按手机输入框后，在电脑选词。轻触绿色键盘条可切回。"
+        keyboardHint.setText(chosen ? "已选中。点按手机输入框后，在电脑选词。轻触底部键盘条可切回。"
                 : enabled ? "已启用。在输入法列表选择「NaiWa 电脑键盘」即可输入中文。"
                 : "先在系统键盘列表启用「NaiWa 电脑键盘」，再回来切换。");
         boolean ready = SafeAccess.ready();
+        console.updateBadge(accessBadge, ready ? "已连接" : "未连接", ready);
+        console.primary(access, !ready);
         access.setText(ready ? "管理无障碍权限" : "开启无障碍权限");
         accessHint.setText(ready ? "服务已连接。开始投屏前勾选本次操控，再选择共享整个屏幕。"
                 : "要从电脑点击和输入，请在系统设置开启「NaiWa · 已配对电脑操控」。");
@@ -427,8 +460,16 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshButtons() {
-        boolean running = MirrorService.running != null;
+        MirrorService current = MirrorService.running;
+        boolean running = current != null;
         boolean pending = capture.pending();
+        String endpoint = running ? current.endpoint() : "";
+        boolean listening = !endpoint.isEmpty();
+        String state = running ? (listening ? "投屏中" : "启动中")
+                : pending ? "待授权" : pairedComputer ? "已配对" : "待配对";
+        boolean ready = running ? listening : pairedComputer && !pending;
+        console.connection(listening ? "加密投屏" : state, endpoint, ready);
+        console.updateBadge(castBadge, state, ready);
         for (View view : inactive) view.setEnabled(!running && !pending);
         for (View view : active) view.setEnabled(running);
         control.setVisibility(running || !pairedComputer ? View.GONE : View.VISIBLE);

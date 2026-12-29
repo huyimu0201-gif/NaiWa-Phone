@@ -136,6 +136,10 @@ def _pixel(position: int, source: int, target: int) -> int:
     return ((2 * position + 1) * target - 1) // (2 * source)
 
 
+def _window_package(name: object) -> str:
+    return "android" if name == "android" else _package(name)
+
+
 def _tree(data: dict, width: int, height: int) -> tuple[dict, str | None]:
     if (
         integer(data.get("display"), 0, 0) != 0
@@ -185,10 +189,11 @@ def _tree(data: dict, width: int, height: int) -> tuple[dict, str | None]:
             not isinstance(row, dict)
             or row.get("password") is not False
             or any(row.get(key) for key in ("sensitive", "secure", "isPassword"))
-            or row.get("package", data.get("package")) != data.get("package")
         ):
             return out, None
         node = {"box": _box(row.get("box"), width, height)}
+        if "package" in row:
+            node["package"] = _window_package(row["package"])
         node["window"] = integer(row.get("window"), 0, 2**31 - 1)
         for flag in (
             "clickable",
@@ -230,7 +235,8 @@ def _tree(data: dict, width: int, height: int) -> tuple[dict, str | None]:
                 node[label] = integer(row.get(label, -1), -1, units)
         nodes.append(node)
     out.update(
-        package=_package(data.get("package")),
+        package=_window_package(data.get("package")),
+        guarded=data.get("guarded", False) is not False,
         complete=True,
         sensitive=False,
         masks=[_box(box, width, height) for box in masks],
@@ -469,6 +475,33 @@ class Endpoint:
                 raise ConnectionError("companion disconnected")
             yield channel
 
+    def _arguments(self, op: str, args: dict) -> dict:
+        values = _action(op, args, self.width, self.height)
+        if op in ("tap", "swipe"):
+            for axis, source, target in (
+                ("x", self.width, self.logical_width),
+                ("y", self.height, self.logical_height),
+            ):
+                for key in (axis, axis + "2"):
+                    if key in values:
+                        values[key] = _pixel(values[key], source, target)
+        return values
+
+    def manual_dispatch(self, op: str, args: dict) -> dict:
+        """A local pane's live, paired projection. Never called from an Agent lease."""
+        with self._lock:
+            self._observation.proof = self._proof = None
+            values = self._arguments(op, args)
+            live = args.get("_live")
+            if not callable(live) or live() is not True or self._stop != "ready":
+                raise PermissionError("companion action cancelled")
+            started = time.monotonic()
+            result = self._call("manual", action=op, args=values, lease=self._lease)
+            if result.get("dispatched") is not True:
+                raise PermissionError("companion refused input")
+            self._hint.observe(self._owner, started, True)
+            return {"dispatched": True}
+
     def dispatch(self, op: str, args: dict) -> dict:
         with self._lock:
             proof = getattr(self._observation, "proof", None)
@@ -476,15 +509,7 @@ class Endpoint:
             if proof is None or proof != self._proof:
                 raise PermissionError("a fresh safe observation is required")
             self._proof = None
-            values = _action(op, args, self.width, self.height)
-            if op in ("tap", "swipe"):
-                for axis, source, target in (
-                    ("x", self.width, self.logical_width),
-                    ("y", self.height, self.logical_height),
-                ):
-                    for key in (axis, axis + "2"):
-                        if key in values:
-                            values[key] = _pixel(values[key], source, target)
+            values = self._arguments(op, args)
             live = args.get("_live")
             try:
                 active = live is None or (callable(live) and live() is True)

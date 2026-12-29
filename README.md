@@ -14,18 +14,18 @@ Connect your Android phone, choose a screen, and decide which apps your AI can u
 
 ## Install on Windows
 
-These are the 0.4.0 filenames. Once published, open **Releases → 0.4.0 → Assets** and download `SHA256SUMS.txt` and one Windows x64 package. The app uses the Microsoft Edge WebView2 Runtime on your PC.
+These are the 0.5.0 filenames. Once published, open **Releases → 0.5.0 → Assets** and download `SHA256SUMS.txt` and one Windows x64 package. The app uses the Microsoft Edge WebView2 Runtime on your PC.
 
 | Download | How to start |
 | --- | --- |
-| `NaiWa-Phone-0.4.0-setup.exe` | Run the per-user installer (.NET Framework 4.8), then open NaiWa Phone from Start. |
-| `NaiWa-Phone-0.4.0-windows-x64.zip` | Extract the entire ZIP to a local folder. Keep its files together and double-click `naiwa-phone-desktop.exe`. |
+| `NaiWa-Phone-0.5.0-setup.exe` | Run the per-user installer (.NET Framework 4.8), then open NaiWa Phone from Start. |
+| `NaiWa-Phone-0.5.0-windows-x64.zip` | Extract the entire ZIP to a local folder. Keep its files together and double-click `naiwa-phone-desktop.exe`. |
 
 Before opening the download, compare its SHA-256 with the matching line in the release checksum file. In PowerShell, open the download folder and run the command for your file.
 
 ```powershell
-Get-FileHash .\NaiWa-Phone-0.4.0-setup.exe -Algorithm SHA256
-Get-FileHash .\NaiWa-Phone-0.4.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.5.0-setup.exe -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.5.0-windows-x64.zip -Algorithm SHA256
 ```
 
 Both packages include Python, its dependencies, ADB and the official `scrcpy-server-v5.2`. You don’t need to set up a development environment or change `PATH`. Launching normally opens the real-device workspace. To try four simulated phones without starting ADB, run `.\naiwa-phone-desktop.exe --demo` from the app folder.
@@ -63,18 +63,19 @@ These loops show real desktop captures from the offline demo with simulated phon
 
 ## Who can see and act
 
-- **Owner** — You can control the phone directly through an authorized mirror. Agent filters never black out your mirror or require approval for your own actions. Android’s capture restrictions, permissions and checks on the active screen and input focus still apply.
-- **Agents** — By default, `payments-only` lets agents act on verified non-payment screens. On a detected payment page, agents see a black image and no controls. Writes are blocked even with approval. Detection depends on screen evidence and may miss custom interfaces. Agents receive filtered controls and redrawn images. Raw video stays on the authorized human channel.
+- **Owner** — Operate your authorized USB or Companion mirror directly, including launcher widgets and custom views. Manual gestures and keystrokes do not require an Agent approval or a complete accessibility tree. Android permissions, capture restrictions and the active input connection still apply.
+- **Agents** — A detected password field, payment password or PIN pad blocks every Agent and playbook action, even with a prior approval. Agents see a black image and no controls on those screens. Other guarded actions, including checkout and cross-app widgets, require a one-time approval. Recognition depends on Android's exposed screen information. Only the owner receives the video stream.
 - **Takeover** — During an agent task, press **F8** with NaiWa in front or click the mirror. Takeover immediately freezes new dispatches and invalidates old leases on that phone. Actions already sent may finish. The click that triggers takeover is consumed. Only you can select **继续** (Resume). Agents must observe the phone again.
-- **Review** — Enable `strict` in Preferences for one-time review of risky actions. Requests expire after 30 seconds by default. See [safety and privacy](docs/SAFETY.md) for restrictions, app exclusions and audit behavior.
+- **Review** — In the approval popup, check the device, target and action. Click **复核并允许** to allow one action. Requests expire after 30 seconds. Use `strict` for additional reviews. See [safety and privacy](docs/SAFETY.md).
+- **Tray** — Closing the main window keeps the service and MCP bridge running. Click the tray icon or start the app again to reopen it. Choose **退出 NaiWa Phone** from the tray to shut down.
 
 ### Optional Companion
 
-For custom USB inputs without an accessible editor, install Companion 0.4.0 and select **NaiWa 电脑键盘**. This option is limited to manual typing on the main display. For encrypted mirroring on a trusted LAN, pair [NaiWa Companion](docs/COMPANION.md) with your computer. It supports the main display, an optional input method, accessibility controls and file grants. You approve each screen-sharing session on the phone.
+For custom USB inputs without an accessible editor, install Companion 0.5.0 and select **NaiWa 电脑键盘**. This option is limited to manual typing on the main display. For encrypted mirroring on a trusted LAN, pair [NaiWa Companion](docs/COMPANION.md) with your computer. It supports the main display, an optional input method, accessibility controls and file grants. You approve each screen-sharing session on the phone.
 
-When the release includes a maintainer-signed APK, open the **USB main display**, finish any agent tasks, then choose **连接 → 一键安装 Companion**. Studio prefers an existing `%LOCALAPPDATA%\NaiWa-Companion-0.4.0.apk` over the bundled copy. Alternatively, download `NaiWa-Companion-0.4.0.apk` from the release and install it directly on Android.
+When the release includes a maintainer-signed APK, open the **USB main display**, finish any agent tasks, then choose **连接 → 一键安装 Companion**. Studio prefers an existing `%LOCALAPPDATA%\NaiWa-Companion-0.5.0.apk` over the bundled copy. Alternatively, download `NaiWa-Companion-0.5.0.apk` from the release and install it directly on Android.
 
-Before installing a downloaded APK, verify its checksum and compare its signing certificate’s SHA-256 fingerprint against `NaiWa-Companion-0.4.0.signer-sha256.txt` and a trusted maintainer fingerprint. See the [Companion instructions](docs/COMPANION.md). An in-place upgrade needs the original signing identity. Builds without signing credentials omit the signed APK. Developers can [self-sign](companion/sign.py) the [unsigned build](companion/build/NaiWa-Companion-unsigned.apk) locally and keep using that identity for updates.
+Before installing a downloaded APK, verify its checksum and compare its signing certificate’s SHA-256 fingerprint against `NaiWa-Companion-0.5.0.signer-sha256.txt` and a trusted maintainer fingerprint. See the [Companion instructions](docs/COMPANION.md). An in-place upgrade needs the original signing identity. Builds without signing credentials omit the signed APK. Developers can [self-sign](companion/sign.py) the [unsigned build](companion/build/NaiWa-Companion-unsigned.apk) locally and keep using that identity for updates.
 
 <details>
 <summary>Independent app windows, file transfer and keyboard shortcuts</summary>
@@ -135,7 +136,7 @@ The third command prints the registration for your current interpreter and `run.
 
 For a separate real-device CLI service, close Studio first and run `.\naiwa.ps1 serve --server .\dist\scrcpy-server-v5.2 --console --block-app 'org.example.private.*'` from source. Add `--disable-tool phone_text` to disable that tool across MCP channels.
 
-The local console accepts `status`, `approve <code>`, `deny <code>`, `takeover <device>`, `resume <device>` and `quit`. See [architecture and the 15 default tools](docs/ARCHITECTURE.md) and the [WebCodecs example](examples/webcodecs.mjs).
+The local console accepts `status`, `approve <code>`, `deny <code>`, `takeover <device>`, `resume <device> <takeover_seq>` and `quit`. Use the sequence shown by `takeover` or the device's entry in `status.handoff_controls`. Pressing F8 again invalidates earlier resume requests. See [architecture and the 15 default tools](docs/ARCHITECTURE.md) and the [WebCodecs example](examples/webcodecs.mjs).
 
 </details>
 

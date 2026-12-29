@@ -45,7 +45,7 @@ def test_rehearsal_forwards_actual_gateway_actions_only(count):
         assert desktop.status()["handoffs"] == ["demo-1"]
         with pytest.raises(Fault, match="human_control"):
             run({"op": "rehearse", "scenario": "review"})
-        run({"op": "resume", "device": "demo-1"})
+        run({"op": "resume", "takeover_seq": 1, "device": "demo-1"})
         assert run({"op": "rehearse", "scenario": "review"})["started"]
         prompt = events.get(timeout=2)
         assert prompt["reason"] == "permission" and prompt["target"] == "Allow camera"
@@ -81,7 +81,7 @@ def test_rehearsal_shares_selected_pane_without_switching_other_displays():
         assert surfaces[True]["owners"] == 2
         assert surfaces[False]["owners"] == 1
         assert all(s["codec"] == "h265" and s["fps"] == 90 for s in surfaces.values())
-        run({"op": "resume", "device": "demo-1"})
+        run({"op": "resume", "takeover_seq": 1, "device": "demo-1"})
         run({"op": "rehearse", "scenario": "stop"})
         assert all(s["owners"] == 1 for s in desktop.status()["surfaces"])
     finally:

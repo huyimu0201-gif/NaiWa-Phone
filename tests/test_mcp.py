@@ -192,8 +192,9 @@ def test_stdio_and_http_share_daemon_and_revocation(tmp_path):
                         await session.call_tool("phone_handoff", {"session": page2["session"]})
                         denied = await rpc(http, a, headers, tool(3, "phone_step"))
                         assert denied["result"]["isError"]
-                        assert (await admin(http, a, secret, op="status"))["handoffs"] == ["demo-1"]
-                        await admin(http, a, secret, op="resume", device="demo-1")
+                        held = await admin(http, a, secret, op="status")
+                        assert held["handoffs"] == ["demo-1"]
+                        await admin(http, a, secret, op="resume", **held["handoff_controls"][0])
                         stale = await rpc(
                             http,
                             a,

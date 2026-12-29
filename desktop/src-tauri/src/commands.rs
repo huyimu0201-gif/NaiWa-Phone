@@ -26,6 +26,15 @@ pub enum WindowAction {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+pub enum StudioTheme {
+    Obsidian,
+    Clay,
+    Crystal,
+    Parchment,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Edge {
     N,
     S,
@@ -477,6 +486,7 @@ pub enum Request {
         action: WindowAction,
         edge: Option<Edge>,
         aspect: Option<f64>,
+        theme: Option<StudioTheme>,
     },
     Status {},
     Devices {},
@@ -504,6 +514,7 @@ pub enum Request {
     Intercept(Bound),
     Resume {
         device: String,
+        takeover_seq: u64,
     },
     Decide {
         device: String,
@@ -693,8 +704,10 @@ impl Request {
                 action,
                 edge,
                 aspect,
+                theme,
             } => {
-                edge.is_some() == matches!(action, WindowAction::Resize)
+                (theme.is_none() || matches!(action, WindowAction::Studio))
+                    && edge.is_some() == matches!(action, WindowAction::Resize)
                     && (!matches!(action, WindowAction::Aspect) || aspect.is_some())
                     && aspect.is_none_or(|a| a.is_finite() && (0.1..=10.).contains(&a))
             }
@@ -721,7 +734,11 @@ impl Request {
                     })
             }
             Self::Checkup(t) | Self::VideoTicket(t) => valid_word(&t.device, 96),
-            Self::Takeover { device } | Self::Resume { device } => valid_word(device, 96),
+            Self::Takeover { device } => valid_word(device, 96),
+            Self::Resume {
+                device,
+                takeover_seq,
+            } => valid_word(device, 96) && (1..=9_007_199_254_740_991).contains(takeover_seq),
             Self::Close { pane } => valid_word(pane, 128),
             Self::StopWireless(stop) => stop.valid(),
             Self::InstallCompanion(b) => !demo && !b.isolated && b.valid(),
@@ -977,6 +994,43 @@ mod tests {
             bad[key] = value;
             assert!(Request::parse(bad, true).is_err());
         }
+    }
+
+    #[test]
+    fn theme_is_optional_and_scoped_to_studio_expansion() {
+        let parse = |value| Request::parse(value, false).is_ok();
+        assert!(parse(json!({"op":"window","action":"studio"})));
+        for theme in ["obsidian", "clay", "crystal", "parchment"] {
+            assert!(parse(
+                json!({"op":"window","action":"studio","theme":theme})
+            ));
+            assert!(!parse(
+                json!({"op":"window","action":"compact","theme":theme})
+            ));
+        }
+        assert!(!parse(
+            json!({"op":"window","action":"studio","theme":"#ffffff"})
+        ));
+    }
+
+    #[test]
+    fn resume_requires_the_observed_takeover_sequence_on_the_wire() {
+        let mut req = json!({"op":"resume","device":"demo-1"});
+        assert!(Request::parse(req.clone(), false).is_err());
+        for bad in [
+            json!(false),
+            json!(0),
+            json!(-1),
+            json!(9007199254740992u64),
+        ] {
+            req["takeover_seq"] = bad;
+            assert!(Request::parse(req.clone(), false).is_err());
+        }
+        req["takeover_seq"] = json!(7);
+        assert_eq!(
+            Request::parse(req.clone(), false).unwrap().wire().unwrap(),
+            req
+        );
     }
 
     #[test]

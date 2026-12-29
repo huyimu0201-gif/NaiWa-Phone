@@ -7,7 +7,6 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
-import io.naiwa.share.OwnerIme;
 
 /** No storage, queryable data or URI grants. Only an authorized Android shell. */
 public final class OwnerInput extends ContentProvider {
@@ -20,10 +19,9 @@ public final class OwnerInput extends ContentProvider {
         if ("session".equals(method) && data == null) {
             result.putLong("session", DesktopKeyboard.session());
         } else if ("insert".equals(method) && data != null) {
-            String pkg = data.getString("package");
             String text = data.getString("text");
-            if (pkg == null || text == null) throw new SecurityException();
-            result.putInt("status", DesktopKeyboard.ownerInsert(data.getLong("session"), pkg, text));
+            if (text == null) throw new SecurityException();
+            result.putInt("status", DesktopKeyboard.ownerInsert(data.getLong("session"), text));
         } else throw new SecurityException();
         return result;
     }

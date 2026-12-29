@@ -3,7 +3,11 @@ import {build} from "esbuild"
 import {copyFile, mkdir, readdir, readFile, writeFile} from "node:fs/promises"
 
 const pets = ["dragon.png", "dragon-pearl.svg", "clawd.png", "whale.png", "cat.png"]
-const scenes = ["studio", "guide-welcome", "guide-mirror", "guide-local", "guide-cloud", "guide-dev"].map(s=>s+".webp")
+const scenes = [
+  "studio", "guide-welcome", "guide-mirror", "guide-local", "guide-cloud", "guide-dev",
+  "stage-aurora-dark", "stage-aurora-light", "naiwa-hero-idle", "naiwa-badge",
+  "pet-codex", "pet-claude", "pet-dsh", "pet-agy", "pet-gemini", "pet-agent",
+].map(s=>s+".webp")
 const allowed = new Set(["app.js", "audit-worker.js", "app.css", "pc_logo.png", "index.html", "THIRD_PARTY.txt", ...pets, ...scenes])
 await mkdir("dist",{recursive:true})
 for (const file of await readdir("dist",{withFileTypes:true})) {
@@ -13,7 +17,7 @@ for (const pet of pets) await copyFile("pets/"+pet,"dist/"+pet)
 for (const scene of scenes) await copyFile("scenes/"+scene,"dist/"+scene)
 await build({
   entryPoints: {app:"src/main.tsx", "audit-worker":"src/audit-worker.ts"}, outdir:"dist",
-  bundle:true, minify:true, sourcemap:false, platform:"browser",
+  bundle:true, minify:true, sourcemap:false, platform:"browser", external:["./*.webp"],
   // Match the WebView document so bundled Chinese prompts remain readable during review.
   jsx:"automatic", target:"chrome110", charset:"utf8", legalComments:"inline",
   define: {"process.env.NODE_ENV": '"production"'}, logLevel:"info",

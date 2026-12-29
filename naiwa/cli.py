@@ -74,7 +74,12 @@ def _parser(alias):
     serve.add_argument("--grounding", help="Explicitly trusted local naiwa.grounding entry point")
     serve.add_argument("--companion", type=Path, help="Explicitly enrolled Companion profiles")
     serve.add_argument("--companion-only", action="store_true")
-    serve.add_argument("--block-app", action="append", default=[], help="Additional package glob")
+    serve.add_argument(
+        "--block-app",
+        action="append",
+        default=[],
+        help="Require owner approval for this package glob and hide it from package search",
+    )
     serve.add_argument(
         "--approval-mode",
         choices=MODES,
@@ -181,7 +186,14 @@ async def _serve(args):
             raise Fault("remote_port_must_differ")
     elif args.remote_host is not None:
         raise Fault("remote_port_required")
-    callback = console.notify if console else (lambda prompt: None) if admin else None
+
+    def wake_host(prompt):
+        # The parent owns this one-way notification pipe. It carries no prompt
+        # data or decisions. All review operations still require desktop IPC.
+        if args.parent_stdin and prompt:
+            os.write(sys.stdout.fileno(), b"R")
+
+    callback = console.notify if console else wake_host if admin else None
     pool = Pool(_providers(args), notify=callback)
     for key in tuple(os.environ):
         if key.startswith("NAIWA_KEY_"):

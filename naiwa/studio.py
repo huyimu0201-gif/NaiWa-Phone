@@ -45,7 +45,7 @@ COMMANDS = {
     "report": ({"task": str}, {}),
     "takeover": ({"device": str}, {"virtual": bool}),
     "intercept": (_FRAME, {}),
-    "resume": ({"device": str}, {"virtual": bool}),
+    "resume": ({"device": str, "takeover_seq": int}, {"virtual": bool}),
     "decide": ({"device": str, "id": str, "allow": bool}, {}),
     "approval_mode": ({"mode": str}, {}),
     "video_ticket": (_DISPLAY, {}),
@@ -85,6 +85,8 @@ def operation(data: dict) -> str:
             raise Fault("invalid_local_request")
     if "device" in data and not 1 <= len(data["device"]) <= 96:
         raise Fault("device_required")
+    if op == "resume" and not 1 <= data["takeover_seq"] <= (1 << 53) - 1:
+        raise Fault("invalid_local_request")
     if "after_touch" in data and (
         data["action"] not in ("text", "key", "shortcut")
         or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", data["after_touch"])
@@ -317,31 +319,6 @@ def focused_editor(snapshot, scene) -> dict:
     ):
         raise Fault("editor_unverified")
     return editors[0]
-
-
-def check_companion_edit(snapshot, scene, action: str, fields: dict):
-    """Bound the resulting editor value, including the text outside a selection."""
-    if action == "text":
-        value, mode = fields["text"], fields.get("mode", "insert")
-    elif (action, fields.get("name")) in (("shortcut", "newline"), ("key", "space")):
-        if not any(n.get("focused") and n.get("editable") for n in snapshot["nodes"]):
-            return
-        value, mode = " ", "insert"
-    else:
-        return
-    editor = focused_editor(snapshot, scene)
-    original = len(editor["text"].encode("utf-16-le")) // 2
-    left, right = editor.get("selection_start"), editor.get("selection_end")
-    selected = (
-        abs(right - left)
-        if type(left) is int
-        and type(right) is int
-        and 0 <= min(left, right) <= max(left, right) <= original
-        else 0
-    )
-    kept = original - selected if mode == "insert" else 0
-    if original > 4096 or kept + len(value.encode("utf-16-le")) // 2 > 4096:
-        raise Fault("editor_length_limit")
 
 
 def selection(snapshot, scene) -> str:

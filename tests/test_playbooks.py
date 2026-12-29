@@ -217,8 +217,13 @@ def test_screen_owner_packages_and_parameter_permissions(studio):
     with pytest.raises(Fault, match="invalid_parameters"):
         studio.start(values={"query": "hello", "route": "secure"})
     studio.desk.gateway.policy = Policy([READER])
-    with pytest.raises(Fault, match="blocked_app"):
-        studio.start()
+    studio.start()
+    studio.call("playbook_advance", **studio.request())
+    prompt = studio.events.get(timeout=2)
+    assert prompt["reason"] == "guarded" and not studio.phone.actions
+    studio.call("decide", device=prompt["device"], id=prompt["id"], allow=False)
+    assert studio.wait()["error"] == "approval_denied"
+    studio.call("playbook_cancel", id=studio.run["id"])
     studio.desk.gateway.disabled_tools = frozenset(["phone_click"])
     with pytest.raises(Fault, match="tool_disabled"):
         studio.start()
@@ -249,9 +254,9 @@ def test_payment_and_f8_block_dispatch_even_after_authorization(studio, monkeypa
     assert not studio.phone.actions
     monkeypatch.setattr(studio.phone, "snapshot", original)
     prior = studio.request()
-    studio.call("takeover", device="demo-1")
+    held = studio.call("takeover", device="demo-1")
     assert studio.advance()["error"] == "human_control"
-    studio.call("resume", device="demo-1")
+    studio.call("resume", device="demo-1", takeover_seq=held["takeover_seq"])
     with pytest.raises(Fault, match="stale_epoch"):
         studio.call("playbook_advance", **(prior | {"revision": studio.run["revision"]}))
     assert not studio.phone.actions
@@ -328,7 +333,7 @@ def test_lost_write_receipt_rechecks_only_and_never_replays(studio, monkeypatch)
     assert studio.phone.actions == ["launch", "tap", "text"]
 
 
-def test_import_cannot_bypass_device_review_or_duplicate_a_step(studio):
+def start_camera_book(studio):
     book = dict(
         version=1,
         goal="检查控件",
@@ -341,6 +346,39 @@ def test_import_cannot_bypass_device_review_or_duplicate_a_step(studio):
         ],
     )
     studio.start(id=studio.load(book), values={})
+
+
+@pytest.mark.parametrize("secret", [None, "password", "pin", "numeric"])
+def test_playbook_widget_may_be_approved_but_never_on_a_secret(studio, monkeypatch, secret):
+    start_camera_book(studio)
+    snapshot = studio.phone.snapshot
+
+    def widget():
+        data = snapshot()
+        data["nodes"][1]["package"] = "com.taobao.taobao"
+        if secret == "pin":
+            data["window_titles"] = ["请输入支付密码"]
+        elif secret == "numeric":
+            data["nodes"][0]["inputType"] = 0x12
+        elif secret:
+            data["nodes"][1]["password"] = True
+        return data
+
+    monkeypatch.setattr(studio.phone, "snapshot", widget)
+    if secret:
+        assert studio.advance()["error"] == "screen_protected"
+        assert studio.events.empty() and not studio.phone.actions
+    else:
+        studio.call("playbook_advance", **studio.request())
+        review = studio.events.get(timeout=2)
+        assert review["reason"] == "widget" and not studio.phone.actions
+        studio.call("decide", id=review["id"], device="demo-1", allow=True)
+        studio.wait()
+        assert studio.phone.actions == ["tap"]
+
+
+def test_import_cannot_bypass_device_review_or_duplicate_a_step(studio):
+    start_camera_book(studio)
     request = studio.request()
     studio.call("playbook_advance", **request)
     review = studio.events.get(timeout=2)

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 from .contract import Fault
-from .safety import ApprovalGate, InputHistory
+from .safety import ApprovalGate, InputHistory, SafetyError
 from .video import VideoHub
 
 if TYPE_CHECKING:
@@ -71,7 +71,6 @@ class Device:
     def __init__(self, notify, timeout):
         self.io = threading.RLock()
         self.writer = threading.Lock()
-        self._transfers = threading.Lock()
         self.gate = ApprovalGate(push=notify, timeout=timeout)
         self.history = InputHistory()
         self.revision = 0
@@ -107,6 +106,7 @@ class Device:
                 "human": self.gate.taken_over,
                 "busy": bool(self.agents),
                 "epoch": self.desktop_epoch,
+                "takeover_seq": self.gate.takeover_seq,
             }
 
     def cancel_touch(self):
@@ -129,39 +129,50 @@ class Device:
                 elif (receipt := self.after_touch) and receipt.key == contact.key:
                     self.after_touch = None
 
-    def transfer(self, take: bool, epoch: int | None = None) -> bool:
-        with self._transfers:
-            changed = True
+    def transfer(
+        self,
+        take: bool,
+        epoch: int | None = None,
+        *,
+        takeover_seq: int | None = None,
+        connected: Callable[[], bool] = lambda: True,
+    ) -> tuple[bool, dict]:
+        # Never hold ownership while waiting for io, a wire CANCEL or a read.
+        # Capture only the old contact: cleanup must not cancel a later press.
+        with self.ownership:
             if take:
-                # Signal a running gesture before waiting for the I/O critical section.
-                with self.ownership:
-                    # Explicit desktop requests from sibling windows may race.
-                    # An Agent's epoch must always go through the original check.
-                    changed = epoch is not None or not self.gate.taken_over
-                    if changed:
-                        self.gate.takeover(epoch)
-            if contact := self.contact:
-                contact.cancel()
+                changed = not self.gate.taken_over
+                self.gate.takeover(epoch)
+                control = self.control_snapshot()
+            else:
+                try:
+                    self.gate.check_resume(takeover_seq)
+                except SafetyError as exc:
+                    raise Fault(exc.code) from None
+            contact = self.contact
             if receipt := self.after_touch:
                 receipt.cancel()
-            if take and not self.io.acquire(blocking=False):
-                # Epoch revocation already vetoes every pending write and publication.
-                return changed
-            if not take:
-                self.io.acquire()
-            try:
-                self.cancel_touch()
-                if not take:
-                    with self.ownership:
-                        if not self.gate.taken_over:
-                            raise Fault("no_active_handoff")
-                        self.gate.resume()
-                    self.history.reset()
-                if changed:
-                    self.revision += 1
-            finally:
-                self.io.release()
-            return changed
+        if take:
+            if contact:
+                contact.revoke()
+            # The gate epoch invalidates old leases, tickets and writes even
+            # when cleanup cannot run until the next io/maintenance pass.
+            return changed, control
+        if contact:
+            contact.cancel()
+        with self.io:
+            with self.ownership:
+                if not connected():
+                    raise Fault("client_disconnected")
+                try:
+                    self.gate.resume(takeover_seq)
+                except SafetyError as exc:
+                    raise Fault(exc.code) from None
+                control = self.control_snapshot()
+            self.cancel_touch()
+            self.history.reset()
+            self.revision += 1
+        return True, control
 
 
 class Surface:
@@ -403,13 +414,20 @@ class Pool:
             _, count = self._tracks.get(target.physical, (track, 0))
             self._tracks[target.physical] = (track, count + 1)
 
-    def transfer(self, alias: str, take: bool, *, epoch=None, owner=None):
+    def transfer(
+        self,
+        alias: str,
+        take: bool,
+        *,
+        epoch=None,
+        owner=None,
+        takeover_seq=None,
+        connected=lambda: True,
+    ):
         state = self.device(alias)
         if not take:
-            if not state.gate.taken_over:
-                raise Fault("no_active_handoff")
             # Even the last owner may have left while the user was in control.
-            return state.transfer(False)
+            return state.transfer(False, takeover_seq=takeover_seq, connected=connected)
         with self._lock:
             active = next(
                 (
@@ -420,7 +438,12 @@ class Pool:
                 None,
             )
             if active is None:
-                raise Fault("display_unavailable")
+                # A local hold outlives a closed pane. F8 can renew that
+                # hold, but an inactive alias can never create a new one.
+                with state.ownership:
+                    if owner is not None or epoch is not None or not state.gate.taken_over:
+                        raise Fault("display_unavailable")
+                    return state.transfer(True)
             # Reserve this route until the gate is set. Never take the device
             # I/O lock first, since an ongoing press must see the cancellation.
             self._track(active)
@@ -484,9 +507,10 @@ class Pool:
                 if owner in surface.owners:
                     self._untrack(target)
                 elif not human:
+                    if not state.agents:
+                        state.cancel_touch()
                     with state.ownership:
                         if not state.agents:
-                            state.cancel_touch()
                             state.occupancy += 1
                         state.agents.add((owner, target.virtual))
                 surface.owners.add(owner)
@@ -532,11 +556,15 @@ class Pool:
                     del surfaces[surface.target.virtual]
                     surface.stop()
 
-    def handoffs(self):
+    def handoff_controls(self):
+        # Keep resume possible after the last pane/lease has been closed.
         with self._lock:
-            return [
-                alias for alias, key in self._aliases.items() if self._devices[key].gate.taken_over
-            ]
+            devices = [(alias, self._devices[key]) for alias, key in self._aliases.items()]
+        return [
+            {"device": alias, "takeover_seq": control["takeover_seq"]}
+            for alias, state in devices
+            if (control := state.control_snapshot())["human"]
+        ]
 
     def states(self):
         with self._lock:

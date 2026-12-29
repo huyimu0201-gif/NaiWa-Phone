@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Only the temporary, mutually authenticated loopback Companion fixture is used."""
 
+import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from test_companion import ALIAS
@@ -170,8 +172,9 @@ def test_desktop_companion_bound_checks_selection_and_granted_file(local_peer, t
                 agent.call("phone_connect", target)
                 with pytest.raises(Fault, match="takeover_required"):
                     desk.command(pull)
-                epoch = desk.command({"op": "takeover", **target})["epoch"]
-                desk.command({"op": "resume", **target})
+                held = desk.command({"op": "takeover", **target})
+                epoch = held["epoch"]
+                desk.command({"op": "resume", **target, "takeover_seq": held["takeover_seq"]})
                 with pytest.raises(Fault, match="stale_epoch"):
                     desk.command({**pull, "epoch": epoch})
             finally:
@@ -185,7 +188,7 @@ def test_desktop_companion_bound_checks_selection_and_granted_file(local_peer, t
 
 
 @pytest.mark.integration
-def test_secure_editor_limits_count_utf16_and_current_selection(local_peer):  # noqa: F811
+def test_owner_direct_wireless_gestures_keyboard_and_shortcuts_without_tree(local_peer):  # noqa: F811
     phone = local_peer
     target = {"device": ALIAS, "virtual": False}
     pool = Pool([phone.load()])
@@ -202,30 +205,48 @@ def test_secure_editor_limits_count_utf16_and_current_selection(local_peer):  # 
             action="text",
             arguments={"text": "🙂", "mode": "insert"},
         )
-        for problem in ("moving", "sensitive"):
+        for problem in ("moving", "sensitive", "truncated", "password", "widget", "xweb"):
             phone.problem = problem
-            with pytest.raises(Fault, match="companion_focus_unavailable"):
-                desk.command(command)
-            with pytest.raises(Fault, match="companion_focus_unavailable"):
-                desk.command(
-                    {
-                        k: v
-                        for k, v in dict(command, op="copy").items()
-                        if k not in ("action", "arguments")
-                    }
-                )
+            phone.node["package"] = "com.taobao.taobao" if problem == "widget" else "io.example.app"
+            phone.node["class"] = "XWeb" if problem == "xweb" else "EditText"
+            phone.node["password"] = problem == "password"
+            first = len(phone.received)
+            point = dict(width=surface.endpoint.width, height=surface.endpoint.height, x=100, y=100)
+            actions = [
+                ("tap", point),
+                ("swipe", dict(point, x2=156, y2=200, ms=115)),
+                ("key", {"name": "home"}),
+                ("key", {"name": "back"}),
+                ("key", {"name": "recent"}),
+                ("shortcut", {"name": "newline"}),
+                ("text", {"text": "机主🙂", "mode": "insert"}),
+            ]
+            for action, args in actions:
+                assert desk.command({**command, "action": action, "arguments": args})["dispatched"]
+            sent = phone.received[first:]
+            assert [row["op"] for row in sent] == ["manual"] * len(actions)
+            assert sent[0]["args"]["x"] == ((201 * 1080 - 1) // (2 * point["width"]))
+            assert all(row["lease"] == phone.lease and "proof" not in row for row in sent)
+        assert phone.node["text"].endswith("机主🙂" * 6)
+        phone.problem = "sensitive"
+        with pytest.raises(Fault, match="editor_unverified"):
+            desk.command(
+                {
+                    k: v
+                    for k, v in dict(command, op="copy").items()
+                    if k not in ("action", "arguments")
+                }
+            )
+        # A manual write never refreshes or preserves an Agent proof.
         phone.problem = ""
-        phone.node.update(text="山" * 4095, selection_start=4095, selection_end=4095)
-        with pytest.raises(Fault, match="editor_length_limit"):
+        phone.node["password"] = False
+        surface.endpoint.snapshot()
+        desk.command(command)
+        with pytest.raises(PermissionError, match="fresh safe"):
+            surface.endpoint.dispatch("key", {"name": "home", "manual": True})
+        phone.access = False
+        with pytest.raises(Fault):
             desk.command(command)
-        assert not [m for m in phone.received if m["op"] == "act"]
-        phone.node.update(selection_start=4094)
-        assert desk.command(command)["dispatched"]
-        assert phone.node["text"] == "山" * 4094 + "🙂"
-        assert phone.node["selection_start"] == phone.node["selection_end"] == 4096
-        with pytest.raises(Fault, match="editor_length_limit"):
-            desk.command({**command, "action": "shortcut", "arguments": {"name": "newline"}})
-        assert sum(m["op"] == "act" for m in phone.received) == 1
     finally:
         desk.close()
         pool.close()
@@ -233,7 +254,7 @@ def test_secure_editor_limits_count_utf16_and_current_selection(local_peer):  # 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("problem", ["unverified", "no-readback"])
-def test_control_hint_and_unconfirmed_text_match_secure_peer(local_peer, problem):  # noqa: F811
+def test_control_hint_manual_ime_does_not_depend_on_accessibility_readback(local_peer, problem):  # noqa: F811
     phone = local_peer
     phone.access = False
     target = {"device": ALIAS, "virtual": False}
@@ -263,11 +284,10 @@ def test_control_hint_and_unconfirmed_text_match_secure_peer(local_peer, problem
             action="text",
             arguments={"text": "电脑选词🙂", "mode": "insert"},
         )
-        with pytest.raises(Fault, match="input_unverified"):
-            desk.command(command)
+        assert desk.command(command)["dispatched"]
         assert phone.node["text"] == "你好🙂电脑选词🙂"
         assert "电脑选词" not in str(desk.status())
-        assert sum(item["op"] == "act" for item in phone.received) == 1
+        assert sum(item["op"] == "manual" for item in phone.received) == 1
     finally:
         desk.close()
         pool.close()
@@ -382,4 +402,43 @@ def test_secure_search_resize_is_only_post_edit_evidence(local_peer, monkeypatch
         assert sum(row["op"] == "act" for row in phone.received) == 1
     finally:
         client.disconnect()
+        pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("secret", [False, True])
+def test_wireless_widget_review_requires_fresh_agent_proof(local_peer, secret):  # noqa: F811
+    phone = local_peer
+    phone.node.update(package="com.taobao.taobao", password=secret)
+    prompts = queue.Queue()
+    pool = Pool(
+        [phone.load()],
+        notify=lambda event: prompts.put(event) if event else None,
+        approval_seconds=3,
+    )
+    desk = Desktop(Gateway(pool))
+    client = desk.gateway.client()
+    try:
+        page = client.call("phone_connect", dict(device=ALIAS, virtual=False, route="secure"))
+        args = dict(session=page["session"], name="enter", wait_ms=0)
+        assert page["protected"] is secret
+        if secret:
+            # The handset suppresses the whole tree and withholds its proof.
+            with pytest.raises(Fault, match="observe_again"):
+                client.call("phone_key", args)
+            assert prompts.empty()
+        else:
+            with ThreadPoolExecutor(1) as worker:
+                future = worker.submit(client.call, "phone_key", args)
+                event = prompts.get(timeout=2)
+                assert event["reason"] == "widget" and not future.done()
+                assert not any(r["op"] in ("act", "manual") for r in phone.received)
+                desk.command(dict(op="decide", device=ALIAS, id=event["id"], allow=True))
+                assert future.result(timeout=2)["dispatched"]
+        writes = [r for r in phone.received if r["op"] in ("manual", "act")]
+        assert len(writes) == (0 if secret else 1)
+        assert all(r["op"] == "act" and r["proof"] and "lease" not in r for r in writes)
+    finally:
+        client.disconnect()
+        desk.close()
         pool.close()

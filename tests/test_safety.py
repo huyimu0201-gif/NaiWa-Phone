@@ -498,8 +498,7 @@ def test_launch_checks_globs_and_empty_virtual_attestation():
     ):
         assert policy.is_blocked(package)
         assert project(control(), policy=policy, package=package).protected
-        with pytest.raises(SafetyError, match="blocked_app"):
-            policy.classify(scene, "launch", {"package": package})
+        assert policy.classify(scene, "launch", {"package": package}) == "guarded"
     for op in ("tap", "key", "text", "click", "swipe"):
         with pytest.raises(SafetyError, match="empty_display"):
             policy.classify(scene, op, {})

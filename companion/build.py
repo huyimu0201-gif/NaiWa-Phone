@@ -50,7 +50,7 @@ def digest(path: Path) -> str:
 
 
 def launcher_images():
-    """Scale the square logo to fill the legacy icon and adaptive foreground canvases."""
+    """Keep legacy icons full-size and center the mark on a transparent 108 dp layer."""
     with Image.open(LOGO, formats=["PNG"]) as source:
         if source.mode != "RGBA" or source.width != source.height or source.width < 192:
             raise ValueError("expected a square transparent phone logo")
@@ -58,7 +58,11 @@ def launcher_images():
             tile = source.resize((side, side), Image.Resampling.LANCZOS)
             yield density, "ic_launcher", tile
             extent = side * 108 // 48
-            layer = source.resize((extent, extent), Image.Resampling.LANCZOS)
+            # Leave 5/32 on each side for a centered 11/16 (68.75%) foreground.
+            inset = round(extent * 5 / 32)
+            art = extent - 2 * inset
+            layer = Image.new("RGBA", (extent, extent))
+            layer.paste(source.resize((art, art), Image.Resampling.LANCZOS), (inset, inset))
             yield density, "ic_launcher_foreground", layer
 
 
@@ -72,7 +76,7 @@ def prepare_resources(folder: Path) -> Path:
 
 
 def verify_icons(apk: ZipFile) -> None:
-    """Check all packaged pixels, including the source alpha channel."""
+    """Check every packaged RGBA pixel against the legacy and padded adaptive renders."""
     if ADAPTIVE_ICON not in apk.namelist():
         raise ValueError("adaptive launcher missing")
     for density, name, image in launcher_images():
@@ -90,6 +94,12 @@ def verify_icons(apk: ZipFile) -> None:
                 or actual.tobytes() != image.tobytes()
             ):
                 raise ValueError(f"incorrect {density} {name}")
+            if name == "ic_launcher_foreground":
+                # Check visible padding independently of the reference render.
+                left, top, right, bottom = actual.getchannel("A").getbbox() or (0, 0, 0, 0)
+                margins = (left, top, actual.width - right, actual.height - bottom)
+                if not all(0.15 <= m / actual.width <= 0.16 for m in margins):
+                    raise ValueError(f"unsafe {density} launcher foreground")
 
 
 def dump(tool: Path, apk: Path, what: str, *options: str) -> bytes:
@@ -107,6 +117,7 @@ def verify_metadata(tool: Path, apk: Path) -> None:
     expected = (
         b"package: name='io.naiwa.companion'",
         b"targetSdkVersion:'35'",
+        "application-label:'NaiWa 伴侣'".encode("utf-8"),
         b"launchable-activity: name='io.naiwa.companion.MainActivity'",
         b"icon='" + ADAPTIVE_ICON.encode() + b"'",
         b"provides-component:'ime'",

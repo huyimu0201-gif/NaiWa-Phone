@@ -67,6 +67,8 @@ def test_schema_is_closed_for_every_desktop_operation():
                 operation({"op": op, **fields})
             fields.update(action="key", arguments={"name": "space"}, after_touch="press-0001")
             assert operation({"op": op, **{k: fields[k] for k in required}}) == op
+        if op == "resume":
+            fields["takeover_seq"] = 1
         assert operation({"op": op, **fields}) == op
         with pytest.raises(Fault, match="invalid_local_request"):
             operation({"op": op, **fields, "extra": False})
@@ -158,7 +160,7 @@ def test_agent_lanes_follow_actual_leases_and_single_reviews(studio):
         assert desktop.status()["agents"][0]["phase"] == "denied"
         second.call("phone_handoff", {"session": two["session"]})
         assert desktop.status()["agents"][1]["phase"] == "handoff"
-        desktop.command({"op": "resume", "device": "demo-2"})
+        desktop.command({"op": "resume", "takeover_seq": 1, "device": "demo-2"})
         assert desktop.status()["agents"][1]["phase"] == "working"
         second.call("phone_close")
         assert desktop.status()["agents"][1]["phase"] == "done"
@@ -209,7 +211,7 @@ def test_apps_manual_power_and_permissions(studio, monkeypatch):
             submit(desktop, binding, action, **args)
     ep.sensitive = True
     assert submit(desktop, binding, "power", on=True)["dispatched"]
-    desktop.command({"op": "resume", **DISPLAY})
+    desktop.command({"op": "resume", "takeover_seq": 1, **DISPLAY})
     with pytest.raises(Fault, match="stale_epoch"):
         submit(desktop, binding, "power", on=True)
     assert ep.actions == ["launch", "power", "power"]
@@ -344,7 +346,7 @@ def test_pending_file_revoked(studio, tmp_path, invalidate):
     source.write_text("offline", encoding="utf-8")
     desktop.command({**binding, "op": "file_push", "path": str(source)})
     if invalidate == "resume":
-        desktop.command({"op": "resume", **DISPLAY})
+        desktop.command({"op": "resume", "takeover_seq": 1, **DISPLAY})
     elif invalidate == "close":
         desktop.command({"op": "close", "pane": pane})
     elif invalidate == "switch":
@@ -381,7 +383,7 @@ def test_handoff_cancels_slow_file_without_blocking_device_io(studio, monkeypatc
         try:
             with pytest.raises(Fault, match="transfer_busy"):
                 desktop.command(request)
-            desktop.command({"op": "resume", **DISPLAY})
+            desktop.command({"op": "resume", "takeover_seq": 1, **DISPLAY})
         finally:
             finish.set()
         with pytest.raises(Fault, match="transfer_cancelled"):

@@ -20,7 +20,8 @@ const api=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0]
 function fixture(virtual=false,route='secure'){
   const target={device:'test-device',virtual}
   const pane={...target,pane:'old'}
-  const surface={...target,route,...api.defaults,online:true,owners:1}
+  const surface={...target,route,...api.defaults,online:true,owners:1,epoch:1,takeover_seq:0,
+    display:virtual?2:0,video:{stream:'s1',generation:1},busy:false,human:false}
   const d={pane,surface,target,host:{},page:'overview',devices:[surface],
     snapshot:{panes:[pane],surfaces:[surface]}}
   let i=0,effects=[]

@@ -116,7 +116,7 @@ impl Child {
             Window { action, .. } => {
                 !matches!(action, WindowAction::Studio | WindowAction::Compact)
             }
-            Takeover { device } | Resume { device } => self.pane.device == *device,
+            Takeover { device } | Resume { device, .. } => self.pane.device == *device,
             Decide { device, id, .. } => {
                 self.pane.device == *device && self.reviews.lock().is_ok_and(|ids| ids.contains(id))
             }
@@ -146,6 +146,11 @@ impl Child {
         retain(snapshot, "surfaces", &|s| pane.row(s))?;
         retain(snapshot, "agents", &|a| a["device"] == pane.device)?;
         retain(snapshot, "handoffs", &|id| id == &pane.device)?;
+        if snapshot.get("handoff_controls").is_some() {
+            retain(snapshot, "handoff_controls", &|c| {
+                c["device"] == pane.device
+            })?;
+        }
         let display = snapshot["surfaces"][0]["display"].as_u64();
         let attached = snapshot["panes"][0]["pane"] == pane.pane;
         retain(snapshot, "pending", &|p| {
@@ -531,7 +536,8 @@ mod tests {
             .authorize(
                 "app",
                 &Request::Resume {
-                    device: "demo-2".into()
+                    device: "demo-2".into(),
+                    takeover_seq: 1,
                 }
             )
             .is_err());
@@ -685,12 +691,17 @@ mod tests {
             "surfaces":[{"device":"demo-1","virtual":false,"stream":"hidden"},{"device":"demo-1","virtual":true}],
             "agents":[{"device":"demo-1","phase":"working"},{"device":"demo-2","task":"hidden"}],
             "pending":[{"device":"demo-1","target":"hidden"}],
+            "handoff_controls":[{"device":"hidden","takeover_seq":1},{"device":"demo-1","takeover_seq":2}],
             "handoffs":["demo-1","hidden"],"tasks":[{"task":"hidden"}]});
         let main = entries.visible("main", state.clone()).unwrap();
         assert_eq!(main["panes"], json!([pane("one", false)]));
         assert!(main["surfaces"][0].get("child").is_none());
         assert_eq!(main["surfaces"][1]["child"], true);
         let child = entries.visible("app", state).unwrap();
+        assert_eq!(
+            child["handoff_controls"],
+            json!([{"device":"demo-1","takeover_seq":2}])
+        );
         assert!(!child.to_string().contains("hidden"));
         assert_eq!(child["panes"], json!([pane("two", true)]));
         assert!(child["surfaces"][0].get("child").is_none());

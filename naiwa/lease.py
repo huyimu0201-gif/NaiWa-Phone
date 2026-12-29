@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from .contract import Fault
 from .pool import Surface
 from .safety import Policy, Scene
-from .safety.payment import payment_screen
+from .safety.payment import password_screen
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +58,7 @@ class Lease:
         if (
             frame_reader
             and snap.get("visual_verified")
-            and not payment_screen(snap)
+            and not password_screen(snap)
             and self.policy.can_visual(snap, **dimensions)
         ):
             try:
@@ -84,7 +84,7 @@ class Lease:
                     "visual_markers",
                 )
                 if (
-                    payment_screen(again)
+                    password_screen(again)
                     or not self.policy.can_visual(again, **dimensions)
                     or any(snap.get(k) != again.get(k) for k in fields)
                 ):
@@ -223,8 +223,7 @@ class Lease:
         self.validate()
         values = self.surface.require().packages(query)
         self.validate()
-        blocked = self.policy.is_blocked if self.strict() else self.policy.excluded
-        return [p for p in values if not blocked(p) and "." in p][:50]
+        return [p for p in values if not self.policy.excluded(p) and "." in p][:50]
 
     def wait(self, since: int, deadline: float, live) -> bool:
         """Wait for an accessibility event, with bounded cancellation and a hard deadline."""

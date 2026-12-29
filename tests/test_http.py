@@ -5,6 +5,8 @@ import asyncio
 import os
 import secrets
 import socket
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from aiohttp import web
@@ -27,6 +29,38 @@ def origin():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return RemoteOrigin(sock.getsockname()[1], secrets.token_urlsafe(36), "phone.example.org")
+
+
+def test_f8_has_capacity_when_all_ordinary_http_workers_are_busy(monkeypatch):
+    async def run():
+        async with api() as (http, address, operator, _, server, _):
+            loop = asyncio.get_running_loop()
+            loop.set_default_executor(ThreadPoolExecutor(max_workers=2))
+            await admin(http, address, operator, op="open")
+            command = server.desktop.command
+            saturated, release = asyncio.Event(), threading.Event()
+            barrier = threading.Barrier(2, action=lambda: loop.call_soon_threadsafe(saturated.set))
+
+            def delayed(data, **kwargs):
+                if data["op"] == "status":
+                    barrier.wait(timeout=3)
+                    assert release.wait(4)
+                return command(data, **kwargs)
+
+            monkeypatch.setattr(server.desktop, "command", delayed)
+            reads = asyncio.gather(*(admin(http, address, operator, op="status") for _ in range(2)))
+            try:
+                await asyncio.wait_for(saturated.wait(), 2)
+                for seq in (1, 2):
+                    take = admin(http, address, operator, op="takeover", device="demo-1")
+                    held = await asyncio.wait_for(take, 1)
+                    assert held["human"] and held["takeover_seq"] == seq
+                    assert not reads.done()
+            finally:
+                release.set()
+                await reads
+
+    asyncio.run(run())
 
 
 def test_origin_is_off_by_default():

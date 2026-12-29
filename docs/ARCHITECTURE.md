@@ -27,7 +27,7 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 3. [platforms.py](../naiwa/platforms.py) 使用 `owner.lock` 排除同一运行目录中的第二个守护进程。`agent.ipc` 只公布 Agent 端口和权限，原子写入。Windows 默认位于 `%LOCALAPPDATA%\NaiWaPhone\run`，使用当前用户 DPAPI。其他系统使用 `$XDG_RUNTIME_DIR/naiwa-phone` 或用户状态目录，目录、文件分别限制为 `0700` 和 `0600`。若自定义 `--runtime-dir`，守护进程和 stdio 须一致。该设计信任本机用户及受信任的原生宿主，不能隔离同一用户下可任意执行代码的程序。
 4. 所有网络端点只接受本机 IPv4 回环来源，唯一 `Host` 须为 `127.0.0.1:<port>` 或 `localhost:<port>`。拒绝 URL 查询参数和 `Content-Encoding`。HTTP 使用唯一 `Authorization: Bearer <token>`。Agent 与桌面权限不可互换。两个 POST 路径均拒绝浏览器 `Origin`，原生程序应禁用代理和跨站重定向。`Content-Type: application/json`，最大 131072 字节，读请求体限时 5 秒，不接受重复键、数组批次或非标准数值。
 5. 桌面前端只拿单次视频票和经审核的状态字段。由 Tauri 原生端校验窗口、来源以及明确用户操作，再转发窄范围命令。禁止向 WebView 暴露通用 HTTP 代理、任意命令执行、永久批准或令牌读取。原始投屏可能包含私密信息，窗口关闭或失联须清空画布并释放帧。
-6. 托管子进程增加 `--parent-stdin` 并保留专用匿名管道写端。该选项与控制台互斥，守护进程丢弃管道数据，只在 EOF 或读取失败时开始关停。退出时撤下 `agent.ipc`、停止监听、撤销会话和待决动作、关闭视频与设备池。原生端须在窗口退出或宿主异常断开时释放写端。独立运行不传此参数。
+6. 托管子进程增加 `--parent-stdin` 并保留专用匿名管道写端。该选项与控制台互斥，守护进程丢弃管道数据，只在 EOF 或读取失败时开始关停。退出时撤下 `agent.ipc`、停止监听、撤销会话和待决动作、关闭视频与设备池。Windows 主窗口关闭时隐藏到托盘，保留写端和本地 MCP 服务。左键单击、双击托盘图标或再次启动均恢复原窗口。托盘退出时释放写端，Windows 作业对象负责回收本次启动的子进程。独立运行不传此参数。
 7. `--demo` 只实例化内存设备。`--demo-count` 接受 1–16，`--demo-motion` 仅在 `serve --demo` 生效。动态演示按需发布离线编码样片，体检值依据演示状态生成。无设备探测、配对广播、真实手机输入或真实客户端配置发现。
 
 ## Agent 面
@@ -79,8 +79,8 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 | `open_app` | 画面绑定及 `package` | 校验主屏，独占新建的虚拟屏，在该屏发起一次启动，回读成功后返回 `pane,device,virtual=true` |
 | `close` | `pane` | `{"closed":true}`，释放该窗的持有权 |
 | `stop_wireless` | 画面绑定及 `pane,route,confirmed=true` | 仅主窗，当前 `wifi` 或 `secure`。接受或可能已发送后返回 `closed=true,stopping=<是否已确认>`，后者为假时需到手机核对 |
-| `takeover`、`resume` | `device`，可附 `virtual` | 返回 `human,busy,epoch`。受控范围包括本设备所有显示器，重复接管不递增权限代次。恢复需要已接管 |
-| `intercept` | `device,virtual,epoch,stream,generation` | 仅消费占用时的手势。返回当前 `human,busy,epoch`，不接受坐标或动作。画面变更、已接管或占用者离开时不派发输入 |
+| `takeover`、`resume` | `device`，可附 `virtual`，恢复必传已显示的 `takeover_seq` | 返回提交时的 `human,busy,epoch,takeover_seq`。同一物理设备共享接管序号。每次显式接管都递增，提交恢复时原子比对，过时返回 `stale_takeover` |
+| `intercept` | `device,virtual,epoch,stream,generation` | 仅消费占用时的手势。返回当前 `human,busy,epoch,takeover_seq`，不接受坐标或动作。画面变更、已接管或占用者离开时不派发输入 |
 | `decide` | `device,id,allow`，`allow` 必须为布尔值 | `{"accepted":true}` 表示收到首次有效回答。过期、重复或已撤销时为 `false` 或 `409` |
 | `approval_mode` | `mode` 为 `payments-only` 或 `strict` | 返回 `approval_mode`，偏好仅影响后续决策 |
 | `input` | `device,virtual,epoch,stream,generation,action,arguments`，可选 `after_touch` | `{"dispatched":true}`。允许本人在空闲或已接管时直控，校验画面代次和输入目标，不经过 Agent 页面分类 |
@@ -102,7 +102,8 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 `status` 是快照接口。前台按需刷新，待审批 350 ms、协作 450 ms、已连接空闲 1500 ms，无目标时 2400 ms。切后台停止轮询并清理订阅。设备列表单独刷新，不随画布刷新。
 
 - `panes[]` 为原生端已持有的镜像窗口，每项与 `open` 响应同形。原生端重启或丢失开窗回执时，可按该清单恢复或释放旧窗口。HTTP 断线会撤销仍在等待的输入并回收迟到的窗口。
-- `surfaces[]` 含 `device,virtual,display,human,busy,epoch,online,owners,video,route,profile,codec,fps,capabilities`。离线时 `display` 可为 `null`。`video` 结构与下述视频统计相同。`capabilities` 提供 `files,power,shortcuts,touch` 布尔值，反映通道能力，`control` 为 `available,blocked,unknown`，分别表示可操控、只读和待核验。只读仍可使用单独授权的文件通道。实际操作需通过实时校验。`busy` 来自设备的存活 Agent 租约，`human` 表示显式接管。`demo_view` 只包含演示应用包名、计算结果、编辑框焦点和长度。`handoffs[]` 为受接管的设备别名，即使所有窗都关闭也要保留本地恢复入口。
+- `surfaces[]` 含 `device,virtual,display,human,busy,epoch,takeover_seq,online,owners,video,route,profile,codec,fps,capabilities`。离线时 `display` 可为 `null`。`video` 结构与下述视频统计相同。`capabilities` 提供 `files,power,shortcuts,touch` 布尔值，反映通道能力，`control` 为 `available,blocked,unknown`，分别表示可操控、只读和待核验。只读仍可使用单独授权的文件通道。实际操作需通过实时校验。`busy` 来自设备的存活 Agent 租约，`human` 表示显式接管。`demo_view` 只包含演示应用包名、计算结果、编辑框焦点和长度。
+- `handoffs[]` 为受接管的设备别名。`handoff_controls[]` 同时提供 `device,takeover_seq`，即使最后一块屏幕已关闭也保留本地恢复入口。宿主为显式接管单独保留两个请求位置，普通请求上限为 16。服务端在独立线程池中执行接管，无须等待手机 I/O。恢复请求不可自动换用较新的序号重试。
 - `agents[]` 含 `task,client,device,virtual,phase,steps,action`，只登记已获得实际租约的任务。`client` 是 MCP 初始化时自报的显示提示，归一到 `codex,claude,cursor,dsh,agy,muse,agent`。按完整产品前缀识别名称，例如 `google-antigravity` 和 `antigravity-ide` 都归为 `agy`。未知客户端统一为 `agent`。stdio 也只转发归一值。任何名字均不授予权限。`working` 表示持有租约、可继续，`approval_pending` 关联本次待决任务，`handoff` 覆盖整台设备，`denied` 表示用户已拒绝，`error` 表示调用失败，`done` 在关闭或断开后保留约 6 秒。若最后一次操作被拒绝、失败或结果不明，关闭时移除该活动项，审计保留拒绝或错误状态。最多保留 128 条，界面按 `task` 关联审批和审计，不能使用显示名作为身份或批准依据。
 - `pending[]` 含 `device,virtual,display,current,operation,package,task,id,binding,reason,expires_in`，可有 `target`。`current` 由服务端核对实时目标。`expires_in` 是单调时钟上的剩余秒数。`target` 可为筛选后的按钮标签、坐标、键名或包名，不含输入正文。`binding` 由本次动作和证据加随机密钥计算，不能作为批准凭证。用户只对选中的 `id` 回答一次。批准后网关仍会复核客户端存活、窗口指纹、完整目标、显示代次及风险类别。
 - `tasks[]` 含 `task,steps,storage_failed,device,brand,client,time,phase`。默认持久化到运行目录的 `tasks/<task>.jsonl`。记录含序号、UTC 时间、设备别名、固定品牌、客户端类别、工具、动作、结果、风险、决定和耗时。记录人工接管与恢复，不含原始硬件标识、画面、票据或输入正文。内存索引最多 128 个任务，每任务最多 1024 行紧凑记录。持久化失败阻止该任务后续写入。完整报告从逐行验证的文件读取，最多 16 MiB。
@@ -117,9 +118,9 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 
 ### 审批、人工操控与交接
 
-[安全策略](SAFETY.md) 默认 `payments-only`，交易、请求验证码、敏感授权及可选视觉点击进入 30 秒审批。`strict` 对发送、删除、覆盖、一般提交等操作追加复核。两档均不能绕过敏感页面、屏幕遮罩或焦点校验。偏好写入服务私有目录，损坏时按严格模式。密码与支付详情页保持硬拦截。
+[安全策略](SAFETY.md) 沿用默认配置名 `payments-only`。交易、发送、删除、覆盖、提交、验证码请求、敏感授权、跨应用组件、受保护页面和视觉候选均需单次审批。严格模式还复核长按、编辑键和未知目标。两档均对检测到的密码框、支付密码和 PIN 键盘返回黑屏及空控件，禁止派发。审批无法覆盖屏幕遮罩、焦点不符或证据失效。偏好写入服务私有目录，损坏时按严格模式处理。
 
-[应用内审批](../desktop/src/Handset.tsx) 按请求 ID 隔离。拒绝只需一次明确点击，无需再读手机目标。允许分为核对、确认两步。只有物理设备、显示器、实绘代次、服务端目标和演示应用均相符才允许确认。Compact 可按住查看画面，此时输入仍锁定。跨窗审批从主窗定位并恢复真正的目标窗，主窗可拒绝，不能替副窗放行。过期、断线、切页或证据变动时阻止放行。目标失配时可拒绝并要求重新观察。放行前和实际派发前分别复核。`denied` 在泳道、状态、回放和 HTML 中都显示为“已拒绝”。若最后一步被拒绝，断开连接即移除活跃泳道，历史保留拒绝结果。`phone_close` 的关闭事件另计。
+[应用内审批](../desktop/src/Handset.tsx) 按请求 ID 隔离。拒绝只需一次明确点击，无需再读手机目标。机主核对画面后点一次「复核并允许」，仅放行该请求。只有物理设备、显示器、实绘代次、服务端目标和演示应用均相符才允许确认。Compact 可按住查看画面，此时输入仍锁定。跨窗审批从主窗定位并恢复真正的目标窗，主窗可拒绝，不能替副窗放行。过期、断线、切页或证据变动时阻止放行。目标失配时可拒绝并要求重新观察。放行前和实际派发前分别复核。`denied` 在泳道、状态、回放和 HTML 中都显示为“已拒绝”。若最后一步被拒绝，断开连接即移除活跃泳道，历史保留拒绝结果。`phone_close` 的关闭事件另计。
 
 [直控逻辑](../naiwa/desktop.py) 按设备共享占用状态。`!busy || human` 才可直接写入。没有活跃租约时首击生效，即使列表暂时保留已结束的泳道。Agent 已占用时，第一次按下只发出 `intercept`，收到新 `epoch` 后允许下一次手势。宿主通知同设备其他窗同步控制权。空闲画面送出 `input` 后若有 Agent 抢先加入，服务端在持有占用锁时改为接管并报告 `auto_takeover`。最后一个 Agent 离开时旧手势失效，即使随后又有 Agent 加入也不能接管新任务。手势中途有 Agent 加入则取消旧触点。任何拦下的动作都不入待补发队列。恢复后 Agent 必须重新观察。
 
@@ -130,7 +131,7 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 ```
 
 - `power` 只接受 `{"on":true}` 或 `{"on":false}`。ADB 只允许明确打开的主屏，避免通过独立屏改变真机主屏电源。演示只改变本地标志。
-- `shortcut` 只接受 `{"name":"select_all"}` 或 `{"name":"newline"}`。ADB 直接发送本屏按键。粘贴和输入法提交走单次 `text`，用手机端焦点凭据核对编辑框、原值和选区，禁止背景剪贴板轮询。`copy` 必须有明确、非空、边界合法的 UTF-16 选区，正文和选区均须通过敏感信息检查。Windows 宿主另验前台 Ctrl+C、剪贴板版本及最新画面绑定，只回送 `{"copied":true}` 给页面。 Companion 按编辑后整段值核对 4096 个 UTF-16 单元上限。同一输入法和同一编辑器的读回可在后台多等一次，最多 80 ms。仍无法确认编辑框的变化时返回 `input_unverified`，提示检查手机内容并取消排队的回车，不重复提交。
+- 机主本地快捷键仅支持全选和换行。ADB 直接发送本屏按键。手动插入短 ASCII 文本走 scrcpy，USB 主屏非 ASCII 输入优先使用标准编辑器，没有可用焦点凭据时可经机主选定的「NaiWa 电脑键盘」插入。Companion 加密通道把机主操作绑定在当前投屏会话，按键与手势不需要 Agent 的观察凭据。文本发送结果不明时不重试。复制须有明确、非空、边界合法的 UTF-16 选区，正文和选区均须通过敏感信息检查。Windows 宿主另验前台 Ctrl+C、剪贴板版本与当前画面。
 - `touch` 仅 ADB 实时触控使用，`arguments` 必须完整给出 `pane,id,phase,width,height,x,y`，像素坐标与本帧尺寸一致。`id` 为每次按下新建的 8–64 位 ASCII 字母、数字、短横线或下划线，`phase` 依次为 `down`、零次或多次 `move`、`up` 或 `cancel`。按下须有该窗持有的活动屏幕、实际视频订阅和已发布帧。每台设备同一时刻一个触点，按段校验画面、坐标与控制权。切窗、恢复、视频断开、失去输入连接、流重配、冲突写入、校验失败或超过 5 秒时撤销触点。仍可写入的原连接发送 Android `ACTION_CANCEL`，绝不向新连接补发。演示及 Companion 使用 `tap,swipe`。
 - [目录传输](../naiwa/studio_files.py) 同时绑定画面、设备占用代次和当前窗口。白名单只含 `/sdcard/Download`、`/sdcard/Pictures`、`/sdcard/DCIM` 和 `/sdcard/Documents` 及其安全子目录。路径最多 16 层子目录，拒绝歧义分隔、穿越、特殊文件、链接、`Android` 路径段和 Windows 重解析点。[NWF1](../naiwa/engine/folders.py) 逐块传输 1 B 至 256 MiB，核对 SHA-256，同名追加编号且独占发布。ADB 走临时辅助进程，Companion 走独立双向 TLS，授权范围由手机选择。Android 11 及以上的 Download 根目录仅开放明确授权的本应用下载项，其他文件须用获授权子目录或 32 MiB / 90 秒的单文件授权。详见 [Companion 范围与系统限制](COMPANION.md)。Agent 没有文件工具。
 
@@ -244,7 +245,7 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 
 ## Tauri、WebView 与原生窗口
 
-[原生宿主](../desktop/src-tauri/src/host.rs) 只注册 `desktop` 一个 Tauri 命令。`desktop({request})` 的具体类型由 [请求枚举](../desktop/src-tauri/src/commands.rs) 和 [TS 类型](../desktop/src/api.ts) 约束，拒绝额外字段。IPC 只接收内置主窗与[登记副窗](../desktop/src-tauri/src/panes.rs)。禁止任意导航、网页弹窗和浏览器端 HTTP 控制。主窗与副窗共用守护进程，各自持有独立窗口、画布和视频票。副窗只能读取自身状态、操作自己的显示器、复核本窗收到的审批、接管或恢复本设备和管理自身窗口，不能启动其他应用、操作文件或配置。CSP 只开放本机 IPC、单次票 WebSocket 和同源 Worker 及随包资源。宿主在创建 WebView 之前隔离凭据，通过专有管道托管单个守护进程。演示进程使用独立临时目录，真实模式使用用户私有发现目录供本机 stdio 客户端连接。托盘仅负责显示、最小化和退出。
+[原生宿主](../desktop/src-tauri/src/host.rs) 只注册 `desktop` 一个 Tauri 命令。`desktop({request})` 的具体类型由 [请求枚举](../desktop/src-tauri/src/commands.rs) 和 [TS 类型](../desktop/src/api.ts) 约束，拒绝额外字段。IPC 只接收内置主窗与[登记副窗](../desktop/src-tauri/src/panes.rs)。禁止任意导航、网页弹窗和浏览器端 HTTP 控制。主窗与副窗共用守护进程，各自持有独立窗口、画布和视频票。副窗只能读取自身状态、操作自己的显示器、复核本窗收到的审批、接管或恢复本设备和管理自身窗口，不能启动其他应用、操作文件或配置。CSP 只开放本机 IPC、单次票 WebSocket 和同源 Worker 及随包资源。宿主在创建 WebView 之前隔离凭据，通过专有管道托管单个守护进程。演示进程使用独立临时目录，真实模式使用用户私有发现目录供本机 stdio 客户端连接。关闭主窗口会隐藏到托盘并暂停 WebView2。再次启动或托盘打开会唤醒原窗口。守护进程可通过专用管道通知新审批，单字节信号不携带数据或批准权。托盘退出时先通知守护进程，再关闭 Windows 作业对象以回收残余子进程。
 
 | 调用点 | 原生层职责 | 页面可见结果 |
 |---|---|---|
@@ -259,7 +260,7 @@ MCP 客户端 ── HTTP /mcp ─────┴─ Session ─ Client ─ Leas
 | `config_write`、`config_rollback` | [原生层](../desktop/src-tauri/src/files/config.rs) 验证最近的交互、显式确认和一次性 ID，执行备份、写入或回滚 | `backup` 引用或 `restored` |
 | `gif_save` | 复核用户操作，校验 GIF 及其尺寸上限，以系统保存对话框选择新文件 | `created` |
 
-原生端独有的操作只有 `host,window,show_review,paste,file_stage,file_drag,config_apply,config_write,config_rollback,gif_save`。它们不会成为 `/v1/desktop` 或 MCP 的新授权入口。配对、体检、发现及打开真实镜像均需用户确认。真实模式关闭时若有租约、人工接管、待审批、活动任务或状态不明，取消退出可保留现有会话。最小化、页面隐藏、切换设备或 IPC 断开会关闭视频订阅，清零画布并丢弃输入队列。关闭时原生层发送 `naiwa-close`，等待渲染器清理回调，异常时有界退出。
+原生端独有的操作只有 `host,window,show_review,paste,file_stage,file_drag,config_apply,config_write,config_rollback,gif_save`。它们不会成为 `/v1/desktop` 或 MCP 的新授权入口。配对、体检、发现及打开真实镜像均需用户确认。关闭主窗仅隐藏界面，保留本地服务、已有租约和待决审批。只有托盘选择「退出 NaiWa Phone」才会结束整个工作台。最小化、页面隐藏、切换设备或 IPC 断开会关闭视频订阅，清零画布并丢弃输入队列。显式退出时原生层发送 `naiwa-close`，等待渲染器清理回调，异常时有界退出。
 
 按住目录条目移动满 5 px 后才开始取回。普通点击不下载，过早松开不补发拖放。所有文件入口串行，授权改变或退出原抽屉时停止未发送的项。发送和另存使用编号及独占新建。Windows 的 [Shell 外拖接口](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shdodragdrop)只允许请求复制，最终写入路径由[接收程序](https://learn.microsoft.com/en-us/windows/win32/api/oleidl/nf-oleidl-idroptarget-drop)决定。外拖副本预加独立随机编号以避开原文件及重复拖放，文件名与 IPC 单次引用无关。
 

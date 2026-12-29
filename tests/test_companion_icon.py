@@ -11,7 +11,13 @@ from PIL import Image
 from companion import build
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-SIZES = [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]
+SIZES = [
+    ("mdpi", 48, 74),
+    ("hdpi", 72, 112),
+    ("xhdpi", 96, 148),
+    ("xxhdpi", 144, 222),
+    ("xxxhdpi", 192, 296),
+]
 
 
 def test_launcher_and_round_icon_follow_original_phone_asset():
@@ -20,7 +26,11 @@ def test_launcher_and_round_icon_follow_original_phone_asset():
     )
     app = ET.parse(build.ROOT / "AndroidManifest.xml").find("application")
     assert app.get(ANDROID + "icon") == app.get(ANDROID + "roundIcon") == "@mipmap/ic_launcher"
-    assert not app.find("activity").get(ANDROID + "icon")
+    activity = app.find("activity")
+    assert not activity.get(ANDROID + "icon")
+    assert activity.get(ANDROID + "label", app.get(ANDROID + "label")) == "@string/app_name"
+    strings = ET.parse(build.ROOT / "res/values/strings.xml")
+    assert strings.findtext("string[@name='app_name']") == "NaiWa 伴侣"
     adaptive = ET.parse(build.ROOT / build.ADAPTIVE_ICON).getroot()
     assert adaptive.tag == "adaptive-icon"
     assert adaptive.find("foreground").get(ANDROID + "drawable") == "@mipmap/ic_launcher_foreground"
@@ -33,8 +43,8 @@ def resources(tmp_path_factory):
     return build.prepare_resources(folder)
 
 
-@pytest.mark.parametrize("density,side", SIZES)
-def test_launcher_and_foreground_fill_their_canvases(resources, density, side):
+@pytest.mark.parametrize("density,side,art", SIZES)
+def test_legacy_icon_and_centered_adaptive_foreground(resources, density, side, art):
     directory = resources / ("mipmap-" + density)
     with (
         Image.open(build.LOGO) as source,
@@ -45,11 +55,14 @@ def test_launcher_and_foreground_fill_their_canvases(resources, density, side):
         assert tile.tobytes() == source.resize(tile.size, Image.Resampling.LANCZOS).tobytes()
         extent = side * 108 // 48
         assert layer.size == (extent, extent) and layer.mode == "RGBA"
-        assert layer.tobytes() == source.resize(layer.size, Image.Resampling.LANCZOS).tobytes()
-        # The centered 72 dp launcher crop must hide the adaptive background.
-        inset = extent * 18 // 108
-        visible = layer.getchannel("A").crop((inset, inset, extent - inset, extent - inset))
-        assert visible.getextrema() == (255, 255)
+        assert 0.68 <= art / extent <= 0.70
+        inset = (extent - art) // 2
+        bounds = (inset, inset, extent - inset, extent - inset)
+        expected = source.resize((art, art), Image.Resampling.LANCZOS)
+        assert layer.crop(bounds).tobytes() == expected.tobytes()
+        alpha = layer.getchannel("A")
+        alpha.paste(0, bounds)
+        assert alpha.getbbox() is None
 
 
 def test_verify_packaged_icons_rejects_swapped_density_or_missing_foreground(resources):

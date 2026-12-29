@@ -14,18 +14,18 @@
 
 ## 在 Windows 上安装
 
-以下是 0.4.0 的文件名。发布后，从仓库 **Releases → 0.4.0 → Assets** 下载 `SHA256SUMS.txt` 和下面任一 Windows x64 包。应用使用电脑上的 Microsoft Edge WebView2 运行时。
+以下是 0.5.0 的文件名。发布后，从仓库 **Releases → 0.5.0 → Assets** 下载 `SHA256SUMS.txt` 和下面任一 Windows x64 包。应用使用电脑上的 Microsoft Edge WebView2 运行时。
 
 | 文件 | 启动方式 |
 | --- | --- |
-| `NaiWa-Phone-0.4.0-setup.exe` | 运行安装程序（需 .NET Framework 4.8），为当前用户安装后，从开始菜单打开 NaiWa Phone。 |
-| `NaiWa-Phone-0.4.0-windows-x64.zip` | 将整个压缩包解压到本地文件夹，保留原目录结构，双击 `naiwa-phone-desktop.exe`。 |
+| `NaiWa-Phone-0.5.0-setup.exe` | 运行安装程序（需 .NET Framework 4.8），为当前用户安装后，从开始菜单打开 NaiWa Phone。 |
+| `NaiWa-Phone-0.5.0-windows-x64.zip` | 将整个压缩包解压到本地文件夹，保留原目录结构，双击 `naiwa-phone-desktop.exe`。 |
 
 打开下载的文件前，先核对它的 SHA-256 是否与发布清单中对应的值一致。在下载目录打开 PowerShell，按文件名选一条命令运行。
 
 ```powershell
-Get-FileHash .\NaiWa-Phone-0.4.0-setup.exe -Algorithm SHA256
-Get-FileHash .\NaiWa-Phone-0.4.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.5.0-setup.exe -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.5.0-windows-x64.zip -Algorithm SHA256
 ```
 
 两种包均含 Python、所需依赖、ADB 和官方 `scrcpy-server-v5.2`，无需另配开发环境或修改 `PATH`。默认打开真机工作台。想先试用四台模拟手机，可在应用目录运行 `.\naiwa-phone-desktop.exe --demo`，不启动 ADB。
@@ -63,18 +63,19 @@ Android 11 及以上还可把手机和电脑连到同一可信 Wi-Fi，在 Studi
 
 ## 谁能看，谁能操作
 
-- **机主**可以在授权镜像中直接操控手机。Agent 的支付黑屏和审批规则不影响本人查看或操作。Android 的录屏限制、系统授权、当前屏幕和输入焦点校验仍然生效。
-- **Agent** 默认使用 `payments-only`，可在已核验的非支付界面自动操作。识别到支付页时，只有 Agent 会看到黑屏和空控件，任何写入都无法审批放行。识别依赖页面证据，可能漏掉自绘界面。Agent 仅接收筛选过的控件和重绘图片，原始视频仅提供给获授权的人工端。
+- **机主**可以直接操作已授权的 USB 或 Companion 主屏。手势和键入无需 Agent 审批或完整无障碍树，支持桌面小组件和自定义视图。Android 的录屏限制、系统授权和当前输入连接仍然生效。
+- **Agent** 和剧本在识别到密码框、支付密码或 PIN 键盘时仅收到黑屏和空控件，已批准的动作也不能在这些页面执行。其他受保护操作、支付确认页和跨应用组件需机主单次确认。识别依赖系统提供的页面信息。原始视频仅供机主查看。
 - **接管**时，在 NaiWa 前台按 **F8** 或点击正在执行任务的镜像。接管会立即冻结新派发并作废旧租约，已发往手机的动作仍可能完成。触发接管的那次点击不会发往手机。只有机主可以点「继续」，恢复后 Agent 必须重新观察。
-- **逐次复核**可在「偏好设置」开启 `strict`。高风险请求需单次审批，默认 30 秒过期。限制条件、应用屏蔽和审计规则见[安全与隐私](docs/SAFETY.md)。
+- **逐次复核**时核对设备、应用和动作，点击「复核并允许」立即放行一次。默认 30 秒过期。可在「偏好设置」开启 `strict` 增加复核范围，详见[安全与隐私](docs/SAFETY.md)。
+- **托盘常驻**时本地服务和 MCP 桥保持运行。关闭主窗后，点击托盘图标或再次启动即可恢复。要完全退出，请右键托盘图标，选择「退出 NaiWa Phone」。
 
 ### 可选的 Companion
 
-USB 主屏上的自定义输入框若无法提供标准编辑节点，请安装 Companion 0.4.0 并切换到「NaiWa 电脑键盘」。此功能仅供机主手动输入。要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
+USB 主屏上的自定义输入框若无法提供标准编辑节点，请安装 Companion 0.5.0 并切换到「NaiWa 电脑键盘」。此功能仅供机主手动输入。要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
 
-发布包附带维护者签名版时，连接 **USB 主屏**，结束占用该手机的 Agent 任务，再点「连接 → 一键安装 Companion」。若本机已有 `%LOCALAPPDATA%\NaiWa-Companion-0.4.0.apk`，Studio 会优先使用该文件。也可从发布页下载 `NaiWa-Companion-0.4.0.apk`，直接在 Android 上安装。
+发布包附带维护者签名版时，连接 **USB 主屏**，结束占用该手机的 Agent 任务，再点「连接 → 一键安装 Companion」。若本机已有 `%LOCALAPPDATA%\NaiWa-Companion-0.5.0.apk`，Studio 会优先使用该文件。也可从发布页下载 `NaiWa-Companion-0.5.0.apk`，直接在 Android 上安装。
 
-安装下载的 APK 前，按 [Companion 说明](docs/COMPANION.md) 核对文件摘要，再将签名证书的 SHA-256 与 `NaiWa-Companion-0.4.0.signer-sha256.txt` 及可信渠道取得的维护者指纹比对。原位升级须沿用原签名身份。未配置签名凭据的构建不含签名 APK。开发者可以用[本地自签工具](companion/sign.py)签署[未签名包](companion/build/NaiWa-Companion-unsigned.apk)，升级时保留同一签名身份。
+安装下载的 APK 前，按 [Companion 说明](docs/COMPANION.md) 核对文件摘要，再将签名证书的 SHA-256 与 `NaiWa-Companion-0.5.0.signer-sha256.txt` 及可信渠道取得的维护者指纹比对。原位升级须沿用原签名身份。未配置签名凭据的构建不含签名 APK。开发者可以用[本地自签工具](companion/sign.py)签署[未签名包](companion/build/NaiWa-Companion-unsigned.apk)，升级时保留同一签名身份。
 
 <details>
 <summary>独立应用窗口、文件传输与快捷键</summary>
@@ -135,7 +136,7 @@ npm.cmd --prefix desktop ci --ignore-scripts
 
 单独从命令行启动真机服务时，先退出 Studio，在源码目录运行 `.\naiwa.ps1 serve --server .\dist\scrcpy-server-v5.2 --console --block-app 'org.example.private.*'`。可加 `--disable-tool phone_text` 在所有 MCP 通道停用该工具。
 
-本地终端支持 `status`、`approve <code>`、`deny <code>`、`takeover <device>`、`resume <device>` 和 `quit`。另见[架构与默认 15 个工具](docs/ARCHITECTURE.md)和 [WebCodecs 示例](examples/webcodecs.mjs)。
+本地终端支持 `status`、`approve <code>`、`deny <code>`、`takeover <device>`、`resume <device> <takeover_seq>` 和 `quit`。恢复时使用接管回执或 `status.handoff_controls` 中该设备的序号。再次按 F8 会使先前的恢复请求失效。另见[架构与默认 15 个工具](docs/ARCHITECTURE.md)和 [WebCodecs 示例](examples/webcodecs.mjs)。
 
 </details>
 

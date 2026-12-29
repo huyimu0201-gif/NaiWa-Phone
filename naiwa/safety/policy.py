@@ -5,12 +5,21 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import replace
 from fnmatch import fnmatchcase
 
-from .payment import payment_screen
+from .payment import password_screen, payment_screen
 from .projection import SYSTEM, can_visual, project
 from .scene import Scene, inside, overlaps
-from .text import SafetyError, compact, guard_text, risk_label, strongest
+from .text import (
+    InputHistory,
+    SafetyError,
+    compact,
+    guard_text,
+    risk_label,
+    strongest,
+    validate_text,
+)
 from .visual import Visual
 
 _PACKAGE = re.compile(r"[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)*")
@@ -229,23 +238,52 @@ class Policy:
         )
 
     def agent_scene(self, snapshot, *, strict, display, width, height):
-        if payment_screen(snapshot):
-            return Scene(display, width, height, "payment")
-        if strict:
-            return self.project(snapshot, display=display, width=width, height=height)
-        return project(snapshot, display, width, height, self.excluded, self._visual, relaxed=True)
+        if password_screen(snapshot):
+            return Scene(
+                display, width, height, "payment" if payment_screen(snapshot) else "password"
+            )
+        # Never promote malformed, incomplete, stale or explicitly sensitive
+        # evidence. Relax only label redaction on a fully validated observation.
+        scene = project(
+            snapshot,
+            display,
+            width,
+            height,
+            self._invalid_package,
+            self._visual,
+            relaxed=not strict,
+            agent=True,
+        )
+        if strict and scene.reason == "sensitive_content" and snapshot.get("nodes"):
+            scene = project(
+                snapshot,
+                display,
+                width,
+                height,
+                self._invalid_package,
+                None,
+                relaxed=True,
+                agent=True,
+            )
+            if not scene.protected:
+                scene = replace(scene, _guard=scene._guard or "guarded")
+        if scene.package and self.is_blocked(scene.package) and not scene.protected:
+            scene = replace(scene, _guard=scene._guard or "guarded")
+        return scene
 
     def can_visual(self, snapshot: dict, *, display: int, width: int, height: int) -> bool:
         return can_visual(snapshot, display, width, height, self.is_blocked, self._visual)
 
-    def classify(self, scene: Scene, op: str, args: dict, *, strict=True) -> str | None:
+    def classify(
+        self, scene: Scene, op: str, args: dict, *, strict=True, history: InputHistory | None = None
+    ) -> str | None:
         """Return a local review category, None for a safe action, or a hard denial."""
         _require(not scene.protected, "screen_protected")
         _require(
             type(args) is dict and op in ("click", "tap", "swipe", "key", "text", "launch"),
             "invalid_operation",
         )
-        blocked = self.is_blocked if strict else self.excluded
+        blocked = self._invalid_package
         if scene.source == "empty":
             _require(
                 op == "launch" and scene.display > 0 and scene.reason == "empty_virtual",
@@ -257,18 +295,43 @@ class Policy:
         if op == "launch":
             package = args.get("package")
             _require(not blocked(package) and "." in package, "blocked_app")
-            return "permission" if SYSTEM.search(package) else None
+            if self.is_blocked(package):
+                return "guarded"
+            return scene._guard or ("permission" if SYSTEM.search(package) else None)
         if op == "text":
             if not strict:
                 _require(scene._editor is not None, "editor_unverified")
                 _require(bool(args.get("text")) != (args.get("mode") == "clear"), "invalid_edit")
-                return None
-            reason = _text(scene, args)
+                if args.get("mode") == "clear":
+                    reason = "delete"
+                elif (
+                    args.get("mode") == "replace" and not scene.matches_text("")
+                ) or scene._editor.selected:
+                    reason = "overwrite"
+                else:
+                    focused = [
+                        i for i, n in enumerate(scene.nodes) if n["editable"] and n["focused"]
+                    ]
+                    reason = _risk(scene, focused)
+            else:
+                try:
+                    reason = _text(scene, args)
+                    if history is not None and args["text"]:
+                        history.check(args["text"])
+                except SafetyError as exc:
+                    # The field, target and mode must already be proven. Only
+                    # the outbound text heuristic can become a one-shot review.
+                    if exc.code != "unsafe_text" or history is None:
+                        raise
+                    validate_text(args["text"])
+                    if args.get("mode", "insert") == "insert":
+                        _require(scene._editor.prefix is not None, "selection_unverified")
+                    reason = "guarded"
         elif op == "key":
             name = args.get("name")
             _require(type(name) is str and name in _KEYS | _SPECIAL, "invalid_key")
             if name in ("back", "escape", "home", "recent"):
-                return None
+                return scene._guard or ("permission" if SYSTEM.search(scene.package) else None)
             if name == "enter":
                 if scene._editor and scene._editor.search:
                     reason = _risk(scene, list(range(len(scene.nodes))))
@@ -283,6 +346,8 @@ class Policy:
                 reason = None
         else:
             reason = _gesture(scene, op, args)
+        if scene._guard:
+            return scene._guard
         if SYSTEM.search(scene.package):
             return "permission"
         if scene.source == "visual":

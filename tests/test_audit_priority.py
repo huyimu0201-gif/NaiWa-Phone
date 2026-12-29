@@ -26,9 +26,9 @@ def test_many_permits_do_not_hide_unconfirmed_or_blocked_execution():
     html = render("0" * 16, rows, desktop=True)
     assert html.count("<tr class=") == 4096
     assert len(json.dumps({"html": html}).encode()) < 4 * 1024 * 1024
-    assert '<td class="outcome" title="unknown">未确认</td>' in html
+    assert '<td class="outcome" title="unknown">结果待核对</td>' in html
     assert '<td class="outcome" title="blocked">已拦截</td>' in html
-    assert html.index("已拒绝") < html.index("未确认") < html.index("已拦截")
+    assert html.index("已拒绝") < html.index("结果待核对") < html.index("已拦截")
     assert html.index("已拦截") < html.index("人工接管") < html.index("已恢复")
 
 

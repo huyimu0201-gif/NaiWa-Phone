@@ -73,4 +73,21 @@ class ApprovalMode:
             temp.unlink(missing_ok=True)
 
     def required(self, risk: str | None, source: str) -> bool:
-        return bool(risk) and self.mode == "strict"
+        # The stored default predates single-action reviews. Never auto-allow
+        # elevated requests or a guarded screen, even in that legacy mode.
+        return bool(risk) and (
+            self.mode == "strict"
+            or source == "visual"
+            or risk
+            in {
+                "payment",
+                "permission",
+                "verification",
+                "guarded",
+                "widget",
+                "send",
+                "delete",
+                "submit",
+                "overwrite",
+            }
+        )

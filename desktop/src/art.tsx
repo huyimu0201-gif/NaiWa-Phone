@@ -49,6 +49,10 @@ const paths = {
   more:'M5 12h.4m6.4 0h.4m6.4 0h.4',
   document:'M6 3h8l4 4v14H6zM13 3v5h5m-9 4h6m-6 4h4',
   eye:'M2 12c4-9 16-9 20 0-4 9-16 9-20 0m13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  palette:'M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4.5A4.5 4.5 0 0 0 21 7.5 4.5 4.5 0 0 0 16.5 3ZM7.5 10.5h.01M10.5 7.5h.01M14.5 7.5h.01',
+  monitor:'M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm4 16h8m-4-4v4',
+  sparkles:'M12 3l1.7 4.7L18.5 9.5l-4.8 1.8L12 16l-1.7-4.7-4.8-1.8 4.8-1.8ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z',
+  flame:'M12 3c2.5 3.1 6 5.8 6 10a6 6 0 1 1-12 0c0-2.5 1.3-4.7 3-6.4 0 1.8.8 3 2 3.4-.3-2.5.1-4.8 1-7Z',
 }
 export type Glyph=keyof typeof paths
 export function Icon({name,size=18}:{name:Glyph;size?:number}){

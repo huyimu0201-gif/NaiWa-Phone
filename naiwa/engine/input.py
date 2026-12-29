@@ -9,6 +9,8 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 
+from ..safety import Scene
+from ..safety.scene import inside
 from .adb import EngineError
 from .scrcpy import Stream
 
@@ -46,6 +48,79 @@ _DESCRIPTOR = bytes.fromhex(
 _KEY = struct.Struct(">BBIII")
 _POINTER = struct.Struct(">BBqiiHHHII")
 Live = Callable[[], bool] | None
+InputGuard = Callable[[int | None, int | None, bool], bool] | None
+WINDOW_KEYS = frozenset({"home", "back", "recent", "escape"})
+_BUTTONS = frozenset({"Button", "ImageButton", "CheckBox", "Switch", "RadioButton", "ToggleButton"})
+
+
+class InputGuardRejected(PermissionError):
+    """The device guard denied the first event. No control packet was written."""
+
+
+def agent_target(scene: Scene, op: str, args: dict) -> bool:
+    """A visual candidate or unlabelled canvas is not an Android input target."""
+    if scene.protected or scene.source != "access":
+        return False
+
+    def identified(node):
+        if node["editable"]:
+            return True
+        if not node["clickable"]:
+            return False
+        if node["text"] or node["class"] in _BUTTONS:
+            return True
+        # Some Android controls expose the label on a child of the hit region.
+        return any(
+            child["text"]
+            and child["window"] == node["window"]
+            and inside(child["box"], node["box"])
+            for child in scene.nodes
+        )
+
+    if op == "key":
+        if args["name"] in WINDOW_KEYS:
+            return any(n["text"] or n["scrollable"] or identified(n) for n in scene.nodes)
+        focused = [n for n in scene.nodes if n["enabled"] and n["focused"]]
+        return len(focused) == 1 and identified(focused[0])
+    for node in scene.nodes:
+        if op == "click" and node != args["node"]:
+            continue
+        left, top, right, bottom = node["box"]
+        if not node["enabled"] or not (left <= args["x"] < right and top <= args["y"] < bottom):
+            continue
+        if op == "swipe":
+            if node["scrollable"] and left <= args["x2"] < right and top <= args["y2"] < bottom:
+                return True
+        elif identified(node):
+            return True
+    return False
+
+
+def _send(
+    stream: Stream,
+    packet: bytes,
+    generation: int,
+    check: InputGuard,
+    live: Live,
+    x: int | None = None,
+    y: int | None = None,
+    *,
+    first=True,
+) -> None:
+    if check is None:
+        require_live(live)
+        stream.send(packet, generation)
+        return
+
+    def verified():
+        require_live(live)
+        return check(x, y, first) is True
+
+    if not stream.send_guarded(packet, generation, verified, live):
+        if first:
+            raise InputGuardRejected("screen_protected")
+        # DOWN already reached Android. Only CANCEL may follow.
+        raise EngineError("gesture_cancelled")
 
 
 def require_live(live: Live) -> None:
@@ -193,19 +268,22 @@ class Controls:
         self.stream.send(struct.pack(">BH", 14, 1))
         return False
 
-    def key(self, name: str, generation: int, live: Live = None) -> str:
+    def key(self, name: str, generation: int, live: Live, *, guard: InputGuard) -> str:
         if name not in _KEYCODES:
             raise ValueError("unsupported_key")
         with self.stream.tx:
-            use_hid = name in _USAGE and self._keyboard(generation, live)
-            require_live(live)
+            # HID registration can itself change focus. Only the owner may use
+            # that path. An Agent check is immediately followed by a scoped key.
+            use_hid = guard is None and name in _USAGE and self._keyboard(generation, live)
             if use_hid:
+                require_live(live)
                 header = struct.pack(">BHH", 13, 1, 8)
                 down = header + bytes((0, 0, _USAGE[name])) + bytes(5)
                 self.stream.send(down + header + bytes(8), generation)
                 return "uhid"
             code = _KEYCODES[name]
-            self.stream.send(_KEY.pack(0, 0, code, 0, 0) + _KEY.pack(0, 1, code, 0, 0), generation)
+            packet = _KEY.pack(0, 0, code, 0, 0) + _KEY.pack(0, 1, code, 0, 0)
+            _send(self.stream, packet, generation, guard, live)
             return "sdk"
 
     def shortcut(self, name: str, generation: int, live: Live = None) -> str:
@@ -270,7 +348,9 @@ class Controls:
             self.stream.send(bytes((16, len(package))) + package.encode("ascii"), generation)
         return "scrcpy"
 
-    def gesture(self, args: dict, swipe: bool, generation: int, live: Live = None) -> str:
+    def gesture(
+        self, args: dict, swipe: bool, generation: int, live: Live, *, guard: InputGuard
+    ) -> str:
         width, height, current = self.stream.shape
         if (
             generation != current
@@ -287,19 +367,17 @@ class Controls:
             raise PermissionError("touch_unavailable")
 
         def pointer(action: int, px: int, py: int):
-            require_live(live)
             pressure = 65535 if action in (0, 2) else 0
-            self.stream.send(
-                _POINTER.pack(2, action, -2, px, py, width, height, pressure, 0, 0),
-                generation,
-            )
+            packet = _POINTER.pack(2, action, -2, px, py, width, height, pressure, 0, 0)
+            _send(self.stream, packet, generation, guard, live, px, py, first=action == 0)
 
         with self.stream.tx:
-            start = time.monotonic()
             steps = min(300, max(1, ms // 10)) if swipe else 1
             pointer(0, x, y)
+            start = time.monotonic()
             try:
-                for i in range(1, steps + 1):
+                i = 1
+                while i <= steps:
                     due = start + ms * i / (steps * 1000)
                     while (remaining := due - time.monotonic()) > 0:
                         if self.stream.interrupted(min(0.01, remaining)):
@@ -308,7 +386,12 @@ class Controls:
                         if self.stream.shape[2] != generation:
                             raise EngineError("stale_video_session")
                     if swipe:
+                        if guard is not None and i > 1:
+                            # Skip obsolete waypoints after a slow device read.
+                            elapsed = (time.monotonic() - start) * 1000
+                            i = min(steps, max(i, int(elapsed * steps / ms)))
                         pointer(2, round(x + (x2 - x) * i / steps), round(y + (y2 - y) * i / steps))
+                    i += 1
                 pointer(1, x2, y2)
             except BaseException:
                 with suppress(EngineError, OSError):

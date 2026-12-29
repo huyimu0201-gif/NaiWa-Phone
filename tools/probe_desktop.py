@@ -72,6 +72,7 @@ ACTIONS = {
     "pair_status",
     "pair_connect",
     "pair_cancel",
+    "playbook_list",
 }
 
 
@@ -126,7 +127,12 @@ class LocalHost:
                     color = await self.page.evaluate(
                         "getComputedStyle(document.documentElement).backgroundColor"
                     )
-                    assert color in ("rgb(236, 238, 242)", "rgb(13, 14, 18)"), color
+                    from PIL import ImageColor
+
+                    token = await self.page.evaluate(
+                        "getComputedStyle(document.documentElement).getPropertyValue('--base').trim()"
+                    )
+                    assert color == f"rgb{ImageColor.getrgb(token)}", (color, token)
                     self.prepaint.append(color)
                 await self.page.set_viewport_size({"width": w, "height": h})
             if action == "pin":
@@ -297,6 +303,16 @@ async def assets(route):
                 "guide-local",
                 "guide-cloud",
                 "guide-dev",
+                "stage-aurora-dark",
+                "stage-aurora-light",
+                "naiwa-hero-idle",
+                "naiwa-badge",
+                "pet-codex",
+                "pet-claude",
+                "pet-dsh",
+                "pet-agy",
+                "pet-gemini",
+                "pet-agent",
             )
         },
         **{f"/{name}.png": f"{name}.png" for name in ("dragon", "clawd", "whale", "cat")},
@@ -817,14 +833,15 @@ async def theme_roundtrip(page):
     # Inside the left padding, clear of panel shadows, scrollbars and text.
     clip = {"x": bounds["x"] + 5, "y": bounds["y"] + 24, "width": 2, "height": 2}
     initial = await page.locator("html").get_attribute("data-theme")
-    other = "light" if initial == "graphite" else "graphite"
-    for theme in (other, initial):
-        await page.locator('.titlebar [aria-label^="切换至"]').click()
+    await page.get_by_test_id("theme-trigger").click()
+    for theme in ("clay", "crystal", "obsidian", "parchment", initial):
+        await page.get_by_test_id("theme-popover").locator(f'[data-theme-choice="{theme}"]').click()
         await page.locator(f'html[data-theme="{theme}"]').wait_for()
         token = await panel.evaluate("el => getComputedStyle(el).getPropertyValue('--base').trim()")
         with Image.open(BytesIO(await page.screenshot(clip=clip))) as image:
             pixel = image.convert("RGB").getpixel((0, 0))
         assert pixel == ImageColor.getrgb(token), (theme, token, pixel)
+    await page.keyboard.press("Escape")
 
 
 async def complete(host, page, out, decoder):
@@ -899,9 +916,8 @@ async def complete(host, page, out, decoder):
     await button("发起审批").click()
     await page.get_by_role("dialog").wait_for()
     await button("复核并允许").click()
-    assert host.calls.count("decide") == 1
-    await button("确认允许一次").click()
     await page.get_by_role("dialog").wait_for(state="hidden")
+    assert host.calls.count("decide") == 2
     await button("交给我").click()
     await button("允许 Agent 继续").wait_for()
     await page.locator(".toast").wait_for(state="hidden")

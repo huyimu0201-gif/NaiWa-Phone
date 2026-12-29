@@ -17,13 +17,10 @@ from .gateway import Gateway, _error
 from .platforms import Extensions
 from .pool import Device, Surface
 from .safety import SafetyError
-from .safety.payment import payment_screen
-from .safety.projection import check_owner_view
 from .studio import (
     applications,
     calculator_tap,
     capabilities,
-    check_companion_edit,
     companion_pad,
     config_preview,
     focused_editor,
@@ -38,7 +35,7 @@ from .studio_files import Transfers
 from .studio_install import install_companion
 from .studio_pair import Pairing
 from .studio_playbooks import Playbooks
-from .studio_touch import TouchReceipt, prepare_touch, touch
+from .studio_touch import TouchReceipt, prepare_touch, touch, window_changed
 from .video import VideoHub
 
 
@@ -176,13 +173,15 @@ class Desktop:
                 {"pane": pane, "device": surface.target.device, "virtual": surface.target.virtual}
                 for pane, surface in self._panes.items()
             ]
-        handoffs = self.gateway.pool.handoffs()
+        controls = self.gateway.pool.handoff_controls()
+        handoffs = [control["device"] for control in controls]
         agents = self.gateway.agents(reviews, handoffs)
         return {
             "panes": panes,
             "surfaces": entries,
             "pending": reviews,
             "handoffs": handoffs,
+            "handoff_controls": controls,
             "tasks": self.gateway.audit_index(agents),
             "agents": agents,
             "approval_mode": self.gateway.approval.mode,
@@ -357,10 +356,14 @@ class Desktop:
         if op == "intercept":
             return self._intercept(state, data, connected)
         if op in ("takeover", "resume"):
-            if pool.transfer(device, op == "takeover"):
+            changed, control = pool.transfer(
+                device, op == "takeover", takeover_seq=data.get("takeover_seq"), connected=connected
+            )
+            if changed:
                 self.gateway.local_transfer(device, op == "takeover")
-            self.transfers.sweep()
-            return state.control_snapshot()
+            if op == "resume":
+                self.transfers.sweep()
+            return control
         if op == "decide":
             review = state.review
             if not review or review.fields["device"] != device:
@@ -674,80 +677,80 @@ class Desktop:
         if action in ("tap", "swipe"):
             self._validate_trigger(data, surface, endpoint)
         adb = isinstance(endpoint, Endpoint)
-        custom = False
+        secure = surface.target.route == "secure"
+        # A human writes against a live pane. Only explicit copy needs a readable
+        # selection. A queued burst may check a known editor for a target change.
         if (
-            not adb
+            data["op"] == "copy"
             or receipt is not None
-            or data["op"] == "copy"
-            or action == "text"
+            or (not adb and not secure)
             or (
-                action == "key" and fields["name"] in ("delete", "enter") and surface.target.virtual
+                adb
+                and (
+                    action == "text"
+                    and (
+                        (endpoint.display != 0 and not endpoint.direct_text(fields["text"]))
+                        or surface.target.route != "usb"
+                        or fields.get("mode") != "insert"
+                    )
+                    or action == "key"
+                    and fields["name"] in ("delete", "enter")
+                    and surface.target.virtual
+                )
             )
         ):
-            # ADB navigation and pointers never depend on accessibility.
-            # Other providers need a read to mint their own transport grant.
-            if adb and action == "text":
+            snap = endpoint.snapshot()
+            if receipt is not None and adb and window_changed(snap):
+                raise Fault("target_changed")
+            if (
+                adb
+                and receipt is not None
+                and receipt.editor is not None
+                and snap.get("complete") is not True
+            ):
+                # A partial tree can still show a mask or another target.
+                # A focus-only read may survive unrelated OEM truncation.
+                receipt.editor.veto_change(snap)
+                if not live():
+                    raise Fault("stale_touch")
                 snap = endpoint.focus_snapshot()
-                if snap.get("sensitive") is not False or payment_screen(snap):
-                    raise Fault("screen_protected")
-                if not any(n.get("editable") and n.get("focused") for n in snap.get("nodes", ())):
-                    # A calculator may have keys instead of an editor. This
-                    # second read precedes any write; never retry a commit.
-                    first = snap
-                    snap = endpoint.snapshot()
-                    if snap.get("sensitive") is not False or payment_screen(snap):
-                        raise Fault("screen_protected")
-                    custom = (
-                        receipt is None
-                        and surface.target.route == "usb"
-                        and not surface.target.virtual
-                        and endpoint.display == 0
-                        and fields.get("mode") == "insert"
-                        and not any(n.get("editable") and n.get("focused") for n in snap["nodes"])
-                    )
-            else:
-                snap = endpoint.snapshot()
+                if snap.get("complete") is not True:
+                    receipt.editor.veto_change(snap)
             scene = self.gateway.policy.local_scene(
                 snap, display=endpoint.display, width=endpoint.width, height=endpoint.height
             )
-            if receipt is not None:
-                receipt.verify(snap, scene)
-            secure = surface.target.route == "secure"
-            if secure and (not snap.get("complete") or snap.get("sensitive")):
-                # No usable focus proof was issued. Nothing has been dispatched.
-                raise Fault("companion_focus_unavailable")
             if data["op"] == "copy":
                 text = selection(snap, scene)
                 if not live():
                     raise Fault("display_changed")
                 return {"text": text}
+            if (
+                receipt is not None
+                and snap.get("complete") is True
+                and (
+                    receipt.editor is not None
+                    or (not scene.protected and any(n["editable"] for n in scene.nodes))
+                )
+            ):
+                receipt.verify(snap, scene)
+            if adb and action == "text" and receipt is not None and receipt.editor is not None:
+                # The USB owner route takes a second, focus-only observation.
+                # Never let it silently rebind a queued insertion to another view.
+                fields["_editor_session"] = receipt.editor.session
             point = calculator_tap(scene, action, fields)
-            if secure and not point:
+            if not point and secure and not scene.protected:
                 point = companion_pad(snap, scene, action, fields)
             if point:
                 action, fields = "tap", point
-                custom = False
-            if custom:
-                if self.gateway.policy.is_blocked(snap.get("package")) or (
-                    first.get("package") and first["package"] != snap["package"]
-                ):
-                    raise Fault("screen_protected")
-                for view in (first, snap):
-                    check_owner_view(view, endpoint.width, endpoint.height)
-            if secure:
-                check_companion_edit(snap, scene, action, fields)
-            elif action == "text" and not adb:
+            elif action == "text" and not adb and not secure:
                 focused_editor(snap, scene)
         if not live():
             raise Fault("stale_touch" if receipt is not None else "display_changed")
         fields["_live"] = live
         surface.device.revision += 1
         try:
-            if custom:
-                outcome = endpoint.owner_insert(snap, fields["text"], live)
-            else:
-                dispatch = endpoint.manual_dispatch if adb else endpoint.dispatch
-                outcome = dispatch(action, fields)
+            dispatch = endpoint.manual_dispatch if adb or secure else endpoint.dispatch
+            outcome = dispatch(action, fields)
             if outcome.get("dispatched") is not True:
                 raise Fault("dispatch_outcome_unknown")
         except Exception as exc:
@@ -761,7 +764,7 @@ class Desktop:
                 # These exact preflight failures happen before sending any command.
                 raise Fault(str(exc)) from None
             if isinstance(exc, PermissionError):
-                if custom and str(exc) in ("owner_keyboard_required", "screen_protected"):
+                if str(exc) in ("owner_keyboard_required", "target_changed"):
                     raise Fault(str(exc)) from None
                 if action == "text" and str(exc) in (
                     "fresh_focus_required",

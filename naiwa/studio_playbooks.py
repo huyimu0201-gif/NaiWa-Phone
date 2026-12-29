@@ -249,8 +249,6 @@ class Playbooks:
                 data["mappings"],
                 demo=type(surface.target.provider) is DemoProvider,
             )
-            if any(self.gateway.policy.is_blocked(app) for app in selected.values()):
-                raise Fault("blocked_app")
             available = applications("", surface.require())["packages"]
             if not set(selected.values()) <= set(available):
                 raise Fault("app_mismatch")

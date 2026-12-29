@@ -10,22 +10,74 @@ function remember(key:string,value:string){
   try{localStorage.setItem(ROOT+key,value)}catch{ /* Session only. */ }
 }
 
-export type Appearance='light'|'graphite'|'system'
-export const appearance=(choice:string|null):Appearance=>
-  choice==='light'||choice==='system'?choice:'graphite'
-export const darkTheme=(choice:Appearance,systemDark:boolean)=>
-  choice==='system'?systemDark:choice==='graphite'
+export type ThemeId='obsidian'|'clay'|'crystal'|'parchment'
+export type Appearance=ThemeId|'system'
+
+export interface ThemeSpec{
+  readonly id:ThemeId
+  readonly label:string
+  readonly english:string
+  readonly desc:string
+  readonly dark:boolean
+  readonly swatches:readonly [string,string,string]
+}
+
+export const THEMES:readonly ThemeSpec[]=[
+  {id:'obsidian',label:'曜石黑',english:'Obsidian',desc:'深邃暗玻 · 翡翠棱光',dark:true,swatches:['#0c1114','#172125','#7ed4c0']},
+  {id:'clay',label:'暖陶砂',english:'Clay',desc:'温润陶影 · 琥珀柔辉',dark:true,swatches:['#161310','#25201b','#f1c17d']},
+  {id:'crystal',label:'极光白',english:'Crystal',desc:'清透冰玻 · 钴蓝折光',dark:false,swatches:['#ecf2fc','#ffffff','#2557b0']},
+  {id:'parchment',label:'羊皮纸',english:'Parchment',desc:'素笺温雅 · 黛绿微光',dark:false,swatches:['#f2f1e8','#fffefa','#0f6253']},
+]
+
+const LEGACY_THEMES:Record<string,ThemeId>={
+  graphite:'obsidian',
+  light:'crystal',
+  warm:'clay',
+  alabaster:'parchment',
+}
+
+const VALID_THEMES=new Set<ThemeId>(['obsidian','clay','crystal','parchment'])
+
+export const appearance=(choice:string|null):Appearance=>{
+  if(!choice)return 'obsidian'
+  if(choice==='system')return 'system'
+  if(VALID_THEMES.has(choice as ThemeId))return choice as ThemeId
+  return LEGACY_THEMES[choice]??'obsidian'
+}
+
+export const resolveTheme=(choice:Appearance,systemDark:boolean):ThemeId=>
+  choice==='system'?(systemDark?'obsidian':'crystal'):choice
+
+export const darkTheme=(choice:Appearance,systemDark:boolean)=>{
+  const resolved=resolveTheme(choice,systemDark)
+  return resolved==='obsidian'||resolved==='clay'
+}
+
+export const themeSpec=(id:ThemeId):ThemeSpec=>
+  THEMES.find(item=>item.id===id)??THEMES[0]
 
 export function useTheme(){
-  const [mode,set]=useState(()=>appearance(stored('theme')))
+  const [mode,set]=useState<Appearance>(()=>{
+    const raw=stored('theme')
+    const normalized=appearance(raw)
+    if(raw&&raw!==normalized&&Object.hasOwn(LEGACY_THEMES,raw))remember('theme',normalized)
+    return normalized
+  })
   const [media]=useState(()=>matchMedia('(prefers-color-scheme: dark)'))
   const [systemDark,update]=useState(media.matches)
+  const theme=resolveTheme(mode,systemDark)
   const dark=darkTheme(mode,systemDark)
   useLayoutEffect(()=>{
-    document.documentElement.dataset.theme=dark?'graphite':'light'
-  },[dark])
+    const root=document.documentElement
+    root.dataset.theme=theme
+    root.dataset.tone=dark?'dark':'light'
+  },[theme,dark])
   useEffect(()=>{
-    const sync=(e:StorageEvent)=>{if(e.key===ROOT+'theme'||e.key===null)set(appearance(e.newValue))}
+    const sync=(e:StorageEvent)=>{
+      if(e.key===ROOT+'theme'||e.key===null){
+        set(appearance(e.key===null?stored('theme'):e.newValue))
+      }
+    }
     const changed=()=>update(media.matches)
     media.addEventListener('change',changed)
     changed()
@@ -35,8 +87,19 @@ export function useTheme(){
       window.removeEventListener('storage',sync)
     }
   },[media])
-  function choose(value:Appearance){remember('theme',value);set(value)}
-  return {dark,mode,choose,toggle:()=>choose(dark?'light':'graphite')}
+  function choose(value:Appearance){
+    const normalized=appearance(value)
+    remember('theme',normalized)
+    set(normalized)
+  }
+  return {
+    dark,
+    theme,
+    mode,
+    systemDark,
+    choose,
+    toggle:()=>choose(dark?'crystal':'obsidian'),
+  }
 }
 export type Theme=ReturnType<typeof useTheme>
 export const ThemeContext=createContext<Theme|null>(null)

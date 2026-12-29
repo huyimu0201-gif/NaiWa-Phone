@@ -15,12 +15,11 @@ from threading import Lock, local
 from typing import Callable
 
 from ..access import Access
-from ..safety.payment import payment_screen
-from ..safety.text import sensitive
+from ..safety import Policy, SafetyError
 from .adb import SERVER_SHA256, Adb, Device, EngineError, artifact_digest
 from .apps import launcher_rows, scrcpy_rows
 from .checkup import checkup
-from .input import PACKAGE, Controls, require_live
+from .input import PACKAGE, WINDOW_KEYS, Controls, agent_target, require_live
 from .pairing import Wireless
 from .registry import DeviceRegistry, Record
 from .scrcpy import Settings, Stream, VideoSink, server_command
@@ -30,6 +29,40 @@ _REVISION_BITS = 40
 
 def _snapshot_digest(snapshot: dict) -> bytes:
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True, allow_nan=False).encode()).digest()
+
+
+def _confirmed_input(snapshot: dict) -> bool:
+    """Only the guard-capable helper supplies window, active focus and IME evidence."""
+    context = snapshot.get("input_context")
+    if type(context) is not list or len(context) != 4:
+        return False
+    window, active, focus, imes = context
+    if (
+        type(window) is not int
+        or window < 0
+        or active is not True
+        or (focus is not None and type(focus) is not int)
+        or type(imes) is not list
+        or any(type(ime) is not int or ime < 0 for ime in imes)
+    ):
+        return False
+    focused = 0
+    for node in snapshot.get("nodes", ()):
+        if not isinstance(node, dict) or node.get("window") != window:
+            return False
+        if node.get("focused"):
+            if not node.get("enabled") or (node.get("editable") and not node.get("inputType")):
+                return False
+            focused += 1
+    return focused == 1 if focus is not None else not focused and not imes
+
+
+def _contact_digest(snapshot: dict, swipe: bool) -> bytes:
+    # Pressing a control may advance the revision. Scrolling changes labels,
+    # but never authorizes a new window, focused control, IME or mask.
+    bound = {k: v for k, v in snapshot.items() if k not in ("nodes", "revision")}
+    bound["nodes"] = [n for n in snapshot["nodes"] if not swipe or n.get("focused")]
+    return _snapshot_digest(bound)
 
 
 def _server_path() -> Path | None:
@@ -140,6 +173,7 @@ class Endpoint:
         self._ensure()
         self._seen.generation = None
         self._seen.visual = None
+        self._seen.input = None
         width, height, generation = self.stream.shape
         video = getattr(self.stream.sink, "generation", 0)
         restricted = {
@@ -189,6 +223,9 @@ class Endpoint:
                     self.waiting_for_app = True
             self._seen.generation = generation
             self._seen.video = video
+            if not getattr(self._seen, "focus_only", False) and _confirmed_input(snap):
+                # Retain no raw labels, editor values or nodes between reads.
+                self._seen.input = access, _snapshot_digest(snap)
             if (
                 self.display == 0
                 and snap.get("visual_verified") is True
@@ -337,11 +374,75 @@ class Endpoint:
         self._ensure()
         return sorted(matches)[:32]
 
+    def can_guard_input(self, scene, op, args):
+        """Avoid requesting approval if the observed target cannot be reverified."""
+        return bool(getattr(self._seen, "input", None)) and agent_target(scene, op, args)
+
+    def _input_guard(self, proof, op, args, generation):
+        """Obtain fresh Android evidence inside tx, before each Agent packet."""
+        policy = Policy()
+        width, height, _ = self.stream.shape
+        video = self._seen.video
+        needs_focus = op == "key" and args.get("name") not in WINDOW_KEYS
+        contact = None
+
+        def guard(x, y, first):
+            nonlocal contact
+            if not proof:
+                return False
+            access, digest = proof
+            point = {} if x is None else dict(x=x, y=y, width=width, height=height)
+            try:
+                if self._shared.access(create=False) is not access:
+                    return False
+                fresh = access.input_guard(self.display, needs_focus=needs_focus, **point)
+                if not _confirmed_input(fresh) or (first and _snapshot_digest(fresh) != digest):
+                    return False
+                # Reapply the same raw-label, web password and shuffled PIN-pad
+                # redline to the live sample, including during a scrolling swipe.
+                scene = policy.agent_scene(
+                    fresh, display=self.display, width=width, height=height, strict=False
+                )
+                if not agent_target(scene, op, args):
+                    return False
+                risk = policy.classify(scene, op, args, strict=False)
+                if op != "key":
+                    current = risk, _contact_digest(fresh, op == "swipe")
+                    if not first and contact != current:
+                        return False
+                    contact = current
+                return (
+                    self._shared.access(create=False) is access
+                    and self.stream.shape == (width, height, generation)
+                    and getattr(self.stream.sink, "generation", 0) == video
+                    and self.alive()
+                )
+            except (ConnectionError, EOFError):
+                self._shared.retire(access)
+                return False
+            except (
+                OSError,
+                EngineError,
+                SafetyError,
+                AttributeError,
+                KeyError,
+                TypeError,
+                ValueError,
+            ):
+                return False
+
+        return guard
+
     def dispatch(self, op: str, args: dict) -> dict:
         """The preceding verified observation authorizes at most one low-level operation."""
+        return self._dispatch(op, args, manual=False)
+
+    def _dispatch(self, op: str, args: dict, *, manual: bool) -> dict:
         with self._shared.write_lock:
             self._ensure()
             generation = getattr(self._seen, "generation", None)
+            proof = getattr(self._seen, "input", None)
+            self._seen.input = None
             self._seen.generation = None
             self._seen.visual = None
             if generation != self.stream.shape[2] or self._seen.video != getattr(
@@ -350,13 +451,22 @@ class Endpoint:
                 raise PermissionError("fresh_observation_required")
             live = args.get("_live")
             require_live(live)
+            guard = None
+            if not manual:
+                if op in {"shortcut", "power", "touch"}:
+                    raise PermissionError("owner_only")
+                if op in {"tap", "key", "swipe"}:
+                    guard = self._input_guard(proof, op, args, generation)
             if op == "text":
                 access = self._shared.access(create=False)
                 if not access:
                     raise PermissionError("unicode_input_unavailable")
                 try:
                     require_live(live)
-                    return access.text(self.display, args.get("text"), args.get("mode", "insert"))
+                    text, mode = args.get("text"), args.get("mode", "insert")
+                    if manual and self.record.entry.route == "usb" and self.display != 0:
+                        return access.text(self.display, text, mode, owner=True)
+                    return access.text(self.display, text, mode)
                 except (ConnectionError, EOFError):
                     self._shared.retire(access)
                     raise EngineError("edit_outcome_unknown") from None
@@ -369,67 +479,72 @@ class Endpoint:
             elif op == "touch":
                 route = self._controls.contact(args, generation, live)
             elif op == "key":
-                route = self._controls.key(args.get("name"), generation, live)
+                route = self._controls.key(args.get("name"), generation, live, guard=guard)
             elif op in {"tap", "swipe"}:
-                route = self._controls.gesture(args, op == "swipe", generation, live)
+                route = self._controls.gesture(args, op == "swipe", generation, live, guard=guard)
             else:
                 raise ValueError("unsupported_operation")
             return {"dispatched": True, "input_route": route}
 
-    def owner_insert(self, snapshot: dict, text: str, live: Callable[[], bool]) -> dict:
-        """Separate local entry point. Never fall back after an attempted edit."""
-        with self._shared.write_lock:
-            self._ensure()
-            generation = getattr(self._seen, "generation", None)
+    @staticmethod
+    def direct_text(text: str) -> bool:
+        return text.isascii() and text.isprintable() and 0 < len(text) <= 300
+
+    def _owner_text(self, args: dict) -> dict:
+        """Send a manual insertion once, without an Accessibility completeness gate."""
+        live, text = args["_live"], args["text"]
+        generation = self.stream.shape[2]
+        self._seen.generation = self._seen.visual = None
+        require_live(live)
+        if self.direct_text(text):
+            # Physical keyboard input does not require an editor or the Companion.
+            payload = text.encode("ascii")
+            with self.stream.tx:
+                require_live(live)
+                self.stream.send(b"\x01" + len(payload).to_bytes(4, "big") + payload, generation)
+            return {"dispatched": True, "input_route": "scrcpy"}
+        # A bound burst must still point at the editor verified after UP.
+        # Unbound custom editors can have an InputConnection but no UI tree.
+        focus = self.focus_snapshot()
+        expected = args.get("_editor_session")
+        if expected is not None and focus.get("editor_session") != expected:
             self._seen.generation = None
-            self._seen.visual = None
-            device = self.stream.device
-            access = self._shared.access(create=False)
-            package = snapshot["package"]
-            if (
-                not callable(live)
-                or self.display != 0
-                or device.entry != self.record.entry
-                or device.entry.route != "usb"
-                or generation != self.stream.shape[2]
-                or self._seen.video != getattr(self.stream.sink, "generation", 0)
-                or not access
-                or not text
-                or not PACKAGE.fullmatch(package)
-            ):
-                raise PermissionError("screen_protected")
-            require_live(live)
-            # Resolve the peer on this same transport. Do not send text, tokens or
-            # user-supplied arguments to a shell, even for an opaque WebView.
-            metadata = device.shell(
-                "cmd package list packages -U io.naiwa.companion; "
-                "dumpsys window | grep 'mCurrentFocus='",
-                timeout=2,
-            )
-            uids = re.findall(r"(?m)^package:io\.naiwa\.companion uid:(\d+)$", metadata)
-            if len(uids) != 1:
-                raise PermissionError("owner_keyboard_required")
-            windows = re.findall(r"mCurrentFocus=Window\{\S+ u\d+ ([\w.]+)/([\w.$]+)\}", metadata)
-            if len(windows) != 1 or windows[0][0] != package:
-                raise PermissionError("screen_protected")
-            activity = windows[0][1]
-            if payment_screen({"activity": activity}) or sensitive(activity):
-                raise PermissionError("screen_protected")
-            # scrcpy's inject-text packet uses a 32-bit byte count, limited to
-            # 300 bytes. Keep larger and mixed-script commits atomic in the IME.
-            ascii_keys = text.isascii() and text.isprintable() and len(text) <= 300
-            revision = snapshot["revision"] & ((1 << _REVISION_BITS) - 1)
-            require_live(live)
+            raise PermissionError("target_changed")
+        access = self._shared.access(create=False)
+        fallback = None
+        if access and self._seen.generation == generation:
             try:
-                access.owner_insert(package, revision, int(uids[0]), "" if ascii_keys else text)
+                require_live(live)
+                result = access.text(0, text, "insert", owner=True)
+                if result["dispatched"]:
+                    return result
+                fallback = result["fallback"]
+            except PermissionError as exc:
+                if str(exc) != "fresh_focus_required":
+                    raise
+                if expected is not None:
+                    raise PermissionError("target_changed") from None
             except (ConnectionError, EOFError):
                 self._shared.retire(access)
                 raise EngineError("edit_outcome_unknown") from None
-            if ascii_keys:
-                require_live(live)
-                payload = text.encode("ascii")
-                self.stream.send(b"\x01" + len(payload).to_bytes(4, "big") + payload, generation)
-            return {"dispatched": True, "input_route": "scrcpy" if ascii_keys else "owner_ime"}
+            finally:
+                self._seen.generation = None
+        device = self.stream.device
+        if not access or device.entry != self.record.entry or device.entry.route != "usb":
+            raise PermissionError("owner_keyboard_required")
+        metadata = device.shell("cmd package list packages -U io.naiwa.companion", timeout=2)
+        uids = re.findall(r"(?m)^package:io\.naiwa\.companion uid:(\d+)$", metadata)
+        if len(uids) != 1:
+            raise PermissionError("owner_keyboard_required")
+        require_live(live)
+        if generation != self.stream.shape[2] or access is not self._shared.access(create=False):
+            raise EngineError("stale_video_session")
+        try:
+            access.owner_insert(int(uids[0]), text, fallback=fallback)
+        except (ConnectionError, EOFError):
+            self._shared.retire(access)
+            raise EngineError("edit_outcome_unknown") from None
+        return {"dispatched": True, "input_route": "owner_ime"}
 
     def manual_dispatch(self, op: str, args: dict) -> dict:
         """Local pane only. Bind one write to its live video, never to an OEM UI tree."""
@@ -437,11 +552,18 @@ class Endpoint:
         if not callable(args.get("_live")):
             raise PermissionError("manual_frame_required")
         # Not a flag in the control payload. Only Desktop has this entry point.
-        # Text still consumes the Android helper's one-use focus token.
+        if (
+            op == "text"
+            and args.get("mode", "insert") == "insert"
+            and self.record.entry.route == "usb"
+            and (self.display == 0 or self.direct_text(args["text"]))
+        ):
+            with self._shared.write_lock:
+                return self._owner_text(args)
         self._seen.generation = self.stream.shape[2]
         self._seen.video = getattr(self.stream.sink, "generation", 0)
         try:
-            return self.dispatch(op, args)
+            return self._dispatch(op, args, manual=True)
         finally:
             self._seen.generation = None
 

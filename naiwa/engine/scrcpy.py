@@ -315,12 +315,44 @@ class Stream:
     def interrupted(self, timeout: float) -> bool:
         return self._stop.wait(max(0, timeout))
 
-    def send(self, packet: bytes, generation: int | None = None) -> None:
+    def send_guarded(
+        self,
+        packet: bytes,
+        generation: int,
+        verify: Callable[[], bool],
+        live: Callable[[], bool] | None,
+    ) -> bool:
+        # Device reads must not freeze video publication. Never queue a verified
+        # packet behind a format change or send it twice. Only the read may repeat.
+        with self.tx:
+            for attempt in range(2):
+                if attempt:
+                    with self._wire:
+                        pass  # Wait out contention before sampling Android again.
+                if not verify():
+                    return False
+                if self._wire.acquire(blocking=False):
+                    try:
+                        self.send(packet, generation, live=live)
+                        return True
+                    finally:
+                        self._wire.release()
+        return False
+
+    def send(
+        self,
+        packet: bytes,
+        generation: int | None = None,
+        *,
+        live: Callable[[], bool] | None = None,
+    ) -> None:
         with self.tx, self._wire:
             if not self.alive():
                 raise EngineError("stream_closed")
             if generation is not None and generation != self.shape[2]:
                 raise EngineError("stale_video_session")
+            if live is not None and live() is not True:
+                raise EngineError("gesture_cancelled")
             try:
                 self._control.sendall(packet)
             except OSError:

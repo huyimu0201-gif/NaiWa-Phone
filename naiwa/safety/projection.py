@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .payment import payment_screen
+from .payment import keypad_digit, password_screen, payment_screen
 from .scene import Box, Editor, Scene, digest, inside, overlaps
 from .text import (
     SafetyError,
@@ -22,7 +22,7 @@ from .text import (
 from .visual import Visual, frame_size
 
 SYSTEM = re.compile(
-    r"permissioncontroller|systemui|packageinstaller|settings|permissionmanager|"
+    r"^android$|permissioncontroller|systemui|packageinstaller|settings|permissionmanager|"
     r"securitycenter|devicepolicy|accessibilityservice|mediaprojection",
     re.I,
 )
@@ -242,7 +242,7 @@ def _arithmetic_keys(
     """Identify only the ten buttons, never a displayed numeric value.
 
     Some real calculators enumerate the entire keypad before the operators.
-    A desktop-only exception needs a complete, unobstructed arithmetic layout
+    This exception needs a complete, unobstructed arithmetic layout
     with the calculator's descending rows, not a generic numeric prompt.
     """
     boxes: dict[str, Box] = {}
@@ -253,6 +253,8 @@ def _arithmetic_keys(
         if not row.flags["clickable"] or not row.flags["enabled"]:
             continue
         label = row.caption
+        if re.fullmatch(r"Digit [0-9]", label, re.I):
+            label = label[-1]
         if len(label) == 1 and label in "0123456789":
             digits.add(i)
         elif label.casefold() in _OPERATORS:
@@ -416,21 +418,6 @@ def _header(snapshot: dict, display: int, width: int, height: int, relaxed=False
     return logical, video, masks, tuple(titles)
 
 
-def check_owner_view(snapshot: dict, width: int, height: int) -> None:
-    """Check a custom input without inventing a node or authorizing an Agent scene."""
-    _header(snapshot, 0, width, height)
-    _require(not payment_screen(snapshot), "screen_protected")
-    _require(not snapshot.get("cached") and not snapshot.get("empty_virtual"))
-    _require(not any(sensitive(v) for v in snapshot.get("visual_markers", ())))
-    rows = snapshot["nodes"]
-    _require(sum(bool(n.get("focused")) for n in rows) <= 1, "editor_unverified")
-    _require(not any(n.get("editable") and n.get("focused") for n in rows), "editor_unverified")
-    if rows:
-        # Includes password inputType, split sensitive labels and masked nodes.
-        scene = project(snapshot, 0, width, height, lambda _: False, None, manual=True)
-        _require(not scene.protected, "screen_protected")
-
-
 def can_visual(
     snapshot: dict,
     display: int,
@@ -460,10 +447,17 @@ def _project(
     visual: Visual | None,
     manual: bool,
     relaxed: bool,
+    agent: bool,
 ) -> Scene:
     logical, video, masks, titles = _header(snapshot, display, width, height, relaxed)
     package, rows = snapshot.get("package"), snapshot["nodes"]
+    guard = "payment" if agent and payment_screen(snapshot) else None
+    if agent and snapshot.get("guarded"):
+        guard = guard or "guarded"
     stamp = digest(repr((display, video, logical, masks, titles)).encode())
+    if agent and "input_context" in snapshot:
+        # A different IME or input focus can occupy exactly the same pixels.
+        stamp.update(repr((snapshot["input_context"], snapshot.get("editor_session"))).encode())
     if snapshot.get("empty_virtual") is True:
         _require(display > 0 and package == "" and not rows and not masks and not titles)
         _require("window" not in snapshot)
@@ -492,7 +486,10 @@ def _project(
     extent = logical
     if not rows:
         rows, frame_stamp, extent = _visual_nodes(snapshot, visual, video, logical)
-        _require(not payment_screen({"nodes": rows}), "payment")
+        _require(not password_screen({"nodes": rows}), "password")
+        if payment_screen({"nodes": rows}):
+            _require(agent, "payment")
+            guard = "payment"
         stamp.update(frame_stamp)
         stamp.update(
             repr(
@@ -504,15 +501,33 @@ def _project(
             ).encode()
         )
         source = "visual"
-    stamp.update(repr((package, source)).encode())
+    stamp.update(repr((package, source, guard)).encode())
     readings = []
     budget = 2_097_152
     # Common Android class names, ids and labels often repeat hundreds of times.
     # Never retain a cache entry across requests, users, devices or stale revisions.
     checked = {"": ""}
     actions = {"": None}
+    local_widget = False
     for row in rows:
-        read = _read_node(row, extent, snapshot.get("window", 0), package, checked, relaxed)
+        provider = row.get("package", package) if type(row) is dict else package
+        if provider != package and source == "access" and (agent or (manual and relaxed)):
+            _require(
+                isinstance(provider, str)
+                and len(provider) <= 255
+                and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)*", provider)
+            )
+            # Local editor receipts check the actual provider and overlap
+            # at the target. An unrelated Launcher widget is still validated.
+            if agent:
+                guard = guard or "widget"
+            else:
+                _require(not row.get("focused"))
+                local_widget = True
+            stamp.update(repr((len(readings), provider)).encode())
+        else:
+            _require(provider == package)
+        read = _read_node(row, extent, snapshot.get("window", 0), provider, checked, relaxed)
         if source == "visual":
             _require(not read.flags["editable"] and not read.flags["focused"], "visual_unverified")
         budget -= sum(map(len, read.values.values()))
@@ -529,6 +544,30 @@ def _project(
         and not snapshot.get("cached")
     ):
         keypad = _arithmetic_keys(readings, masks, extent, video)
+    if agent:
+        # A custom PIN pad often exposes no editable field and no isPassword.
+        # Detect digit keys even in shuffled trees or with separated labels.
+        digits = {digit for row in rows if (digit := keypad_digit(row)) is not None}
+        if relaxed and (
+            any(sensitive(title) for title in titles)
+            or any(
+                raw and not checked.get(raw, raw) and raw.strip()
+                for row in rows
+                for key in _FIELDS
+                if not (row.get("editable") and key in ("text", "value"))
+                if (raw := row.get(key))
+            )
+        ):
+            guard = guard or "guarded"
+        if len(digits) >= 6:
+            if (
+                source == "access"
+                and not guard
+                and not snapshot.get("ime")
+                and (package in CALCULATORS or package.endswith(".calculator"))
+            ):
+                keypad = _arithmetic_keys(readings, masks, extent, video)
+            _require(bool(keypad), "password")
     if relaxed:
         # Keep controls usable even when a label looks like a code. Withhold
         # split secrets without erasing a calculator's individual digit keys.
@@ -537,6 +576,8 @@ def _project(
         try:
             _check_fragments(readings, keypad)
         except SafetyError:
+            if agent:
+                guard = guard or "guarded"
             for index, row in enumerate(readings):
                 if index not in keypad and (row.caption.isdecimal() or len(row.caption) <= 2):
                     for key in row.values:
@@ -560,6 +601,10 @@ def _project(
         return folded in edits or any(len(s) >= 2 and s in folded for s in edits)
 
     focused = [r for r in readings if r.flags["editable"] and r.flags["focused"]]
+    if local_widget:
+        # Do not broaden calculator key translation or selection to controls
+        # supplied by a foreign package. Only the host editor can bind here.
+        _require(len(focused) == 1 and focused[0].flags["enabled"])
     controls, risks, search, exact = [], [], set(), set()
     editor = None
     seen = set()
@@ -641,6 +686,7 @@ def _project(
         nodes=tuple(controls),
         masks=masks,
         _editor=editor,
+        _guard=guard,
         _risks=tuple(risks),
         _search=frozenset(search),
         _exact=frozenset(exact),
@@ -657,11 +703,12 @@ def project(
     *,
     manual: bool = False,
     relaxed: bool = False,
+    agent: bool = False,
 ) -> Scene:
     if not _size(width, height):
         raise SafetyError("invalid_video_size")
     try:
-        return _project(snapshot, display, width, height, blocked, visual, manual, relaxed)
+        return _project(snapshot, display, width, height, blocked, visual, manual, relaxed, agent)
     except SafetyError as exc:
         return Scene(display, width, height, exc.code)
     except (ValueError, TypeError, OverflowError, UnicodeError):

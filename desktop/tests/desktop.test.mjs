@@ -23,14 +23,22 @@ const target = { device: 'demo-1', virtual: true }
 const point = { width: 360, height: 640, x: 8, y: 16 }
 const frame = { ...point, stream: 'cur', generation: 1 }
 
-test('theme defaults to graphite, retains explicit preferences and follows live OS changes only in system mode', async()=>{
-  const {appearance,darkTheme}=await controller('workspace')
-  assert.equal(appearance(null),'graphite')
-  assert.equal(appearance('unknown'),'graphite')
+test('theme defaults to obsidian, migrates legacy keys, retains 4-theme preferences and follows live OS changes in system mode', async()=>{
+  const {appearance,darkTheme,resolveTheme,THEMES}=await controller('workspace')
+  assert.deepEqual(THEMES.map(t=>t.id),['obsidian','clay','crystal','parchment'])
+  assert.equal(appearance(null),'obsidian')
+  assert.equal(appearance('unknown'),'obsidian')
+  assert.equal(appearance('graphite'),'obsidian')
+  assert.equal(appearance('light'),'crystal')
+  assert.equal(appearance('warm'),'clay')
+  assert.equal(appearance('alabaster'),'parchment')
   for (const systemDark of [true,false,true]){
+    assert.equal(resolveTheme(appearance('system'),systemDark),systemDark?'obsidian':'crystal')
     assert.equal(darkTheme(appearance('system'),systemDark),systemDark)
-    assert.equal(darkTheme(appearance('light'),systemDark),false)
-    assert.equal(darkTheme(appearance('graphite'),systemDark),true)
+    assert.equal(darkTheme(appearance('crystal'),systemDark),false)
+    assert.equal(darkTheme(appearance('parchment'),systemDark),false)
+    assert.equal(darkTheme(appearance('obsidian'),systemDark),true)
+    assert.equal(darkTheme(appearance('clay'),systemDark),true)
   }
 })
 
@@ -66,7 +74,7 @@ async function session(noMirror=false) {
   const calls = []
   const state = {
     pending: [], agents: [], tasks: [], handoffs: ['demo-1'], panes: [{...target, pane: 'this-pane'}],
-    surfaces: [{...target, online: true, epoch: 1, human: true, video: frame, capabilities: {touch:true}}]
+    surfaces: [{...target, online: true, epoch: 1, takeover_seq: 1, human: true, video: frame, capabilities: {touch:true}}]
   }
   if(noMirror){
     state.panes=[]
@@ -712,7 +720,7 @@ test('idle direct input and automatic handoff discard the triggering press',asyn
   assert.deepEqual(calls.map(c=>c.op),['input','intercept'])
   assert.deepEqual(calls[1],{op:'intercept',...target,stream:'cur',generation:frame.generation,epoch:1})
   Object.assign(live,{human:true,epoch:2})
-  confirm({human:true,epoch:2,busy:true})
+  confirm({human:true,epoch:2,busy:true,takeover_seq:2})
   await flush()
   assert.deepEqual(calls.map(c=>c.op),['input','intercept'])
   assert.equal(ui.takeOnPress(),false)
@@ -758,8 +766,8 @@ test('a peer window commits the takeover epoch before the next press and discard
   Object.assign(live,{human:false,busy:true})
   await poll()
   const peer=(epoch,human)=>win.dispatchEvent(new CustomEvent('naiwa-peer',{detail:{
-    device:target.device,authority:{human,epoch,busy:true}}}))
-  Object.assign(live,{human:true,epoch:3})
+    device:target.device,authority:{human,epoch,busy:true,takeover_seq:epoch}}}))
+  Object.assign(live,{human:true,epoch:3,takeover_seq:3})
   peer(3,true)
   assert.equal(ui.context().epoch,3)
   peer(2,false)
@@ -768,6 +776,53 @@ test('a peer window commits the takeover epoch before the next press and discard
   ui.input({action:'tap',arguments:{...point,ms:35}})
   await flush()
   assert.deepEqual(calls.map(c=>[c.op,c.epoch]),[['input',3]])
+})
+
+for(const peer of [false,true])test('an earlier resume cannot outlive '+(peer?'a peer':'a local')+' F8',async()=>{
+  const ctx=await session()
+  const {ui,state,calls,win}=ctx
+  const observed=ui.get().snapshot
+  let complete
+  const held={human:true,busy:true,epoch:3,takeover_seq:2}
+  ctx.override=req=>{
+    if(req.op==='resume')return new Promise(resolve=>{complete=resolve})
+    return held
+  }
+  const pending=ui.resume(target.device,observed)
+  assert.deepEqual(calls,[{op:'resume',device:target.device,takeover_seq:1}])
+  Object.assign(state.surfaces[0],held)
+  if(peer)win.dispatchEvent(new CustomEvent('naiwa-peer',{detail:{device:target.device,authority:held}}))
+  else await ui.emergencyStop()
+  complete({human:false,busy:true,epoch:2,takeover_seq:1})
+  await pending
+  await flush()
+  assert.equal(ui.get().surface.human,true)
+  assert.equal(ui.get().surface.takeover_seq,2)
+  assert.doesNotMatch(ui.get().notice,/已交还|已结束/)
+  ctx.override=()=>({error:'stale_takeover'})
+  await ui.resume(target.device,observed)
+  assert.equal(calls.at(-1).takeover_seq,1)
+  assert.match(ui.get().notice,/已再次接管/)
+  assert.equal(calls.filter(c=>c.op==='resume').length,2)
+  await ui.resume(target.device,ui.get().snapshot)
+  assert.equal(calls.at(-1).takeover_seq,2)
+})
+
+test('a detached handoff can only resume with the sequence on its own row',async()=>{
+  const ctx=await session()
+  const {ui,state,calls,poll}=ctx
+  state.surfaces=[]
+  state.panes=[]
+  state.handoff_controls=[{device:'other',takeover_seq:7}]
+  await poll()
+  await ui.resume(target.device,ui.get().snapshot)
+  assert.equal(calls.length,0)
+  state.handoff_controls.push({device:target.device,takeover_seq:9})
+  await flush()
+  await poll()
+  ctx.override=()=>({human:false,busy:false,epoch:17,takeover_seq:9})
+  await ui.resume(target.device,ui.get().snapshot)
+  assert.deepEqual(calls,[{op:'resume',device:target.device,takeover_seq:9}])
 })
 
 test('when a busy screen turns idle the intercepted gesture cannot turn into a click',async()=>{
@@ -797,7 +852,7 @@ test('F8 immediately takes over the current device even when a decision response
   ctx.override=req=>{
     if(req.op==='decide')return new Promise(resolve=>{answer=resolve})
     state.pending=[]
-    return Object.assign(live,{human:true,busy:true,epoch:2})
+    return Object.assign(live,{human:true,busy:true,epoch:2,takeover_seq:2})
   }
   const decision=ui.decide(q,false)
   const stop=ui.emergencyStop()
@@ -825,7 +880,7 @@ test('a child review can be located or denied from main, never approved or auto-
   await ui.revealRequest()
   await flush()
   assert.deepEqual(calls,[{op:'show_review',device:child.device,id:q.id}])
-  ctx.override=()=>({human:true,busy:true,epoch:2})
+  ctx.override=()=>({human:true,busy:true,epoch:2,takeover_seq:2})
   await ui.transfer(q.device,true)
   assert.equal(ui.get().target.virtual,false)
   assert.equal(ui.get().pane.pane,'this-pane')
@@ -1083,4 +1138,215 @@ test('no guessed device or screen for a second phone or changed stream',async()=
   assert.deepEqual(calls,[])
   await ui.watchAgent(ui.agentScreens(ui.get())[0])
   assert.deepEqual(calls,[{op:'open',options:{...target,profile:'detail',route:'usb',codec:'h265',fps:90}}])
+})
+
+test('P0-02: background device B pending approval never interrupts active device A touch, wheel, or IME',async()=>{
+  const ctx=await session()
+  const {ui,state,calls,poll}=ctx
+  const devA={device:'phone-A',virtual:false}
+  const devB={device:'phone-B',virtual:false}
+  const frameA={...point,stream:'stream-A',generation:1}
+  state.panes=[{...devA,pane:'pane-A'}]
+  state.handoffs=[]
+  state.surfaces=[
+    {...devA,route:'usb',profile:'balanced',codec:'h264',fps:60,display:0,online:true,epoch:1,takeover_seq:0,human:false,busy:false,owners:1,video:frameA,capabilities:{touch:true}},
+    {...devB,route:'usb',profile:'balanced',codec:'h264',fps:60,display:0,online:true,epoch:1,takeover_seq:0,human:false,busy:true,owners:1,video:{...point,stream:'stream-B',generation:1}},
+  ]
+  state.agents=[{...devB,task:'task-B',client:'codex',phase:'approval_pending',action:'send',steps:2}]
+  ui.select(devA)
+  await poll()
+  ui.paint(frameA)
+  assert.equal(ui.get().target.device,'phone-A')
+  assert.equal(ui.get().presented,true)
+
+  // Start an active touch drag AND queued typing behind UP on Device A.
+  const editor=Object.assign(new EventTarget(),{isConnected:true,readOnly:false})
+  document.activeElement=editor
+  document.hasFocus=()=>true
+  let releaseUp
+  ctx.override=req=>req.arguments?.phase==='up'?new Promise(resolve=>{releaseUp=resolve}):{dispatched:true}
+  assert.equal(ui.beginContact(point),true)
+  ui.moveContact({...point,x:24},true)
+  ui.sendText('你好',editor)
+  await flush()
+
+  // Device B raises a pending approval while B has no local pane.
+  const reqB={...devB,id:'req-B',task:'task-B',current:true,display:0,operation:'send',package:'com.chat',reason:'send',expires_in:30}
+  state.pending=[reqB]
+  await poll()
+
+  // Device A MUST remain active, focused, presented, and uninterrupted.
+  assert.equal(ui.get().target.device,'phone-A')
+  assert.equal(ui.get().reviewing,undefined)
+  assert.equal(ui.get().presented,true)
+  assert.equal(ui.context()?.device,'phone-A')
+  assert.equal(ui.emergencyDevice(ui.get()),'phone-A')
+  assert.deepEqual(ui.backgroundPending(ui.get()).map(p=>p.id),['req-B'])
+
+  // Pending UP + Chinese text commit cleanly to Device A (never cancelled!).
+  releaseUp({dispatched:true})
+  await flush()
+  // Fresh touch, wheel swipe, and Chinese text on A all succeed while B stays pending.
+  ctx.override=()=>({dispatched:true})
+  assert.equal(ui.beginContact({...point,x:40}),true)
+  ui.moveContact({...point,x:42},true)
+  await flush()
+  ui.sendText('世界')
+  ui.input({action:'swipe',arguments:{...point,x2:8,y2:120,ms:115}})
+  await flush()
+
+  assert.ok(calls.every(c=>c.device==='phone-A'))
+  assert.ok(calls.some(c=>c.action==='text'&&c.arguments.text==='你好'))
+  assert.ok(calls.some(c=>c.action==='text'&&c.arguments.text==='世界'))
+  assert.ok(calls.some(c=>c.action==='swipe'))
+  assert.ok(!calls.some(c=>c.arguments?.phase==='cancel'))
+
+  // Even when B also has an open pane in main, B's pending approval must NOT hijack view from A.
+  state.panes.push({...devB,pane:'pane-B'})
+  await poll()
+  assert.equal(ui.get().target.device,'phone-A')
+  assert.equal(ui.get().reviewing,undefined)
+  assert.equal(ui.context()?.device,'phone-A')
+
+  // Explicit user switch opens B's review and aligns F8 to B; deferring returns cleanly to A.
+  ui.openReview(reqB)
+  assert.equal(ui.get().target.device,'phone-B')
+  assert.equal(ui.get().reviewing?.id,'req-B')
+  assert.equal(ui.emergencyDevice(ui.get()),'phone-B')
+  assert.equal(ui.canDeferReview(ui.get(),reqB),true)
+  ui.deferReview()
+  assert.equal(ui.get().target.device,'phone-A')
+  assert.equal(ui.get().reviewing,undefined)
+  assert.equal(ui.emergencyDevice(ui.get()),'phone-A')
+})
+
+test('P0-02: simultaneous approvals prioritize viewed device A, direct F8 cancels A first without letting B hijack A',async()=>{
+  const ctx=await session()
+  const {ui,state,calls,poll}=ctx
+  const devA={device:'phone-A',virtual:false}
+  const devB={device:'phone-B',virtual:false}
+  const frameA={...point,stream:'stream-A',generation:1}
+  state.panes=[{...devA,pane:'pane-A'}]
+  state.handoffs=[]
+  state.surfaces=[
+    {...devA,route:'usb',profile:'balanced',codec:'h264',fps:60,display:0,online:true,epoch:1,takeover_seq:0,human:false,busy:true,owners:2,video:frameA,capabilities:{touch:true}},
+    {...devB,route:'usb',profile:'balanced',codec:'h264',fps:60,display:0,online:true,epoch:1,takeover_seq:0,human:false,busy:true,owners:1,video:{...point,stream:'stream-B',generation:1}},
+  ]
+  ui.select(devA)
+  await poll()
+  ui.paint(frameA)
+
+  // Put B FIRST in pending queue and A second; viewed device A must still review A (not B).
+  const reqB={...devB,id:'req-B',task:'task-B',current:true,display:0,operation:'send',package:'com.b',reason:'send',expires_in:30}
+  const reqA={...devA,id:'req-A',task:'task-A',current:true,display:0,operation:'tap',package:'com.a',reason:'payment',expires_in:30}
+  state.pending=[reqB,reqA]
+  await poll()
+  assert.equal(ui.get().reviewing?.id,'req-A')
+  assert.equal(ui.emergencyDevice(ui.get()),'phone-A')
+  assert.equal(ui.context(),undefined)
+  assert.equal(ui.beginContact(point),false)
+
+  // Direct F8 takeover cancels A's pending request on backend first and never replays stale coordinates.
+  ctx.override=req=>{
+    if(req.op==='takeover'){
+      assert.equal(req.device,'phone-A')
+      state.pending=[reqB]
+      Object.assign(state.surfaces[0],{human:true,epoch:2,takeover_seq:1})
+      state.handoffs=['phone-A']
+      return {human:true,busy:true,epoch:2,takeover_seq:1}
+    }
+    return {dispatched:true}
+  }
+  await ui.emergencyStop()
+  await flush()
+  assert.deepEqual(calls,[{op:'takeover',device:'phone-A'}])
+  assert.match(ui.get().notice,/已接管 phone-A/)
+  // After A's request is cleared, B MUST remain in background and NEVER hijack A!
+  assert.equal(ui.get().target.device,'phone-A')
+  assert.equal(ui.get().reviewing,undefined)
+  assert.deepEqual(ui.backgroundPending(ui.get()).map(p=>p.id),['req-B'])
+  assert.equal(ui.context()?.epoch,2)
+  // Fresh manual input on A works at epoch 2.
+  assert.equal(ui.beginContact(point),true)
+  ui.moveContact(point,true)
+  await flush()
+  assert.equal(calls.at(-1).device,'phone-A')
+  assert.equal(calls.at(-1).epoch,2)
+})
+
+test('P0-02: Compact Handset and child window keep F8 target and approval isolation consistent',async()=>{
+  // Compact Handset mode: viewing A while B is pending keeps A interactive and F8 bound to A.
+  {
+    const {win,jobs}=environment()
+    const ui=await controller('desk')
+    const calls=[]
+    const frameA={...point,stream:'sA',generation:1}
+    const state={
+      pending:[{device:'phone-B',virtual:false,id:'req-B',task:'tb',current:true,display:0,operation:'send',package:'com.b',reason:'send',expires_in:25}],
+      agents:[],tasks:[],handoffs:[],
+      panes:[{device:'phone-A',virtual:false,pane:'pA'}],
+      surfaces:[
+        {device:'phone-A',virtual:false,route:'usb',profile:'balanced',codec:'h264',fps:60,display:0,online:true,epoch:1,takeover_seq:0,human:false,busy:false,owners:1,video:frameA,capabilities:{touch:true}},
+        {device:'phone-B',virtual:false,route:'usb',profile:'balanced',codec:'h264',fps:60,display:0,online:true,epoch:1,takeover_seq:0,human:false,busy:true,owners:1,video:{...point,stream:'sB',generation:1}},
+      ],
+    }
+    win.__TAURI_INTERNALS__={async invoke(_,{request}){
+      if(request.op==='host')return {studio:false,demo:false,pinned:false}
+      if(request.op==='status')return structuredClone(state)
+      calls.push(request)
+      if(request.op==='takeover')return {human:true,busy:false,epoch:2,takeover_seq:1}
+      return {dispatched:true}
+    }}
+    await ui.start()
+    await flush()
+    ui.paint(frameA)
+    assert.equal(ui.get().host.studio,false)
+    assert.equal(ui.get().target.device,'phone-A')
+    assert.equal(ui.get().reviewing,undefined)
+    assert.equal(ui.beginContact(point),true)
+    ui.moveContact(point,true)
+    await flush()
+    assert.equal(ui.emergencyDevice(ui.get()),'phone-A')
+    await ui.emergencyStop()
+    assert.equal(calls.at(-1).op,'takeover')
+    assert.equal(calls.at(-1).device,'phone-A')
+    assert.match(ui.get().notice,/已接管 phone-A/)
+    assert.ok(jobs.length>=0)
+  }
+
+  // Child window: isolated to its own device B and F8 targets B with matching receipt.
+  {
+    const {win}=environment()
+    const ui=await controller('desk')
+    const calls=[]
+    const frameB={...point,stream:'sB',generation:1}
+    const reqB={device:'phone-B',virtual:true,id:'req-B',task:'tb',current:true,display:5,operation:'tap',package:'com.b',reason:'send',expires_in:25}
+    const state={
+      pending:[reqB],agents:[],tasks:[],handoffs:[],
+      panes:[{device:'phone-B',virtual:true,pane:'child-B'}],
+      surfaces:[{device:'phone-B',virtual:true,route:'usb',profile:'balanced',codec:'h264',fps:60,display:5,online:true,epoch:1,takeover_seq:0,human:false,busy:true,owners:2,video:frameB,capabilities:{touch:true}}],
+    }
+    win.__TAURI_INTERNALS__={async invoke(_,{request}){
+      if(request.op==='host')return {studio:false,demo:false,pinned:false,child:{device:'phone-B',virtual:true,pane:'child-B',package:'com.b'}}
+      if(request.op==='status')return structuredClone(state)
+      calls.push(request)
+      if(request.op==='takeover'){
+        state.pending=[]
+        Object.assign(state.surfaces[0],{human:true,epoch:2,takeover_seq:1})
+        return {human:true,busy:true,epoch:2,takeover_seq:1}
+      }
+      return {dispatched:true}
+    }}
+    await ui.start()
+    await flush()
+    ui.paint(frameB)
+    assert.equal(ui.get().reviewing?.id,'req-B')
+    assert.equal(ui.emergencyDevice(ui.get()),'phone-B')
+    await ui.emergencyStop()
+    await flush()
+    assert.deepEqual(calls,[{op:'takeover',device:'phone-B'}])
+    assert.match(ui.get().notice,/已接管 phone-B/)
+    assert.equal(ui.get().reviewing,undefined)
+    assert.equal(ui.context()?.device,'phone-B')
+  }
 })

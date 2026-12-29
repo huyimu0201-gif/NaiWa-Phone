@@ -98,35 +98,62 @@ fn build_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     builder.build()
 }
 
+#[derive(Clone)]
+struct Visibility(Arc<AtomicBool>);
+
+impl Visibility {
+    fn set(&self, frame: &WebviewWindow, shown: bool) {
+        if self.0.swap(shown, Ordering::AcqRel) == shown {
+            return;
+        }
+        let notify =
+            format!("window.dispatchEvent(new CustomEvent('naiwa-visibility',{{detail:{shown}}}))");
+        if shown {
+            platform::memory_target(frame, true);
+            let _ = frame.eval(notify);
+        } else {
+            // Let the renderer release video surfaces before suspending. A
+            // rapid restore must cancel the pending suspend, including from tray.
+            let target = frame.clone();
+            let visible = self.clone();
+            if frame
+                .eval_with_callback(notify, move |_| {
+                    if !visible.0.load(Ordering::Acquire) {
+                        platform::memory_target(&target, false);
+                    }
+                })
+                .is_err()
+            {
+                platform::memory_target(frame, false);
+            }
+        }
+    }
+}
+
 fn observe(window: &WebviewWindow) {
     let frame = window.clone();
-    let visible = Arc::new(AtomicBool::new(true));
+    let visible = Visibility(Arc::new(AtomicBool::new(true)));
+    if frame.label() == "main" {
+        frame.manage(visible.clone());
+    }
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            host::close(&frame);
+            if frame.label() == "main" {
+                // Hiding a Windows HWND does not necessarily emit Resized.
+                if frame.hide().is_ok() {
+                    visible.set(&frame, false);
+                }
+            } else {
+                host::child_closed(&frame, false);
+            }
         }
         WindowEvent::Destroyed if frame.label() != "main" => host::child_closed(&frame, true),
         WindowEvent::Resized(size) => {
-            let shown = size.width > 0 && size.height > 0 && !frame.is_minimized().unwrap_or(true);
-            if visible.swap(shown, Ordering::AcqRel) != shown {
-                let notify = format!(
-                    "window.dispatchEvent(new CustomEvent('naiwa-visibility',{{detail:{shown}}}))"
-                );
-                if shown {
-                    platform::memory_target(&frame, true);
-                    let _ = frame.eval(notify);
-                } else {
-                    // Wait for the renderer to close the stream and release the
-                    // video surfaces. A rapid restore cancels a delayed suspend.
-                    let target = frame.clone();
-                    let visible = visible.clone();
-                    let _ = frame.eval_with_callback(notify, move |_| {
-                        if !visible.load(Ordering::Acquire) {
-                            platform::memory_target(&target, false);
-                        }
-                    });
-                }
+            if frame.is_visible().unwrap_or(false) {
+                let shown =
+                    size.width > 0 && size.height > 0 && !frame.is_minimized().unwrap_or(true);
+                visible.set(&frame, shown);
             }
         }
         WindowEvent::DragDrop(event) if frame.label() == "main" => {
@@ -158,10 +185,37 @@ fn setup_window(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         WindowAction::DockRight,
         None,
         None,
+        None,
     )?;
     observe(&window);
     tray::install(app)?;
+    #[cfg(windows)]
+    if let Some(instance) = app.try_state::<tray::Instance>() {
+        instance.attach(&window)?;
+    }
     window.show()?;
+    // No WebView polling in the tray. A new review can wake the existing
+    // window, but cannot answer the prompt or change the active authority.
+    host.daemon.watch_reviews(move || {
+        if !window.state::<Visibility>().0.load(Ordering::Acquire) {
+            let target = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                // An automatic restore focuses main and would cancel a drag or
+                // IME composition in a child. Explicit tray opens stay unchanged.
+                if !target.state::<Visibility>().0.load(Ordering::Acquire)
+                    && target.state::<Arc<Host>>().trusted(&target).is_ok()
+                    && tray::review_can_restore(
+                        target
+                            .webview_windows()
+                            .into_iter()
+                            .map(|(label, window)| (label, window.is_focused().ok())),
+                    )
+                {
+                    let _ = tray::restore(&target);
+                }
+            });
+        }
+    })?;
     Ok(())
 }
 
@@ -211,9 +265,15 @@ fn run() -> HostResult<()> {
         exe.parent().ok_or("invalid_launcher_path")?,
         std::env::args_os().skip(1),
     )?;
-    let profile = if settings.isolated_demo
-        || std::env::var_os("NAIWA_TEMPORARY_WEBVIEW").as_deref() == Some(std::ffi::OsStr::new("1"))
-    {
+    let isolated = settings.isolated_demo
+        || std::env::var_os("NAIWA_TEMPORARY_WEBVIEW").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+    #[cfg(windows)]
+    let Some(instance) = tray::Instance::claim(settings.demo, isolated)?
+    else {
+        return Ok(());
+    };
+    let profile = if isolated {
         Some(
             tempfile::Builder::new()
                 .prefix("naiwa-webview-")
@@ -226,6 +286,8 @@ fn run() -> HostResult<()> {
     // Discovery and display attachment still require separate foreground actions.
     let host = Arc::new(Host::new(Daemon::start(settings)?));
     let app = make_app(host.clone())?;
+    #[cfg(windows)]
+    app.manage(instance);
     #[cfg(windows)]
     let process = platform::BrowserProcess::default();
     if let Some(profile) = &profile {

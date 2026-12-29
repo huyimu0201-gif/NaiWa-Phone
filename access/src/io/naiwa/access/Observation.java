@@ -32,7 +32,6 @@ final class Observation {
     private final Main events;
     private final UiAutomation ui;
     private Grant grant;
-    private OwnerGrant owner;
     private static final int MAX_NODES = 1500;
 
     Observation(Main events, UiAutomation ui) {
@@ -71,6 +70,7 @@ final class Observation {
         final Rect bounds = new Rect();
         final int inputType;
         Rect resizedSearch;
+        boolean ownerInsert;
 
         Focus(int display, AccessibilityNodeInfo source) {
             this.display = display;
@@ -89,6 +89,7 @@ final class Observation {
             MessageDigest hash = MessageDigest.getInstance("SHA-256");
             String identity = new JSONArray().put(salt).put(display).put(window)
                     .put(node.hashCode()).put(box(bounds)).put(app).put(resource)
+                    .put(string(node.getClassName())).put(inputType)
                     .put(start).put(end).put(value).toString();
             return hash.digest(identity.getBytes(StandardCharsets.UTF_8));
         }
@@ -113,7 +114,7 @@ final class Observation {
             // SearchView adds/removes its clear button on the first/last character.
             // This is a read-back of the refreshed original node, never a focus grant.
             if (!bounds.equals(area)) {
-                if (!resource.endsWith("/search_src_text") || area.isEmpty()
+                if ((!ownerInsert && !resource.endsWith("/search_src_text")) || area.isEmpty()
                         || bounds.left != area.left || bounds.top != area.top
                         || bounds.bottom != area.bottom
                         || Math.abs(bounds.width() - area.width()) > 2L * area.height()
@@ -139,7 +140,7 @@ final class Observation {
     }
 
     // A pending edit retains neither an Android node nor its text.
-    private static final class Grant {
+    private final class Grant {
         final String ticket = UUID.randomUUID().toString();
         final String salt = UUID.randomUUID().toString();
         final long until = SystemClock.elapsedRealtime() + 3000;
@@ -147,16 +148,20 @@ final class Observation {
         final int display;
         final long revision;
         final boolean focusOnly;
+        final String session;
+        boolean imeOnly;
 
         Grant(Focus focus, long revision, boolean focusOnly) throws Exception {
             this.focusOnly = focusOnly;
             display = focus.display;
+            session = events.focusSession(focus.window) + ":" + focus.node.hashCode();
             proof = focus.proof(salt);
             this.revision = revision;
         }
 
         void check(Focus focus, long version) throws Exception {
             if (focus == null || (!focusOnly && revision != version) || SystemClock.elapsedRealtime() >= until
+                    || !session.equals(events.focusSession(focus.window) + ":" + focus.node.hashCode())
                     || !MessageDigest.isEqual(proof, focus.proof(salt))) {
                 throw new SecurityException();
             }
@@ -172,7 +177,13 @@ final class Observation {
         int windowId = -1;
         boolean semantic;
         boolean activeRoot;
-        boolean focusedWindow;
+        boolean systemWindow;
+        JSONObject inputGuard;
+        final JSONArray imeWindows = new JSONArray();
+        Integer inputFocus;
+        boolean ambiguousFocus;
+        boolean inputObscured;
+        int touchX = -1, touchY = -1;
         final LinkedHashSet<String> markers = new LinkedHashSet<>();
         final Rect screen;
         String app = "";
@@ -210,6 +221,18 @@ final class Observation {
                 complete = false;
                 return;
             }
+            Rect area = new Rect();
+            node.getBoundsInScreen(area);
+            // UiAutomation can return cached descendants. Refresh the actual hit
+            // path and focus independently of events, including in WebViews.
+            if (inputGuard != null && (node.isFocused()
+                    || (touchX >= 0 && area.contains(touchX, touchY)))) {
+                if (!node.refresh()) throw new SecurityException();
+                node.getBoundsInScreen(area);
+                if (node.isEditable() && node.getInputType() == InputType.TYPE_NULL) {
+                    throw new SecurityException();
+                }
+            }
             if (node.getWindowId() != windowId) {
                 complete = false;
                 return;
@@ -218,16 +241,14 @@ final class Observation {
                 sensitive = true;
                 return;
             }
-            Rect area = new Rect();
-            node.getBoundsInScreen(area);
+            if (node.isFocused()) {
+                ambiguousFocus |= inputFocus != null;
+                inputFocus = node.hashCode();
+            }
             if (node.isVisibleToUser() && area.intersect(screen)) {
-                // An embedded launcher widget can have a different provider.
-                // Keep its pixels masked; it cannot invalidate the owning app.
+                // Traverse embedded widgets too. A descendant may be a password
+                // field. Retain the provider so the gateway requires local approval.
                 String owner = string(node.getPackageName());
-                if (!owner.isEmpty() && !app.equals(owner)) {
-                    masks.put(box(area));
-                    return;
-                }
                 boolean edit = node.isEditable();
                 String value = node.isShowingHintText() ? "" : string(node.getText());
                 String hint = string(node.getHintText());
@@ -254,6 +275,7 @@ final class Observation {
                     focus = new Focus(display, node);
                 }
                 nodes.put(new JSONObject()
+                        .put("package", owner.isEmpty() ? app : owner)
                         .put("text", value).put("desc", desc).put("hint", hint).put("id", id)
                         .put("class", string(node.getClassName())).put("window", node.getWindowId())
                         .put("checked", node.isChecked()).put("long_clickable", node.isLongClickable())
@@ -283,6 +305,40 @@ final class Observation {
             }
         }
 
+        private void verifyFocus(AccessibilityNodeInfo root) throws Exception {
+            if (!activeRoot || !complete || sensitive || !semantic || ambiguousFocus || inputObscured) {
+                throw new SecurityException();
+            }
+            AccessibilityNodeInfo current = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (current == null) {
+                // A plain button can be tapped with only the app window in focus.
+                // Never assume a missing input connection is safe for an edit key.
+                if (inputFocus != null || imeWindows.length() != 0
+                        || inputGuard.getBoolean("needs_focus")) throw new SecurityException();
+                return;
+            }
+            try {
+                if (!current.refresh() || !current.isVisibleToUser() || !current.isEnabled()
+                        || !current.isFocused() || current.getWindowId() != windowId
+                        || inputFocus == null || current.hashCode() != inputFocus
+                        || privateField(current) || current.isEditable() != (focus != null)) {
+                    throw new SecurityException();
+                }
+                if (focus != null) {
+                    Rect area = new Rect();
+                    current.getBoundsInScreen(area);
+                    if (!current.equals(focus.node) || current.getInputType() == InputType.TYPE_NULL
+                            || current.getInputType() != focus.inputType || !focus.bounds.equals(area)
+                            || !focus.app.equals(string(current.getPackageName()))
+                            || !focus.resource.equals(string(current.getViewIdResourceName()))) {
+                        throw new SecurityException();
+                    }
+                }
+            } finally {
+                if (current != root) current.recycle();
+            }
+        }
+
         void collect(List<AccessibilityWindowInfo> windows) throws Exception {
             if (windows == null || windows.size() > 64) {
                 complete = false;
@@ -296,13 +352,18 @@ final class Observation {
             AccessibilityWindowInfo selected = null;
             boolean onlyBars = display > 0;
             // An OEM may keep inactive application windows in the same list.
-            // Prefer a uniquely focused application on THIS display.
+            // A focused, active system dialog is a reviewable target. Never
+            // fall through to an application behind it.
             int focusedId = -1;
+            int focusedLayer = -1;
+            Rect focusedBounds = new Rect();
             for (AccessibilityWindowInfo candidate : windows) {
-                if (candidate.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
-                        && candidate.isFocused()) {
+                if (candidate.isFocused() && (candidate.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                        || (candidate.getType() == AccessibilityWindowInfo.TYPE_SYSTEM && candidate.isActive()))) {
                     if (focusedId >= 0) { complete = false; return; }
                     focusedId = candidate.getId();
+                    focusedLayer = candidate.getLayer();
+                    candidate.getBoundsInScreen(focusedBounds);
                 }
             }
             for (AccessibilityWindowInfo window : windows) {
@@ -316,7 +377,16 @@ final class Observation {
                     onlyBars = false;
                     continue;
                 }
-                if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                // Only the Agent guard uses this bit. A full-screen overlay
+                // has no ordinary mask, and a second app can sit above the
+                // focused app without taking input focus (e.g. a floating pane).
+                if (window.getId() != focusedId && Rect.intersects(area, focusedBounds)) {
+                    boolean appWindow = window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION;
+                    inputObscured |= window.isFocused() || window.isActive()
+                            || (appWindow ? window.getLayer() >= focusedLayer : area.equals(screen));
+                }
+                if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                        || (focusedId >= 0 && window.getId() == focusedId)) {
                     onlyBars = false;
                     if (focusedId >= 0 && window.getId() != focusedId) continue;
                     String title = string(window.getTitle());
@@ -328,6 +398,7 @@ final class Observation {
                     selected = window;
                 } else {
                     boolean ime = window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+                    if (ime) imeWindows.put(window.getId());
                     boolean chrome = window.getType() == AccessibilityWindowInfo.TYPE_SYSTEM
                             && !window.isFocused() && !window.isActive()
                             && ((area.width() < screen.width() / 6 && area.height() == screen.height()
@@ -352,14 +423,23 @@ final class Observation {
                 complete = empty;
                 return;
             }
+            systemWindow = selected.getType() == AccessibilityWindowInfo.TYPE_SYSTEM;
             windowId = selected.getId();
-            focusedWindow = selected.isFocused();
             AccessibilityNodeInfo root = selected.getRoot();
             if (root == null) {
                 complete = false;
                 return;
             }
             try {
+                if (inputGuard != null) {
+                    if (inputObscured || !root.refresh()) throw new SecurityException();
+                    if (inputGuard.has("x")) {
+                        touchX = (int) (inputGuard.getLong("x") * screen.width() / inputGuard.getInt("width"));
+                        touchY = (int) (inputGuard.getLong("y") * screen.height() / inputGuard.getInt("height"));
+                        if (!screen.contains(touchX, touchY)
+                                || !focusedBounds.contains(touchX, touchY)) throw new SecurityException();
+                    }
+                }
                 activeRoot = selected.isFocused() && selected.isActive() && root.isVisibleToUser();
                 app = string(root.getPackageName());
                 if (app.isEmpty() || root.getWindowId() != selected.getId()) complete = false;
@@ -372,6 +452,7 @@ final class Observation {
                         if (editor != root) editor.recycle();
                     }
                 } else visit(root, 0);
+                if (inputGuard != null) verifyFocus(root);
             } finally {
                 root.recycle();
             }
@@ -417,8 +498,13 @@ final class Observation {
     }
 
     private Tree capture(int display, boolean focusOnly) throws Exception {
+        return capture(display, focusOnly, null);
+    }
+
+    private Tree capture(int display, boolean focusOnly, JSONObject inputGuard) throws Exception {
         Tree tree = new Tree(display, events.version());
         tree.focusOnly = focusOnly;
+        tree.inputGuard = inputGuard;
         try {
             collect(tree);
             // A focus-only grant is re-bound to the same node, value and
@@ -438,43 +524,6 @@ final class Observation {
                 && tree.focus == null && tree.titles.length() <= 1 && tree.activeRoot
                 && tree.nodes.length() > 0 && tree.markers.size() <= 256;
     }
-
-    // The desktop checked the full snapshot against its payment and sensitive-screen
-    // policy. Bind the next operation to exactly that evidence, even for a WebView
-    // with no visible nodes. A focused window need not have a visible root node.
-    private static final class OwnerGrant {
-        final String pkg;
-        final int window;
-        final long revision;
-        final long until = SystemClock.elapsedRealtime() + 1500;
-        final byte[] proof;
-
-        static boolean eligible(Tree tree) {
-            return !tree.focusOnly && tree.display == 0 && tree.focusedWindow
-                    && tree.windowId >= 0 && tree.complete && !tree.empty && !tree.sensitive
-                    && tree.focus == null && !tree.app.isEmpty();
-        }
-
-        private static byte[] digest(Tree tree) throws Exception {
-            String evidence = new JSONArray().put(box(tree.screen)).put(tree.titles)
-                    .put(tree.nodes).put(tree.masks).toString();
-            return MessageDigest.getInstance("SHA-256").digest(evidence.getBytes(StandardCharsets.UTF_8));
-        }
-
-        OwnerGrant(Tree tree) throws Exception {
-            pkg = tree.app;
-            window = tree.windowId;
-            revision = tree.revision;
-            proof = digest(tree);
-        }
-
-        boolean matches(Tree tree) throws Exception {
-            return eligible(tree) && revision == tree.revision && window == tree.windowId
-                    && pkg.equals(tree.app) && MessageDigest.isEqual(proof, digest(tree));
-        }
-    }
-
-    void forgetOwner() { owner = null; }
 
     // Same Binder API as Android's shell content client. Use the actual shell
     // identity and keep the text in memory, never in a process argument or URI.
@@ -531,40 +580,43 @@ final class Observation {
     }
 
     String ownerInsert(int display, JSONObject request) {
-        OwnerGrant token = owner;
-        owner = null;
+        // A direct owner insertion needs only the selected IME. A fallback
+        // also consumes the original, unspent editor proof on this attempt.
+        Grant token = grant;
+        grant = null;
         boolean submitting = false;
         try {
-            if (display != 0 || token == null || grant != null
-                    || token.revision != request.getLong("revision")
-                    || !token.pkg.equals(request.getString("package"))
-                    || events.version() != token.revision
-                    || SystemClock.elapsedRealtime() >= token.until) return "denied";
+            if (display != 0) return "denied";
             int uid = request.getInt("uid");
             String text = request.getString("text");
             if (uid % 100000 < 10000 || uid % 100000 > 19999
-                    || !OwnerIme.valid(token.pkg, text)) return "denied";
+                    || !OwnerIme.valid(text)) return "denied";
+            boolean fallback = request.has("fallback");
+            if (fallback != (token != null && token.imeOnly)) return "changed";
+            if (fallback && (!token.focusOnly || token.display != display
+                    || !token.ticket.equals(request.getString("fallback")))) return "changed";
             try (OwnerChannel channel = new OwnerChannel()) {
                 if (!channel.open(uid)) return "unavailable";
                 long session = channel.call("session", null).getLong("session");
                 if (session == 0) return "unavailable";
-                // The IME has pinned its input generation. Re-read before sending any text.
-                try (Tree current = capture(0)) {
-                    if (!token.matches(current)) return "denied";
+                if (fallback) {
+                    // Capture *inside* the IME session. DesktopKeyboard checks
+                    // that same session again on its UI thread at commitText.
+                    try (Tree fresh = capture(display, true)) {
+                        if (!fresh.complete || fresh.sensitive) return "changed";
+                        token.check(fresh.focus, fresh.revision);
+                    } catch (Exception changed) {
+                        return "changed";
+                    }
                 }
-                if (events.version() != token.revision
-                        || SystemClock.elapsedRealtime() >= token.until) return "denied";
                 Bundle data = new Bundle();
                 data.putLong("session", session);
-                data.putString("package", token.pkg);
                 data.putString("text", text);
-                submitting = !text.isEmpty();
+                submitting = true;
                 int reply = channel.call("insert", data).getInt("status", OwnerIme.UNKNOWN);
-                if (reply == OwnerIme.READY && text.isEmpty() && events.version() == token.revision
-                        && SystemClock.elapsedRealtime() < token.until) return "ready";
-                if (reply == OwnerIme.SENT && submitting) return "sent";
+                if (reply == OwnerIme.SENT) return "sent";
                 if (reply == OwnerIme.UNAVAILABLE) return "unavailable";
-                if (reply == OwnerIme.DENIED || !submitting) return "denied";
+                if (reply == OwnerIme.DENIED) return "denied";
                 return "unknown";
             }
         } catch (Exception failed) {
@@ -573,13 +625,17 @@ final class Observation {
     }
 
     void read(int display, boolean focusOnly, JSONObject response) throws Exception {
+        read(display, focusOnly, response, null);
+    }
+
+    void read(int display, boolean focusOnly, JSONObject response, JSONObject inputGuard) throws Exception {
         grant = null;
-        try (Tree tree = ObservationSample.observe(() -> capture(display, focusOnly))) {
+        try (Tree tree = ObservationSample.observe(() -> capture(display, focusOnly, inputGuard))) {
             boolean safe = tree.complete && !tree.sensitive;
             boolean visual = eligible(tree);
             JSONObject snapshot = new JSONObject()
                     .put("display", display).put("package", safe ? tree.app : "")
-                    .put("complete", tree.complete).put("sensitive", tree.sensitive)
+                    .put("complete", tree.complete).put("sensitive", tree.sensitive).put("guarded", tree.systemWindow)
                     .put("width", tree.screen.width()).put("height", tree.screen.height())
                     .put("nodes", safe && !visual ? tree.nodes : new JSONArray())
                     .put("masks", tree.empty ? new JSONArray() : tree.masks)
@@ -590,13 +646,28 @@ final class Observation {
                 snapshot.put("visual_verified", true).put("window", tree.windowId)
                         .put("visual_markers", new JSONArray(tree.markers));
             }
-            response.put("snapshot", snapshot);
-            if (safe && tree.focus != null) {
-                grant = new Grant(tree.focus, tree.revision, focusOnly);
-                response.put("editor", grant.ticket);
-            } else if (OwnerGrant.eligible(tree)) {
-                owner = new OwnerGrant(tree);
+            if (safe && !focusOnly && !tree.empty && !visual) {
+                snapshot.put("input_context", new JSONArray().put(tree.windowId)
+                        .put(tree.activeRoot && !tree.ambiguousFocus && !tree.inputObscured)
+                        .put(tree.inputFocus == null ? JSONObject.NULL : tree.inputFocus)
+                        .put(tree.imeWindows));
             }
+            if (safe && tree.focus != null) {
+                if (inputGuard == null) {
+                    grant = new Grant(tree.focus, tree.revision, focusOnly);
+                    response.put("editor", grant.ticket);
+                    snapshot.put("editor_session", grant.session);
+                } else {
+                    snapshot.put("editor_session", events.focusSession(tree.focus.window)
+                            + ":" + tree.focus.node.hashCode());
+                }
+            }
+            if (inputGuard != null) {
+                if (!safe || !tree.activeRoot || tree.empty || visual
+                        || tree.revision != events.version()) throw new SecurityException();
+                response.put("verified", true);
+            }
+            response.put("snapshot", snapshot);
         }
     }
 
@@ -633,19 +704,19 @@ final class Observation {
     void edit(int display, JSONObject request, JSONObject response) throws Exception {
         Grant token = grant;
         grant = null;
-        if (token == null || token.display != display
+        if (token == null || token.imeOnly || token.display != display
                 || !token.ticket.equals(request.getString("editor"))) throw new SecurityException();
         try (Tree fresh = capture(display, token.focusOnly)) {
             if (!fresh.complete || fresh.sensitive) throw new SecurityException();
             Focus prior = fresh.focus;
             token.check(prior, fresh.revision);
-            TextEdit edit = TextEdit.plan(prior.value, prior.start, prior.end,
-                    request.getString("text"), request.getString("mode"));
+            String text = request.getString("text");
+            String mode = request.getString("mode");
+            prior.ownerInsert = "insert".equals(mode)
+                    && request.optBoolean("owner", false) && OwnerIme.valid(text);
             AccessibilityNodeInfo current = prior.node;
             if (!current.refresh() || !current.isFocused() || !current.isEnabled()
-                    || !current.isEditable() || !current.isVisibleToUser() || privateField(current)
-                    || !current.getActionList().contains(
-                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)) {
+                    || !current.isEditable() || !current.isVisibleToUser() || privateField(current)) {
                 throw new SecurityException();
             }
             Focus check = new Focus(display, current);
@@ -654,6 +725,18 @@ final class Observation {
             } finally {
                 check.node.recycle();
             }
+            if (!current.getActionList().contains(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)) {
+                if (!prior.ownerInsert || !token.focusOnly || display != 0) throw new SecurityException();
+                // No performAction call has been made. Only this path can
+                // exchange the one-use editor grant for an IME-only grant.
+                token.imeOnly = true;
+                grant = token;
+                response.put("dispatched", false).put("status", "missing_set_text")
+                        .put("fallback", token.ticket);
+                return;
+            }
+            TextEdit edit = TextEdit.plan(prior.value, prior.start, prior.end, text, mode);
             TextEdit.Result result = edit.apply(prior);
             response.put("dispatched", result != TextEdit.Result.REJECTED);
             response.put("verified", result == TextEdit.Result.VERIFIED);

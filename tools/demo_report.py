@@ -51,7 +51,7 @@ def synthetic_report(directory: Path):
             raise RuntimeError("Review fixture did not deny the action")
         assert demo.opened[0].actions == ["tap", "text", "tap"]
         client.call("phone_handoff", {"session": session})
-        desk.command({"op": "resume", "device": "demo-1"})
+        desk.command({"op": "resume", **desk.status()["handoff_controls"][0]})
         client.call("phone_close")
         return load_report(task.path)
     finally:

@@ -18,7 +18,8 @@ LAYERS = """() => {
       && v.left < r.right && v.top < r.bottom;
   const bad = [...document.querySelectorAll('main *')].filter(e=>
       getComputedStyle(e).backdropFilter!=='none' &&
-      (!e.matches('.studio-tools,.system-keys,.pet-dock') || overlap(box(e), mirror)));
+      (!e.matches('.studio-tools,.system-keys,.pet-dock,.island-shell,.preview-foot-dock') ||
+       overlap(box(e), mirror)));
   const ring=document.querySelector('.guide-ring');
   if (ring){
     const target=document.querySelector('[data-guide="'+ring.dataset.point+'"]');
@@ -39,6 +40,11 @@ async def exercise(page, host, first_frame, dest):
 
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
+
+    async def choose_theme(name):
+        await page.get_by_test_id("theme-trigger").click()
+        await page.get_by_test_id("theme-popover").locator(f'[data-theme-choice="{name}"]').click()
+        await page.keyboard.press("Escape")
 
     async def layers():
         errors = await page.evaluate(LAYERS)
@@ -99,7 +105,7 @@ async def exercise(page, host, first_frame, dest):
     assert not await page.evaluate(
         "performance.getEntriesByType('resource').some(e=>e.name.includes('guide-'))"
     )
-    assert await page.evaluate("document.documentElement.dataset.theme==='graphite'")
+    assert await page.evaluate("document.documentElement.dataset.theme==='obsidian'")
     await page.mouse.move(45, 152)
     await page.wait_for_timeout(180)
     await state("idle")
@@ -124,10 +130,10 @@ async def exercise(page, host, first_frame, dest):
     await page.wait_for_timeout(1000)
     await capture("18-dark")
     assert await page.locator(".devices").evaluate("e=>e.scrollHeight<=e.clientHeight+1")
-    await button("切换至浅色").click()
-    await wait_js(page, "()=>document.documentElement.dataset.theme==='light'")
+    await choose_theme("crystal")
+    await wait_js(page, "()=>document.documentElement.dataset.theme==='crystal'")
     await capture("19-light")
-    await button("切换至曜石深色").click()
+    await choose_theme("obsidian")
     await button("多机协作").click()
     await page.locator(".lane").nth(3).wait_for()
     await page.wait_for_timeout(1200)
@@ -143,12 +149,12 @@ async def exercise(page, host, first_frame, dest):
     assert await page.locator(".lane .pet-figure").count() == 4
     await capture("20-team")
     await capture("02-graphite")
-    await button("切换至浅色").click()
-    await wait_js(page, "()=>document.documentElement.dataset.theme==='light'")
+    await choose_theme("crystal")
+    await wait_js(page, "()=>document.documentElement.dataset.theme==='crystal'")
     assert await page.locator(".lane .pet-figure").count() == 4
     await capture("01-light")
-    await button("切换至曜石深色").click()
-    await wait_js(page, "()=>document.documentElement.dataset.theme==='graphite'")
+    await choose_theme("obsidian")
+    await wait_js(page, "()=>document.documentElement.dataset.theme==='obsidian'")
     await page.keyboard.press("Alt+s")
     await state("agent")
     await capture("21-agent")
@@ -163,8 +169,7 @@ async def exercise(page, host, first_frame, dest):
     await page.mouse.move(206, 520)
     await page.mouse.up()
     await wait_js(page, "()=>getComputedStyle(document.querySelector('dialog')).opacity==='1'")
-    await button("复核并允许").click()
-    await button("确认允许一次").wait_for()
+    await button("复核并允许").hover()
     await capture("23-confirm")
     await page.keyboard.press("F8")
     await state("handoff")
@@ -178,7 +183,7 @@ async def exercise(page, host, first_frame, dest):
     await state("idle")
     await page.keyboard.press("Alt+s")
     await page.locator("main.studio:not(.moving)").wait_for()
-    await button("切换至浅色").click()
+    await choose_theme("crystal")
     await button("帮助与新手教程").click()
     await capture("03-welcome", "welcome")
     for i, name in enumerate(("mirror", "local", "cloud", "dev"), 25):
@@ -234,7 +239,7 @@ async def exercise(page, host, first_frame, dest):
     await page.set_viewport_size({"width": 1320, "height": 852})
     await button("偏好设置").click()
     await button("跟随系统").click()
-    for mode, theme in [("dark", "graphite"), ("light", "light"), ("dark", "graphite")]:
+    for mode, theme in [("dark", "obsidian"), ("light", "crystal"), ("dark", "obsidian")]:
         await page.emulate_media(color_scheme=mode)
         await wait_js(page, "t=>document.documentElement.dataset.theme===t", theme)
     await button("重新打开新手教程").click()

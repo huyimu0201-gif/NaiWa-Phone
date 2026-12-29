@@ -65,6 +65,7 @@ class ApprovalGate:
         self._push = push
         self._lock = threading.RLock()
         self._epoch = 0
+        self._takeover_seq = 0
         self._taken_over = False
         self._current: _Review | None = None
         self._retired: set[bytes] = set()
@@ -73,6 +74,11 @@ class ApprovalGate:
     def epoch(self) -> int:
         with self._lock:
             return self._epoch
+
+    @property
+    def takeover_seq(self) -> int:
+        with self._lock:
+            return self._takeover_seq
 
     @property
     def taken_over(self) -> bool:
@@ -127,10 +133,22 @@ class ApprovalGate:
         with self._lock:
             if epoch is not None:
                 self.check(epoch)
+            # Separate from lease epochs (disconnects, resumes) and desktop
+            # epochs (last Agent leaving). Even a repeated explicit F8 counts.
+            self._takeover_seq += 1
             self._invalidate(True)
 
-    def resume(self) -> None:
-        self._invalidate(False)
+    def check_resume(self, takeover_seq: int) -> None:
+        with self._lock:
+            if type(takeover_seq) is not int or takeover_seq != self._takeover_seq:
+                raise SafetyError("stale_takeover")
+            if not self._taken_over:
+                raise SafetyError("no_active_handoff")
+
+    def resume(self, takeover_seq: int) -> None:
+        with self._lock:
+            self.check_resume(takeover_seq)
+            self._invalidate(False)
 
     def disconnect(self) -> None:
         # Reconnection cannot restore the authority a human took away.

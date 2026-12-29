@@ -6,6 +6,7 @@ import android.app.UiAutomation;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.SparseArray;
 import android.view.accessibility.AccessibilityEvent;
 
 import org.json.JSONObject;
@@ -16,14 +17,29 @@ import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 /** Runs only on the user's authorized adb transport. No listener, shell or clipboard API. */
 public final class Main {
     private long revision = 1;
+    private final SparseArray<String> focusSessions = new SparseArray<>();
 
     private synchronized void changed(AccessibilityEvent event) {
+        if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            focusSessions.remove(event.getWindowId());
+        }
         revision++;
         notifyAll();
+    }
+
+    synchronized String focusSession(int window) {
+        String current = focusSessions.get(window);
+        if (current == null) {
+            if (focusSessions.size() >= 64) focusSessions.clear();
+            current = UUID.randomUUID().toString();
+            focusSessions.put(window, current);
+        }
+        return current;
     }
 
     synchronized long version() {
@@ -76,10 +92,12 @@ public final class Main {
             JSONObject result = new JSONObject().put("id", id).put("display", display);
             try {
                 String op = request.getString("op");
-                if (!"owner_insert".equals(op)) reader.forgetOwner();
                 switch (op) {
                     case "observe":
                         reader.read(display, request.optBoolean("focus_only", false), result);
+                        break;
+                    case "input_guard":
+                        reader.read(display, false, result, request);
                         break;
                     case "frame":
                         reader.frame(display, request, result);

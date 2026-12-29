@@ -8,11 +8,12 @@ import * as m from 'motion/react-m'
 import type {Edge} from './api'
 import {Action,Icon} from './art'
 import {Dock} from './Pets'
-import {agentName,compact,emergencyStop,get,input,keypress,navigate,preference,sheet,transfer,useDesk,windowOp} from './desk'
+import {agentName,backgroundPending,compact,emergencyStop,get,input,keypress,navigate,openReview,preference,resume,resumeKey,sheet,transfer,useDesk,windowOp} from './desk'
 import {Drawer} from './Drawer'
 import {Screen} from './Screen'
 import {Review} from './Review'
 import {handsetStart,spring,surfaceAtRest,transitionFor} from './motion'
+import {usePointerPrism} from './optics'
 import {cancelLocal,LocalConfirmation,useConfirmation,useStill} from './transition'
 
 const sides:Edge[]=['n','s','e','w','ne','sw','nw','se']
@@ -49,8 +50,10 @@ export function AgentBar({low=false,relocate}:{low?:boolean;relocate?:(low:boole
       <m.span key={String(s.human)} initial={still?false:{opacity:0}} animate={{opacity:1}} transition={transitionFor(still)}>
         {s.human?'你已接管':title}
         {s.human&&name&&<em>{name} 已暂停</em>}</m.span>}
-    <button className="bar-action" disabled={d.busy} onClick={e=>{if(e.isTrusted)void transfer(s.device,!s.human)}}
-      title={s.human?'允许 Agent 继续':'接管设备 · F8'} aria-label={s.human?'允许 Agent 继续':'接管设备'}>
+    <button key={resumeKey(s.device,d.snapshot)} className="bar-action" disabled={d.busy} onClick={e=>{
+      if(e.isTrusted)void (s.human?resume(s.device,d.snapshot):transfer(s.device,true))
+    }}
+      title={s.human?'允许 Agent 继续':'接管 '+s.device+' · F8'} aria-label={s.human?'允许 Agent 继续':'接管设备'}>
       {s.human?'继续':<>{!d.host.studio&&<kbd>F8</kbd>}接管</>}</button>
   </div>
 }
@@ -67,7 +70,7 @@ function Controls({policy,toggle}:{policy:boolean;toggle:()=>void}){
     <m.div className="capsule-controls" role="group" aria-label="悬浮控制" onPointerDown={move}
       initial={still?false:{opacity:0}} animate={{opacity:1}} transition={transitionFor(still)}>
       <button className="icon-btn capsule-device" aria-pressed={policy} aria-label="设备与支付保护" title={detail+' · 支付保护'}
-        onClick={toggle}><Icon name="shield" size={17}/><i className={'online-dot '+(d.presented?'on':'')}/></button>
+        onClick={toggle}><Icon name="shield" size={17}/><i className="prism-orb prism-orb--xs" data-orb-state={d.presented?(s?.busy&&!s?.human?'active':'ready'):'idle'} aria-hidden="true"/></button>
       {!d.host.child&&s?.capabilities?.power&&<Action name="power" size={17} hint={d.poweredOff?'亮屏 · Alt + Shift + O':'熄屏 · Alt + O'}
         className="power" disabled={!active} onClick={()=>input({action:'power',arguments:{on:d.poweredOff}})}/>}
       <Action name="home" hint="主屏 · Alt + H" disabled={!active} onClick={()=>keypress('home')}/>
@@ -79,13 +82,13 @@ function Controls({policy,toggle}:{policy:boolean;toggle:()=>void}){
       </>}
       <i className="rule"/>
       <Action name="minus" hint="最小化" onClick={()=>windowOp('minimize')}/>
-      <Action name="close" hint="关闭窗口" className="danger" onClick={()=>windowOp('close')}/>
+      <Action name="close" hint={d.host.child?'关闭窗口':'隐藏到系统托盘'} className="danger" onClick={()=>windowOp('close')}/>
     </m.div>
     {policy&&<m.div className="policy-summary" initial={still?false:{opacity:0}} animate={{opacity:1}} transition={transitionFor(still)}>
       <small>{d.host.demo?'离线演示':'真机'} · {detail}</small>
-      <div className="row"><Icon name="lock" size={16}/><b>支付黑屏保护</b>
-        <span>{d.snapshot.approval_mode==='strict'?'严格审批':'极速直通'}</span></div>
-      <p>进入支付页时，Agent 只能看到黑屏，无法操作。你仍可查看并直接操控手机。</p>
+      <div className="row"><Icon name="lock" size={16}/><b>密码与支付保护</b>
+        <span>{d.snapshot.approval_mode==='strict'?'严格审批':'默认审批'}</span></div>
+      <p>支付等敏感操作需你确认。密码和支付 PIN 仅限你本人输入。</p>
     </m.div>}
   </>
 }
@@ -100,6 +103,7 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
   const q=compact?d.reviewing:undefined
   const modal=prompt||q
   const still=useStill(),transition=transitionFor(still)
+  const capsulePrism=usePointerPrism<HTMLDivElement>()
   const [mount]=useState(()=>document.createElement('div'))
   const slot=useRef<HTMLDivElement>(null)
   const dialog=useRef<HTMLDialogElement>(null)
@@ -111,14 +115,18 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
   const last=useRef<string>()
   const active=compact&&!d.sheet&&!!s&&d.presented&&(s.busy||s.human)
   const connecting=compact&&!d.sheet&&!d.presented&&!!(d.live&&s?.online&&d.pane)
-  const notice=compact&&d.notice&&!(active&&/^已接管本设备/.test(d.notice))?d.notice:''
+  const bgPending=compact&&!d.host.child&&!modal&&!d.sheet?backgroundPending(d):[]
+  const notice=compact&&d.notice&&!(active&&/^已接管/.test(d.notice))?d.notice:''
   const controls=hot&&!d.sheet&&!d.reviewing&&!prompt
   const view=prompt?'confirm':q?'approval':controls&&policy?'protection':
-    active?s.human?'handoff':'agent':controls?'controls':notice?'notice':connecting?'connecting':connected?'connected':'idle'
+    active?s.human?'handoff':'agent':controls?'controls':bgPending.length?'bg-pending':notice?'notice':connecting?'connecting':connected?'connected':'idle'
   const shown=d.visible&&view!=='idle'
-  const statusOnly=!!(!controls&&!modal&&!active)
+  const statusOnly=!!(!controls&&!modal&&!active&&!bgPending.length)
   const lower=low&&active&&!controls&&!modal
-  const shape=[view,controls,lower,notice,modal?.id].join('/')
+  const showRim=view==='approval'||view==='handoff'||view==='agent'||view==='confirm'||bgPending.length>0
+  const showBeam=view==='approval'||view==='agent'
+  const rimTone=view==='approval'||bgPending.length>0?'warn':view==='handoff'?'handoff':'accent'
+  const shape=[view,controls,lower,notice,bgPending.length,modal?.id].join('/')
   useLayoutEffect(()=>{
     const home=slot.current!,top=dialog.current
     mount.className='capsule-mount'
@@ -161,16 +169,23 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
       <m.div className="capsule-origin" initial={false} animate={{opacity:shown?1:0,
         transform:shown?'translateY(0px) scale(1)':'translateY(-12px) scale(.94)'}} transition={transition}
         data-low={lower} aria-hidden={!shown}>
-        <m.div className={'capsule'+(controls?' shown':'')+(statusOnly?' passive':'')}
+        <m.div className={'capsule prism-surface'+(modal?' approval-card frost':'')+(controls?' shown':'')+(statusOnly?' passive':'')}
           layout={!still} layoutDependency={shape}
           style={{borderRadius:24}} transition={transition} data-testid="capsule" data-state={view}
+          {...capsulePrism}
           onFocus={e=>{if(controls&&e.target.matches(':focus-visible'))keep(true)}}
           onBlur={e=>{if(controls&&!e.currentTarget.contains(e.relatedTarget))keep(false)}}>
+          {showRim&&<i className="prism-rim" data-tone={rimTone} aria-hidden="true"/>}
+          {showBeam&&<i className="prism-border-beam" data-tone={rimTone} aria-hidden="true"/>}
           <m.div className="capsule-body" layout={still?false:'position'} layoutDependency={shape} transition={transition}>
             {prompt?<LocalConfirmation key={prompt.id} request={prompt}/>:
              q?<Review key={q.id} request={q} peeking={peeking} peek={peek}/>:<>
               {controls&&<Controls policy={policy} toggle={()=>showPolicy(v=>!v)}/>}
               {active&&<AgentBar low={lower} relocate={relocate}/>}
+              {bgPending.length>0&&<div className="bg-pending-bar row between" data-testid="capsule-bg-pending">
+                <span className="row"><Icon name="shield" size={14}/><span>{bgPending.length>1?bgPending.length+' 项其他设备待批':bgPending[0].device+' 待审批'}</span></span>
+                <button type="button" className="bar-action" disabled={d.busy} onClick={()=>openReview(bgPending[0])}>查看</button>
+              </div>}
               {notice?<div role="status" className="capsule-notice">{notice}</div>:
                 (view==='connecting'||view==='connected')&&<div role="status" className="connection-status row">
                   <Icon name={connecting?'link':'check'} size={16}/>{connecting?'正在连接':'已连接'}<b>{s?.device}</b>
@@ -269,9 +284,13 @@ export function Handset(){
     set(false)
   },[d.sheet,d.host.studio,!!d.reviewing,d.visible,d.page])
   const ratio=d.ratio||.5625
+  const agentActive=!!d.surface&&d.presented&&d.surface.busy&&!d.surface.human
   return <div className="handset-space" style={{'--ratio':ratio} as CSSProperties}>
-    <m.div animate={motion} className="handset" data-testid="handset" ref={body} onPointerMove={track} onPointerLeave={()=>keep(false)}>
-      <div className="rim" onPointerDown={move} onWheel={e=>windowOp(e.deltaY>0?'zoom_out':'zoom_in')}/>
+    <m.div animate={motion} className="handset" data-testid="handset" data-agent-active={agentActive?'true':undefined} ref={body} onPointerMove={track} onPointerLeave={()=>keep(false)}>
+      <div className="rim" onPointerDown={move} onWheel={e=>windowOp(e.deltaY>0?'zoom_out':'zoom_in')}>
+        {agentActive&&<i className="prism-rim" aria-hidden="true"/>}
+        {agentActive&&<i className="prism-border-beam" aria-hidden="true"/>}
+      </div>
       {!d.host.child&&!d.sheet&&!d.reviewing&&<button aria-label="从右缘滑入抽屉" title="向左滑动打开抽屉" className="edge-tab"
         onPointerDown={e=>{
           if(e.button===0){slide.current=e.clientX;e.currentTarget.setPointerCapture(e.pointerId)}
@@ -292,7 +311,7 @@ export function Handset(){
         tabIndex={hot?-1:0} onFocus={()=>set(true)} onBlur={e=>{if(!(e.relatedTarget as Element|null)?.closest('.capsule'))leave()}}/>}
       <Capsule hot={hot} keep={keep}/>
       {!d.host.studio&&<Grips/>}
-      <Dock/>
+      {!d.host.studio&&<Dock/>}
     </m.div>
   </div>
 }

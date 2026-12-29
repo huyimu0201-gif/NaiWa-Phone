@@ -9,7 +9,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{mpsc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -18,7 +18,9 @@ use tempfile::TempDir;
 
 use crate::HostResult;
 
+mod process;
 mod stdio;
+use process::Process;
 pub(crate) use stdio::StdioProbe;
 
 pub fn nonce() -> HostResult<String> {
@@ -215,7 +217,8 @@ fn announced_port(line: &str, demo: bool) -> Option<u16> {
 
 // One private pipe remains open for the lifetime of the parent. EOF is a graceful shutdown.
 // Fallback is restricted to the exact process object we created, never a PID search.
-fn shutdown(mut child: Child) {
+fn shutdown(mut task: Process) {
+    let child = &mut task.child;
     drop(child.stdin.take());
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
@@ -228,11 +231,49 @@ fn shutdown(mut child: Child) {
     let _ = child.wait();
 }
 
+// A dedicated, one-way wake-up signal. This channel cannot select a device,
+// carry a decision or issue commands. The renderer refreshes trusted status.
+fn review_signals(mut pipe: impl Read, mut wake: impl FnMut()) {
+    let mut signal = [0];
+    while pipe.read_exact(&mut signal).is_ok() {
+        if signal == [b'R'] {
+            wake();
+        }
+    }
+}
+
 struct Owner {
-    child: Option<Child>,
+    child: Option<Process>,
     active: HashMap<u64, TcpStream>,
+    revocations: HashMap<u64, TcpStream>,
     runtime: Option<TempDir>,
     next: u64,
+}
+
+impl Owner {
+    fn register(&mut self, op: &str, socket: &TcpStream) -> HostResult<u64> {
+        // Neither status, resume, approvals nor ordinary input can consume
+        // the two slots reserved for simultaneous F8s from sibling windows.
+        let (requests, limit) = if op == "takeover" {
+            (&mut self.revocations, 2)
+        } else {
+            (&mut self.active, 16)
+        };
+        if requests.len() >= limit {
+            return Err("client_busy".into());
+        }
+        self.next = self.next.wrapping_add(1);
+        requests.insert(
+            self.next,
+            socket.try_clone().map_err(|_| "lost_connection")?,
+        );
+        Ok(self.next)
+    }
+
+    fn finish(&mut self, tag: u64) {
+        self.active.remove(&tag);
+        self.revocations.remove(&tag);
+    }
 }
 
 pub struct Daemon {
@@ -286,15 +327,15 @@ impl Daemon {
             .env("NAIWA_DESKTOP_TOKEN", &token)
             .env_remove("NAIWA_MCP_TOKEN")
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
-        let mut child = command.spawn().map_err(|_| "daemon_start_failed")?;
-        let stderr = child.stderr.take().expect("piped stderr");
+        let mut task = Process::spawn(&mut command).map_err(|_| "daemon_start_failed")?;
+        let stderr = task.child.stderr.take().expect("piped stderr");
         let (tx, rx) = mpsc::sync_channel(1);
         thread::spawn(move || {
             let mut reader = BufReader::new(stderr);
@@ -309,7 +350,7 @@ impl Daemon {
             let _ = std::io::copy(&mut reader, &mut std::io::sink());
         });
         let Some(port) = rx.recv_timeout(Duration::from_secs(20)).ok().flatten() else {
-            shutdown(child);
+            shutdown(task);
             return Err("daemon_not_ready".into());
         };
         let daemon = Self {
@@ -318,8 +359,9 @@ impl Daemon {
             stdio: StdioProbe::new(settings.executable, settings.entry),
             token,
             owner: Mutex::new(Owner {
-                child: Some(child),
+                child: Some(task),
                 active: HashMap::new(),
+                revocations: HashMap::new(),
                 runtime,
                 next: 0,
             }),
@@ -328,10 +370,29 @@ impl Daemon {
         Ok(daemon)
     }
 
+    pub fn watch_reviews(&self, wake: impl FnMut() + Send + 'static) -> HostResult<()> {
+        let pipe = self
+            .owner
+            .lock()
+            .map_err(|_| "lost_connection")?
+            .child
+            .as_mut()
+            .and_then(|task| task.child.stdout.take())
+            .ok_or("lost_connection")?;
+        thread::Builder::new()
+            .name("naiwa-review".into())
+            .spawn(move || review_signals(pipe, wake))
+            .map_err(|_| "runtime_unavailable")?;
+        Ok(())
+    }
+
     pub fn close(&self) {
         let (child, runtime) = {
             let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
             for (_, tcp) in owner.active.drain() {
+                let _ = tcp.shutdown(Shutdown::Both);
+            }
+            for (_, tcp) in owner.revocations.drain() {
                 let _ = tcp.shutdown(Shutdown::Both);
             }
             (owner.child.take(), owner.runtime.take())
@@ -362,26 +423,24 @@ impl Daemon {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
         let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(2))
             .map_err(|_| "lost_connection")?;
+        let op = data["op"].as_str().unwrap_or_default();
         let tag = {
             // Check ownership after connecting. A reused port must never receive a capability.
             let mut owner = self.owner.lock().map_err(|_| "lost_connection")?;
-            let child = owner.child.as_mut().ok_or("lost_connection")?;
-            if child.try_wait().map_err(|_| "lost_connection")?.is_some() {
+            let task = owner.child.as_mut().ok_or("lost_connection")?;
+            if task
+                .child
+                .try_wait()
+                .map_err(|_| "lost_connection")?
+                .is_some()
+            {
                 return Err("lost_connection".into());
             }
-            if owner.active.len() >= 16 {
-                return Err("client_busy".into());
-            }
-            owner.next = owner.next.wrapping_add(1);
-            let tag = owner.next;
-            owner
-                .active
-                .insert(tag, socket.try_clone().map_err(|_| "lost_connection")?);
-            tag
+            owner.register(op, &socket)?
         };
-        let result = self.exchange(&mut socket, &body, data["op"].as_str().unwrap_or_default());
+        let result = self.exchange(&mut socket, &body, op);
         if let Ok(mut owner) = self.owner.lock() {
-            owner.active.remove(&tag);
+            owner.finish(tag);
         }
         result
     }
@@ -507,6 +566,53 @@ fn decode_http(raw: &[u8]) -> HostResult<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saturated_normal_requests_leave_two_revocation_slots() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _peer = listener.accept().unwrap();
+        let owner = Mutex::new(Owner {
+            child: None,
+            active: HashMap::new(),
+            revocations: HashMap::new(),
+            runtime: None,
+            next: 0,
+        });
+        let barrier = std::sync::Barrier::new(2);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..16 {
+                    owner.lock().unwrap().register("status", &socket).unwrap();
+                }
+                barrier.wait();
+            });
+            barrier.wait();
+            let mut guard = owner.lock().unwrap();
+            assert_eq!(
+                guard.register("resume", &socket).unwrap_err(),
+                "client_busy"
+            );
+            let first = guard.register("takeover", &socket).unwrap();
+            guard.register("takeover", &socket).unwrap();
+            assert_eq!(
+                guard.register("takeover", &socket).unwrap_err(),
+                "client_busy"
+            );
+            guard.finish(first);
+            guard.register("takeover", &socket).unwrap();
+            assert_eq!(guard.active.len(), 16);
+        });
+    }
+
+    #[test]
+    fn only_review_markers_wake_the_window_and_eof_ends_the_listener() {
+        let mut wakes = 0;
+        review_signals(&b"approve\x00Rquit\nR"[..], || wakes += 1);
+        assert_eq!(wakes, 2);
+        review_signals(std::io::empty(), || wakes += 1);
+        assert_eq!(wakes, 2);
+    }
 
     #[test]
     fn check_child_and_loopback_identity_before_trust() {

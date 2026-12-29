@@ -2,7 +2,6 @@
 package io.naiwa.companion;
 
 import android.app.KeyguardManager;
-import android.graphics.Color;
 import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +15,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import io.naiwa.share.OwnerIme;
 import java.io.IOException;
 import java.util.concurrent.FutureTask;
@@ -25,6 +25,15 @@ import java.util.function.BooleanSupplier;
 /** An explicitly selected local IME. No receiver, clipboard, network or surrounding-text reads. */
 public final class DesktopKeyboard extends InputMethodService {
     private static volatile DesktopKeyboard visible;
+    // The active EditorInfo may know a custom view is secret even when
+    // Accessibility reports an ordinary node or the IME strip is hidden.
+    private static volatile DesktopKeyboard privateInput;
+    static boolean privateEditor() { return privateInput != null; }
+
+    private void clearInput() {
+        if (privateInput == this) privateInput = null;
+        retire();
+    }
     private View bar;
     private volatile long generation;
 
@@ -33,40 +42,45 @@ public final class DesktopKeyboard extends InputMethodService {
         return ime == null ? 0 : ime.generation;
     }
 
-    static int ownerInsert(long session, String pkg, String text) {
+    static int ownerInsert(long session, String text) {
         DesktopKeyboard ime = visible;
         if (ime == null) return OwnerIme.UNAVAILABLE;
-        if (session == 0 || session != ime.generation || !OwnerIme.valid(pkg, text)) {
+        if (session == 0 || session != ime.generation || !OwnerIme.valid(text)) {
             return OwnerIme.DENIED;
         }
-        UsbInsert request = new UsbInsert();
+        OwnerRequest request = new OwnerRequest();
         try {
-            send(pkg, "insert", text, -1, () -> {
+            send(null, "insert", text, -1, () -> {
                 KeyguardManager lock = ime.getSystemService(KeyguardManager.class);
                 return visible == ime && ime.generation == session && lock != null
                         && !lock.isKeyguardLocked() && !lock.isDeviceLocked()
                         && ime.getSystemService(PowerManager.class).isInteractive();
             }, request);
-            return text.isEmpty() ? OwnerIme.READY : OwnerIme.SENT;
+            return OwnerIme.SENT;
         } catch (Exception failed) {
             return request.failure;
         }
     }
 
-    private static final class UsbInsert {
+    private static final class OwnerRequest {
         volatile int failure = OwnerIme.DENIED;
     }
 
     @Override public View onCreateInputView() {
+        FrameLayout strip = new FrameLayout(this);
+        strip.setBackgroundColor(ConsoleView.CANVAS);
+        int inset = ConsoleView.dp(this, 10), gap = ConsoleView.dp(this, 6);
+        strip.setPadding(inset, gap, inset, gap);
         Button button = new Button(this);
         button.setText("NaiWa 电脑键盘   ·   轻触切换输入法");
-        button.setBackgroundColor(Color.rgb(217, 249, 233));
-        button.setTextColor(Color.rgb(14, 70, 62));
+        button.setTextSize(14);
         button.setAllCaps(false);
-        button.setFilterTouchesWhenObscured(true);
+        ConsoleView.style(button, 0xff11191e, 0xffdef3ee, ConsoleView.EDGE);
+        ConsoleView.dot(button, ConsoleView.MINT);
         button.setOnClickListener(v -> getSystemService(InputMethodManager.class).showInputMethodPicker());
+        strip.addView(button, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         bar = button;
-        return bar;
+        return strip;
     }
 
     private void retire() {
@@ -77,6 +91,7 @@ public final class DesktopKeyboard extends InputMethodService {
     @Override public boolean onEvaluateFullscreenMode() { return false; }
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
         retire();
+        privateInput = info != null && secret(info.inputType) ? this : null;
         super.onStartInput(info, restarting);
     }
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
@@ -88,9 +103,9 @@ public final class DesktopKeyboard extends InputMethodService {
         retire();
         super.onFinishInputView(finishing);
     }
-    @Override public void onFinishInput() { retire(); super.onFinishInput(); }
-    @Override public void onUnbindInput() { retire(); super.onUnbindInput(); }
-    @Override public void onDestroy() { retire(); super.onDestroy(); }
+    @Override public void onFinishInput() { clearInput(); super.onFinishInput(); }
+    @Override public void onUnbindInput() { clearInput(); super.onUnbindInput(); }
+    @Override public void onDestroy() { clearInput(); super.onDestroy(); }
 
     static boolean secret(int input) {
         int c = input & InputType.TYPE_MASK_CLASS;
@@ -103,6 +118,10 @@ public final class DesktopKeyboard extends InputMethodService {
 
     static boolean available() { return visible != null; }
 
+    static void manual(String name, String text, BooleanSupplier valid) throws Exception {
+        send(null, name, text, -1, valid, new OwnerRequest());
+    }
+
     static BooleanSupplier send(String pkg, String name, String text, BooleanSupplier valid) throws Exception {
         return send(pkg, name, text, -1, valid);
     }
@@ -113,7 +132,7 @@ public final class DesktopKeyboard extends InputMethodService {
     }
 
     private static BooleanSupplier send(String pkg, String name, String text, int selectionEnd,
-                                        BooleanSupplier valid, UsbInsert usbInsert) throws Exception {
+                                        BooleanSupplier valid, OwnerRequest manual) throws Exception {
         if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException();
         DesktopKeyboard ime = visible;
         if (ime == null) throw new IOException();
@@ -127,22 +146,30 @@ public final class DesktopKeyboard extends InputMethodService {
             }
             EditorInfo field = ime.getCurrentInputEditorInfo();
             InputConnection input = ime.getCurrentInputConnection();
-            if (usbInsert != null && (field == null || input == null)) {
-                usbInsert.failure = OwnerIme.UNAVAILABLE;
+            if (manual != null && (field == null || input == null)) {
+                manual.failure = OwnerIme.UNAVAILABLE;
                 return false;
             }
-            if (field == null || input == null || !pkg.equals(field.packageName)
-                    || field.inputType == InputType.TYPE_NULL || secret(field.inputType)
+            if (field == null || input == null || (pkg != null && !pkg.equals(field.packageName))
+                    || (manual == null && (pkg == null || field.inputType == InputType.TYPE_NULL
+                            || secret(field.inputType)))
                     || !valid.getAsBoolean() || SystemClock.elapsedRealtime() > deadline) return false;
-            if (usbInsert != null) {
-                if (text.isEmpty()) return true; // ASCII preflight never writes.
-                usbInsert.failure = OwnerIme.UNKNOWN;
+            if (manual != null) {
+                manual.failure = OwnerIme.UNKNOWN;
             }
             if ("insert".equals(name)) return input.commitText(text, 1);
             int code;
             switch (name) {
                 // The context-menu action can open floating application panels over the editor.
-                case "select_all": return selectionEnd > 0 && selectionEnd <= EditorCommit.LIMIT
+                case "select_all":
+                    if (manual != null) {
+                        int ctrl = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+                        long time = SystemClock.uptimeMillis();
+                        return input.sendKeyEvent(new KeyEvent(time, time, KeyEvent.ACTION_DOWN,
+                                KeyEvent.KEYCODE_A, 0, ctrl)) && input.sendKeyEvent(new KeyEvent(
+                                time, time, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, ctrl));
+                    }
+                    return selectionEnd > 0 && selectionEnd <= EditorCommit.LIMIT
                         && input.setSelection(0, selectionEnd);
                 case "newline": return input.commitText("\n", 1);
                 case "delete": code = KeyEvent.KEYCODE_DEL; break;

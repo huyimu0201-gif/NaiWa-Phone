@@ -6,9 +6,19 @@ use tauri::{utils::config::Color, PhysicalPosition, PhysicalSize, WebviewWindow}
 use tauri_runtime::ResizeDirection;
 
 use crate::{
-    commands::{Edge, WindowAction},
+    commands::{Edge, StudioTheme, WindowAction},
     platform, HostResult,
 };
+
+// Opaque only during expansion. Restore transparency on Painted or timeout.
+fn studio_backdrop(theme: StudioTheme) -> Color {
+    match theme {
+        StudioTheme::Obsidian => Color(0x0c, 0x11, 0x14, 255),
+        StudioTheme::Clay => Color(0x16, 0x13, 0x10, 255),
+        StudioTheme::Crystal => Color(0xec, 0xf2, 0xfc, 255),
+        StudioTheme::Parchment => Color(0xf2, 0xf1, 0xe8, 255),
+    }
+}
 
 pub const DEFAULT_ASPECT: f64 = 9.0 / 16.0;
 const BORDER_X: f64 = 72.;
@@ -211,7 +221,7 @@ impl Layout {
         }
     }
 
-    fn cover(&mut self, window: &WebviewWindow) -> HostResult<()> {
+    fn cover(&mut self, window: &WebviewWindow, theme: StudioTheme) -> HostResult<()> {
         self.painted(window);
         let frame = window.clone();
         let (tx, rx) = mpsc::channel();
@@ -227,7 +237,7 @@ impl Layout {
             .map_err(|_| "bad_window")?;
         self.backdrop = Some(tx);
         window
-            .set_background_color(Some(Color(0xf5, 0xf4, 0xf1, 255)))
+            .set_background_color(Some(studio_backdrop(theme)))
             .map_err(|_| "bad_window".into())
     }
 
@@ -237,6 +247,7 @@ impl Layout {
         action: WindowAction,
         edge: Option<Edge>,
         aspect: Option<f64>,
+        theme: Option<StudioTheme>,
     ) -> HostResult<()> {
         use WindowAction::*;
         let failed = |_: tauri::Error| "bad_window".to_string();
@@ -255,7 +266,7 @@ impl Layout {
                 self.painted(window);
                 return Ok(());
             }
-            Studio if !self.studio => self.cover(window)?,
+            Studio if !self.studio => self.cover(window, theme.unwrap_or(StudioTheme::Obsidian))?,
             Compact if self.studio => self.painted(window),
             Pin => {
                 window.set_always_on_top(!self.pinned).map_err(failed)?;
@@ -348,6 +359,29 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expansion_matches_studio_css_base_colors() {
+        let css = include_str!("../../src/base.css");
+        for (name, theme) in [
+            ("obsidian", StudioTheme::Obsidian),
+            ("clay", StudioTheme::Clay),
+            ("crystal", StudioTheme::Crystal),
+            ("parchment", StudioTheme::Parchment),
+        ] {
+            let Color(r, g, b, a) = studio_backdrop(theme);
+            assert_eq!(a, 255);
+            let selector = format!(":root[data-theme={name}]{{");
+            let block = css
+                .split_once(&selector)
+                .unwrap()
+                .1
+                .split('}')
+                .next()
+                .unwrap();
+            assert!(block.contains(&format!("--base:#{r:02x}{g:02x}{b:02x};")));
+        }
+    }
+
     const AREA: Rect = Rect {
         x: 0,
         y: 0,
