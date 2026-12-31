@@ -31,21 +31,33 @@ pub fn small_icon() -> Image<'static> {
     tauri::include_image!("icons/32x32.png")
 }
 
-pub fn review_can_restore(windows: impl Iterator<Item = (String, Option<bool>)>) -> bool {
-    windows
-        .filter(|(label, _)| label != "main")
-        .all(|(_, focused)| focused == Some(false))
+pub fn review_can_restore(
+    mut children: impl Iterator<Item = (Option<bool>, Option<bool>)>,
+) -> bool {
+    // Windows can retain cached focus after minimization. Require both queries to succeed.
+    children.all(|(focused, minimized)| {
+        focused
+            .zip(minimized)
+            .is_some_and(|(focused, minimized)| !focused || minimized)
+    })
 }
 
 #[test]
 fn review_wakeup_preserves_focused_or_unverifiable_child() {
-    let can_restore = |focus| {
-        review_can_restore([("main".into(), Some(false)), ("child".into(), focus)].into_iter())
-    };
-    assert!(!can_restore(Some(true)));
-    assert!(!can_restore(None));
-    assert!(can_restore(Some(false)));
+    assert!(!review_can_restore([(Some(true), Some(false))].into_iter()));
+    assert!(!review_can_restore([(None, Some(true))].into_iter()));
+    assert!(!review_can_restore([(Some(false), None)].into_iter()));
+    assert!(review_can_restore([(Some(false), Some(false))].into_iter()));
     assert!(review_can_restore(std::iter::empty()));
+}
+
+#[test]
+fn minimized_child_with_cached_focus_does_not_block_review() {
+    let minimized = (Some(true), Some(true));
+    assert!(review_can_restore([minimized].into_iter()));
+    assert!(!review_can_restore(
+        [minimized, (Some(true), Some(false))].into_iter()
+    ));
 }
 
 pub fn restore(window: &WebviewWindow) -> tauri::Result<()> {

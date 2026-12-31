@@ -53,6 +53,8 @@ public final class MainActivity extends Activity {
     private final Runnable invalidate = this::refresh;
 
     @Override public void onCreate(Bundle state) {
+        boolean light = ConsoleView.lightMode(this);
+        if (light) setTheme(android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
         if (getLastNonConfigurationInstance() instanceof MirrorService) {
             fileOwner = (MirrorService) getLastNonConfigurationInstance();
@@ -68,8 +70,10 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
         } else {
-            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (light) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            window.getDecorView().setSystemUiVisibility(flags);
         }
         pair = new Pairing(this);
         console = new ConsoleView(this);
@@ -78,16 +82,16 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController bars = window.getInsetsController();
             if (bars != null) {
-                bars.setSystemBarsAppearance(0,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                int icons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                bars.setSystemBarsAppearance(light ? icons : 0, icons);
             }
         }
 
         console.section("局域网投屏");
         castBadge = console.badge();
         status = console.label("", 15, false);
-        paired = button("", inactive, v -> console.reveal(pairing));
+        paired = button("已导入电脑证书  ·  管理证书", inactive, v -> console.reveal(pairing));
         control = console.control();
         inactive.add(control);
         captureHint = console.label("", 14, false);
@@ -102,6 +106,8 @@ public final class MainActivity extends Activity {
             else if (pairedComputer) startCapture();
             else console.reveal(pairing);
         });
+        cast.setTextSize(17);
+        cast.setMinHeight(ConsoleView.dp(this, 54));
         fileSharing = button("文件互传与授权", active, v -> console.reveal(folders));
         fileSharing.setVisibility(View.GONE);
 
@@ -200,15 +206,15 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException restricted) { /* Some OEMs limit settings queries. */ }
         console.updateBadge(keyboardBadge, chosen ? "已选中" : enabled ? "待切换" : "未启用", chosen);
         console.primary(keyboard, !chosen);
-        keyboard.setText(enabled ? "切换输入法" : "启用 NaiWa 电脑键盘");
-        keyboardHint.setText(chosen ? "已选中。点按手机输入框后，在电脑选词。轻触底部键盘条可切回。"
+        console.caption(keyboard, enabled ? "切换输入法" : "启用 NaiWa 电脑键盘");
+        console.caption(keyboardHint, chosen ? "已选中。点按手机输入框后，在电脑选词。轻触底部键盘条可切回。"
                 : enabled ? "已启用。在输入法列表选择「NaiWa 电脑键盘」即可输入中文。"
                 : "先在系统键盘列表启用「NaiWa 电脑键盘」，再回来切换。");
         boolean ready = SafeAccess.ready();
         console.updateBadge(accessBadge, ready ? "已连接" : "未连接", ready);
         console.primary(access, !ready);
-        access.setText(ready ? "管理无障碍权限" : "开启无障碍权限");
-        accessHint.setText(ready ? "服务已连接。开始投屏前勾选本次操控，再选择共享整个屏幕。"
+        console.caption(access, ready ? "管理无障碍权限" : "开启无障碍权限");
+        console.caption(accessHint, ready ? "服务已连接。开始投屏前勾选本次操控，再选择共享整个屏幕。"
                 : "要从电脑点击和输入，请在系统设置开启「NaiWa · 已配对电脑操控」。");
         boolean denied = NO_NOTICE.contentEquals(captureHint.getText()) || (!needsNotificationPermission()
                 && !MirrorService.notificationsEnabled(this));
@@ -280,8 +286,8 @@ public final class MainActivity extends Activity {
     }
 
     private void captureMessage(String text) {
-        captureHint.setText(text);
         captureHint.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        console.caption(captureHint, text);
     }
 
     private void stopRequest(String reason) {
@@ -480,24 +486,22 @@ public final class MainActivity extends Activity {
         folders.setVisibility(running ? View.VISIBLE : View.GONE);
         single.setVisibility(running ? View.VISIBLE : View.GONE);
         cast.setEnabled(running || !pending);
-        cast.setText(running ? "停止投屏与操控" : pending ? "等待系统授权…"
+        console.caption(cast, running ? "停止投屏与操控" : pending ? "等待系统授权…"
                 : pairedComputer ? "开始加密投屏" : "先配对电脑");
         console.projection(cast, running);
-        cast.setAlpha(!running && pending ? 0.65f : 1f);
     }
 
     private void refresh() {
         MirrorService current = MirrorService.running;
-        shared.setText(current == null ? "尚未共享目录" : current.files.folders.summary());
+        console.caption(shared, current == null ? "尚未共享目录" : current.files.folders.summary());
         String phone, desktop;
         try { phone = Pairing.fingerprint(Pairing.identity()); }
         catch (Exception error) { phone = "不可用，请解除配对后重新生成"; }
         try { desktop = Pairing.fingerprint(pair.client()); pairedComputer = true; }
         catch (PairingChecks.Issue issue) { desktop = issue.getMessage(); pairedComputer = false; }
         catch (Exception error) { desktop = PairingChecks.INVALID; pairedComputer = false; }
-        status.setText(current == null && !pairedComputer ? desktop : MirrorService.status);
-        paired.setText("已导入电脑证书  ·  管理证书");
-        identity.setText("手机 · " + phone + "\n\n电脑 · " + desktop);
+        console.caption(status, current == null && !pairedComputer ? desktop : MirrorService.status);
+        console.caption(identity, "手机 · " + phone + "\n\n电脑 · " + desktop);
         refreshButtons();
         refreshShortcuts();
     }

@@ -50,14 +50,21 @@ def payment_screen(snapshot: dict) -> bool:
         return False
     choice = amount = False
     lines = {}
+    # Class markers have no position-dependent meaning. Other fields still
+    # contribute to the payment prompt even on adjacent views of the same class.
+    last_class = ""
     for row in nodes[:1500]:
         if not isinstance(row, dict):
             continue
         for field in ("id", "resource_id", "class"):
             marker = row.get(field)
-            if isinstance(marker, str) and _ACTIVITY.search(
-                compact(marker.rsplit("/", 1)[-1][:512])
-            ):
+            if not isinstance(marker, str) or not marker:
+                continue
+            if field == "class":
+                if marker == last_class:
+                    continue
+                last_class = marker
+            if _ACTIVITY.search(compact(marker.rsplit("/", 1)[-1][:512])):
                 return True
         # A draft or the text just typed into a search field is not a payment screen.
         if row.get("editable"):
@@ -82,7 +89,7 @@ def payment_screen(snapshot: dict) -> bool:
             "stateDescription",
         ):
             value = row.get(field)
-            if not isinstance(value, str) or not value:
+            if value is None or not isinstance(value, str) or not value:
                 continue
             key = compact(value[:16_384])
             if _CONFIRM.search(key) or (
@@ -201,6 +208,7 @@ def password_screen(snapshot: dict) -> bool:
     if not isinstance(nodes, (list, tuple)):
         return False
     lines = {}
+    last_class = ""
     for row in nodes[:1500]:
         if not isinstance(row, dict):
             continue
@@ -219,8 +227,12 @@ def password_screen(snapshot: dict) -> bool:
                 return True
         for field in _PRIVACY_FIELDS:
             value = row.get(field)
-            if not isinstance(value, str) or not value:
+            if value is None or not isinstance(value, str) or not value:
                 continue
+            if field == "class":
+                if value == last_class:
+                    continue
+                last_class = value
             if _credential_label(value):
                 return True
             box = row.get("box")

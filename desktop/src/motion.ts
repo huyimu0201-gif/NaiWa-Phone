@@ -30,8 +30,9 @@ export async function finishResize(){
 }
 
 // Slight rebound for geometry, critical damping for light and opacity.
-export const spring={type:'spring',stiffness:720,damping:44,mass:1,restDelta:.001} as const
-export const effectSpring={type:'spring',stiffness:1225,damping:70,mass:1,restDelta:.001,velocity:0} as const
+export const spring={type:'spring',stiffness:1440,damping:63,mass:1,restDelta:.003} as const
+export const effectSpring={type:'spring',stiffness:2500,damping:100,mass:1,restDelta:.003,velocity:0} as const
+export const exitTransition={type:'tween',duration:.12,ease:[.23,1,.32,1]} as const
 export const transitionFor=(still:boolean)=>still?{duration:0}:
   {default:spring,layout:spring,opacity:effectSpring,backgroundColor:effectSpring,color:effectSpring}
 export const surfaceAtRest='translate3d(0px, 0px, 0px) scale(1)'

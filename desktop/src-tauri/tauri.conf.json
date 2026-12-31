@@ -1,6 +1,6 @@
 {
   "productName": "NaiWa Phone",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "identifier": "io.naiwa.phone.desktop",
   "build": {
     "frontendDist": "../dist"

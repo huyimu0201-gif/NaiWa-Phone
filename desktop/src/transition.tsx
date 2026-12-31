@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import {Children,cloneElement,createContext,isValidElement,useContext,useEffect,useId,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
 import type {ButtonHTMLAttributes,HTMLAttributes,ReactNode} from 'react'
-import {LazyMotion,MotionConfig,domMax,spring as physics} from 'motion/react'
+import {AnimatePresence,LazyMotion,MotionConfig,domMax,spring as physics} from 'motion/react'
 import * as m from 'motion/react-m'
 import {toast,useDesk,warn} from './desk'
 import {call} from './api'
 import {AppMark} from './art'
-import {spring,effectSpring,transitionFor} from './motion'
+import {spring,effectSpring,exitTransition,transitionFor} from './motion'
 import {useDocumentOptics,usePointerPrism} from './optics'
 
 const media=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):undefined
@@ -38,10 +38,19 @@ export function MotionRoot({children}:{children:ReactNode}){
   useDocumentOptics(still)
   useLayoutEffect(()=>{
     if(!still)return
-    // End in-flight compositor work on a live preference or visibility change.
-    for(const a of document.getAnimations()){
-      if(a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity)a.finish()
+    // Motion can enqueue the first compositor keyframes after the React commit.
+    const finish=()=>{
+      for(const a of document.getAnimations()){
+        if((a.pending||a.playState==='running')&&a.playbackRate&&a.effect?.getTiming().iterations!==Infinity)a.finish()
+      }
     }
+    finish()
+    if(document.hidden)return
+    let id=requestAnimationFrame(()=>{
+      finish()
+      id=requestAnimationFrame(finish)
+    })
+    return ()=>cancelAnimationFrame(id)
   },[still])
   useEffect(()=>{
     const open=(e:Event)=>show((e as CustomEvent<LocalRequest>).detail)
@@ -75,11 +84,11 @@ export function Segments({children,className='',as:Group='div',onPointerLeave,..
     const {onPointerEnter,onFocus}=child.props
     return cloneElement(child,{
       onPointerEnter:e=>{
-        if(!child.props.disabled)setHovered(index)
+        if(e.pointerType!=='touch'&&!still&&!child.props.disabled)setHovered(index)
         onPointerEnter?.(e)
       },
       onFocus:e=>{
-        if(!child.props.disabled)setHovered(index)
+        if(!still&&e.currentTarget.matches(':focus-visible')&&!child.props.disabled)setHovered(index)
         onFocus?.(e)
       },
     },
@@ -96,16 +105,24 @@ function Notice({text,display}:{text:string;display:boolean}){
   const left=useRef(3100)
   const still=useStill()
   useEffect(()=>{
-    if(!visible)return
+    left.current=3100
+  },[text])
+  useEffect(()=>{
+    if(!visible||!text)return
     const start=performance.now()
     const timer=window.setTimeout(()=>toast(''),left.current)
     return ()=>{clearTimeout(timer);left.current=Math.max(0,left.current-performance.now()+start)}
-  },[visible])
-  if(!display)return null
-  return <div className="toast" role="status">
-    <m.div initial={still?false:{opacity:0,transform:'translateY(-6px) scale(.98)'}}
-      animate={{opacity:1,transform:'translateY(0px) scale(1)'}} transition={transitionFor(still)}>{text}</m.div>
-  </div>
+  },[visible,text])
+  if(!display||!visible)return null
+  const away={opacity:0,transform:'translateY(-5px) scale(.98)'}
+  return <AnimatePresence>
+    {text&&<div className="toast" role="status">
+      <m.div initial={still?false:away} exit={{...away,transition:still?{duration:0}:exitTransition}}
+        animate={{opacity:1,transform:'translateY(0px) scale(1)'}} transition={transitionFor(still)}>
+        <span className="state-in" key={text}>{text}</span>
+      </m.div>
+    </div>}
+  </AnimatePresence>
 }
 
 export function LocalConfirmation({request:q}:{request:LocalRequest}){
@@ -152,7 +169,7 @@ export function Notifications(){
   const {notice,host,reviewing}=useDesk()
   const prompt=useConfirmation()
   return <>
-    {notice&&<Notice key={notice} text={notice} display={host.studio&&!reviewing&&!prompt}/>}
+    <Notice text={notice} display={host.studio&&!reviewing&&!prompt}/>
     {host.studio&&prompt&&<LocalDialog key={prompt.id} request={prompt}/>}
   </>
 }

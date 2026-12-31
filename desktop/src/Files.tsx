@@ -41,7 +41,8 @@ async function exclusive(task:()=>Promise<void>,dragging?:Entry){
 }
 
 type Outcome={ok:boolean;label:string}
-type DrawerBatch={show:(items:Outcome[])=>void;active:()=>boolean}
+type Batch={items:Outcome[];progress?:string}
+type DrawerBatch={show:(batch:Batch)=>void;active:()=>boolean}
 export async function sendBatch(ids:string[],directory:string,drawer?:DrawerBatch){
   const b=context(),stamp=binding()
   if(!b||!stamp||!get().surface?.capabilities?.files)return toast('当前画面不支持传输')
@@ -51,7 +52,7 @@ export async function sendBatch(ids:string[],directory:string,drawer?:DrawerBatc
   return exclusive(async()=>{
     for(const [i,id] of batch.entries()){
       if(!current())break
-      drawer?.show([...items,{ok:true,label:'发送中 · '+(i+1)+' / '+batch.length}])
+      drawer?.show({items:[...items],progress:'发送中 · '+(i+1)+' / '+batch.length})
       try{
         const r=await call('file_push',{...b,directory,id})
         items.push({ok:true,label:(r.name||'已发送')+' · '+bytes(r.bytes)})
@@ -64,7 +65,7 @@ export async function sendBatch(ids:string[],directory:string,drawer?:DrawerBatc
     }
     const n=items.filter(i=>i.ok).length
     if(!current())return toast('画面已变化，已停止后续传输')
-    drawer?.show(items)
+    drawer?.show({items})
     if(!drawer||n===batch.length)toast(n===batch.length?'已发送 '+n+' 个文件':n+' / '+batch.length+' 已发送 · '+items.find(i=>!i.ok)?.label)
   })
 }
@@ -115,7 +116,7 @@ function FileRow({item,folder,open,locked,dragging}:{
     }
   }
   return <div className="file-row">
-    <button className={item.dir?'':'drag-file'} title={item.dir?item.name:'按住拖到电脑 · '+item.name}
+    <button className={item.dir?'':'drag-file'} title={item.dir?item.name:'按住拖到电脑 · '+item.name} aria-busy={dragging}
       disabled={locked&&!dragging} onClick={()=>{if(item.dir)open(folder+'/'+item.name)}}
       onPointerDown={down} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}
       onPointerMove={move}>
@@ -167,7 +168,7 @@ function Single({busy}:{busy:boolean}){
     </div>
     {ready?<button className="primary wide drag-file" disabled={busy} onPointerDown={e=>{
       if(e.isTrusted&&e.button===0){e.preventDefault();void drag()}
-    }}>按住拖到电脑 · {bytes(ready.bytes)}</button>:
+    }}><span className="state-change"><Icon name="check" size={15}/></span>按住拖到电脑 · {bytes(ready.bytes)}</button>:
       <button className="soft wide" disabled={busy} onClick={prepare}>准备拖出单个文件</button>}
     <p>拖出副本保留 60 秒，文件名附带独立编号。</p>
   </details>
@@ -176,20 +177,20 @@ function Single({busy}:{busy:boolean}){
 export function Files(){
   const d=useDesk(),s=d.surface
   const [dir,open]=useState(root(roots[0])),[page,more]=useState(1)
-  const [entries,list]=useState<Entry[]>([]),[problem,fail]=useState('')
+  const [entries,list]=useState<Entry[]>([]),[problem,fail]=useState<string>()
   const [updates,update]=useState(0)
   const task=useSyncExternalStore(subscribe,operation),busy=!!task
   const visitId=useRef(0)
-  const [batch,show]=useState<Outcome[]>([])
+  const [batch,show]=useState<Batch>()
   const stamp=binding(),caps=s?.capabilities?.files
   const canList=stamp&&caps&&d.sheet==='files'
   const companion=s?.route==='secure'
-  function visit(next:string){open(next);show([])}
+  function visit(next:string){open(next);show(undefined)}
   useEffect(()=>{
     const b=context()
     if(!b||!canList)return
     let live=true
-    list([]);fail('正在读取…');more(1)
+    list([]);fail(undefined);more(1)
     const current=()=>live&&binding()===stamp&&get().sheet==='files'
     const read=async()=>{
       while(current()&&pending)await pending.done
@@ -221,12 +222,14 @@ export function Files(){
   if(!s||!caps)return <p>请使用已授权的 USB 或 Companion 连接。</p>
   if(!stamp)return <button className="soft wide" onClick={()=>transfer(s.device,true)}>接管本设备后传输</button>
   const subdir=dir.split('/').length>3
+  const reading=problem===undefined
   return <section className="file-options">
     <div className="row">
       <select aria-label="手机目录" disabled={busy} value={dir.split('/')[2]} onChange={e=>visit(root(e.target.value))}>
         {roots.map(name=><option key={name}>{name}</option>)}
       </select>
-      <Action name="refresh" hint="刷新目录" disabled={busy} size={16} onClick={()=>update(v=>v+1)}/>
+      <Action name="refresh" hint="刷新目录" className={reading?'turning':''} aria-busy={reading}
+        disabled={busy} size={16} onClick={()=>update(v=>v+1)}/>
       <button className="soft" disabled={busy} onClick={()=>push([])}><Icon name="upload" size={15}/>发送</button>
     </div>
     {subdir&&<button className="path-up" disabled={busy} onClick={()=>visit(dir.slice(0,dir.lastIndexOf('/')))}>
@@ -234,9 +237,13 @@ export function Files(){
     </button>}
     <p>每项最多 256 MiB。拖入和另存时重名自动编号，拖到电脑的副本自带唯一编号。</p>
     {companion&&<p className="callout">投屏时，在手机 Companion 点「文件互传与授权」，或向下滑到「本次投屏共享目录」。浏览和批量传输请点「选择授权目录」。Download 可选子目录或「允许本应用的下载项互传」。只传一个文件可用下方「单次文件授权」。</p>}
-    {batch.length>0&&<div className="batch scroll" role="status">{batch.map((r,i)=>
-      <p key={i} className={r.ok?'mint':'amber'}><bdi>{r.label}</bdi></p>)}</div>}
-    {problem?<p className="muted-box">{problem}</p>:<div className="files">
+    {batch&&<div role="status" className="state-in">
+      {batch.progress&&<p>{batch.progress}</p>}
+      <div className="batch scroll">{batch.items.map((r,i)=>
+        <p key={i} className={r.ok?'mint':'amber'}><bdi>{r.label}</bdi></p>)}</div>
+    </div>}
+    {reading||problem?<p role="status" className={reading?'muted-box':'muted-box state-in'}>{problem??'正在读取…'}</p>:
+      <div className="files state-in" aria-busy={busy} data-dragging={task?.dragging?true:undefined}>
       {entries.slice(0,page*60).map(entry=><FileRow key={dir+'/'+entry.name} item={entry} folder={dir}
         open={visit} locked={busy} dragging={task?.dragging===entry}/>)}
       {entries.length>page*60&&<button className="soft wide" onClick={()=>more(n=>n+1)}>更多文件</button>}

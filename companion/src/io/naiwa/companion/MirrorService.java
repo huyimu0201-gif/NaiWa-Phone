@@ -73,11 +73,13 @@ public final class MirrorService extends Service {
         // Added to the public API in 34. Keep this callback compilable with API 31 stubs.
         public void onCapturedContentResize(int width, int height) {
             scope.resize(width, height);
+            if (!ownerControl()) releaseDrag();
             SafeAccess.changed();
         }
 
         public void onCapturedContentVisibilityChanged(boolean visible) {
             scope.visibility(visible);
+            if (!visible) releaseDrag();
             SafeAccess.changed();
         }
     };
@@ -159,6 +161,7 @@ public final class MirrorService extends Service {
     private void stopSharing(String reason) {
         if (stoppedMessage == null) stoppedMessage = reason;
         scope.revoke();
+        releaseDrag();
         files.cancel();
         stopSelf();
     }
@@ -297,6 +300,11 @@ public final class MirrorService extends Service {
     }
 
     boolean canControl() { return !selectingFile && ownerControl(); }
+
+    void releaseDrag() {
+        CompanionServer current = server;
+        if (current != null) current.releaseDrag();
+    }
 
     @Override public void onDestroy() {
         if (running == this) running = null;

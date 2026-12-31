@@ -6,7 +6,7 @@
 .mcp-body ul{margin:0;padding:0;list-style:none}
 .mcp-body li{display:grid;grid-template-columns:minmax(106px,1fr) minmax(104px,1fr) auto;
   align-items:center;min-height:40px;border-top:1px solid var(--line-soft);gap:4px 8px}
-.mcp-body li>span{color:var(--muted);font-size:12px}
+.mcp-body li>span{color:var(--muted);font-size:12px;transition:color var(--state-motion)}
 .mcp-body li>.mcp-ok{color:var(--success)}
 .mcp-body li>small{grid-column:1/-1;margin-bottom:8px}
 .mcp-body li button{min-height:27px;padding:4px 12px;font-size:12px}
@@ -20,4 +20,9 @@
 @container (max-width:660px){
   .mcp-body.reviewing{grid-template-columns:minmax(0,1fr)}
   .mcp-body.reviewing .mcp-review{grid-row:1}
+}
+@container (max-width:305px){
+  .mcp-body li{grid-template-columns:minmax(0,1fr) auto;padding-block:6px;overflow-wrap:anywhere}
+  .mcp-body li>span{grid-row:2}
+  .mcp-body li>div{grid-area:1/2/3/3}
 }

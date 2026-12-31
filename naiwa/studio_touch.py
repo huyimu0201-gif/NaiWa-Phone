@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A single short-lived ADB pointer bound to a pane, live stream and manual authority."""
+"""A single short-lived pointer bound to a pane, live stream and manual authority."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .companion import Endpoint as CompanionEndpoint
 from .contract import Fault
 from .engine import Endpoint
 from .pool import Surface
@@ -225,7 +226,13 @@ class TouchReceipt:
 
 
 class Contact:
-    def __init__(self, args: dict, surface: Surface, endpoint: Endpoint, attached: Callable):
+    def __init__(
+        self,
+        args: dict,
+        surface: Surface,
+        endpoint: Endpoint | CompanionEndpoint,
+        attached: Callable,
+    ):
         self.key = args["id"]
         self.pane = args["pane"]
         self.video = surface.video
@@ -236,11 +243,16 @@ class Contact:
         self._attached = attached
         self._cancelled = threading.Event()
         self.deadline = time.monotonic() + _LIFETIME
-        self._timer = threading.Timer(_LIFETIME, self.cancel)
-        self._timer.daemon = True
+        # Companion enforces the same deadline on the phone's existing looper.
+        # The pool also expires stale contacts. Only scrcpy needs a local watchdog.
+        self._timer = None
+        if isinstance(endpoint, Endpoint):
+            self._timer = threading.Timer(_LIFETIME, self.cancel)
+            self._timer.daemon = True
         self.x, self.y = args["x"], args["y"]
         self.origin = (self.x, self.y)
-        self.tap = True
+        # A Companion down already contains motion. It cannot mint an editor receipt.
+        self.tap = not isinstance(endpoint, CompanionEndpoint)
 
     def current(self):
         return (
@@ -257,14 +269,19 @@ class Contact:
         # predicate synchronously, then cancel only this pointer on the wire.
         if not self._cancelled.is_set():
             self._cancelled.set()
-            self._timer.cancel()
+            if self._timer:
+                self._timer.cancel()
             threading.Thread(target=self.cancel, daemon=True).start()
 
     def cancel(self):
         # May also run from the deadline thread or from the window-loss path.
         self._cancelled.set()
-        self._timer.cancel()
-        self.endpoint.stream.cancel_contact(self.key)
+        if self._timer:
+            self._timer.cancel()
+        if isinstance(self.endpoint, CompanionEndpoint):
+            self.endpoint.cancel_contact(self.key)
+        else:
+            self.endpoint.stream.cancel_contact(self.key)
 
     def send(self, args, live: Callable):
         phase = args["phase"]
@@ -292,11 +309,12 @@ class Contact:
                 raise Fault("touch_unavailable") from None
             raise Fault("dispatch_outcome_unknown") from None
         self.x, self.y = args["x"], args["y"]
-        if phase == "down":
+        if phase == "down" and self._timer:
             self._timer.interval = max(0, self.deadline - time.monotonic())
             self._timer.start()
         if phase == "up":
-            self._timer.cancel()
+            if self._timer:
+                self._timer.cancel()
         elif not active():
             raise Fault("stale_touch")
 
@@ -304,24 +322,28 @@ class Contact:
 def prepare_touch(
     args: dict,
     surface: Surface,
-    endpoint: Endpoint,
+    endpoint: Endpoint | CompanionEndpoint,
     owns: Callable[[str], bool],
     *,
     down_only: bool = False,
 ) -> None:
     """Validate the contact and spend its id even when takeover swallows DOWN."""
-    if not isinstance(endpoint, Endpoint):
+    secure = isinstance(endpoint, CompanionEndpoint) and endpoint.live_drag
+    if not isinstance(endpoint, Endpoint) and not secure:
         raise Fault("touch_stream_unavailable")
     state = surface.device
     phase = args.get("phase")
     key, pane = args.get("id"), args.get("pane")
+    coords = ("width", "height", "x", "y")
+    if secure and phase == "down":
+        coords += ("x2", "y2")
     if (
-        set(args) != {"id", "pane", "phase", "width", "height", "x", "y"}
+        set(args) != {"id", "pane", "phase", *coords}
         or type(key) is not str
         or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", key)
         or type(pane) is not str
         or phase not in ("down", "move", "up", "cancel")
-        or any(type(args[k]) is not int for k in ("width", "height", "x", "y"))
+        or any(type(args[k]) is not int for k in coords)
     ):
         active = state.contact
         if active and active.key == key and active.pane == pane:
@@ -337,6 +359,11 @@ def prepare_touch(
     if phase == "down":
         if key in state.recent_contacts:
             raise Fault("stale_touch")
+        if secure and (
+            not (0 <= args["x2"] < endpoint.width and 0 <= args["y2"] < endpoint.height)
+            or (args["x2"], args["y2"]) == (args["x"], args["y"])
+        ):
+            raise Fault("invalid_coordinates")
         state.cancel_touch()
         state.recent_contacts.append(key)
         if (args["width"], args["height"]) != (endpoint.width, endpoint.height):
@@ -351,7 +378,7 @@ def prepare_touch(
 def touch(
     args: dict,
     surface: Surface,
-    endpoint: Endpoint,
+    endpoint: Endpoint | CompanionEndpoint,
     owns: Callable[[str], bool],
     live: Callable[[], bool],
 ):

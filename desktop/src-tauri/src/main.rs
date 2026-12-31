@@ -208,7 +208,8 @@ fn setup_window(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                         target
                             .webview_windows()
                             .into_iter()
-                            .map(|(label, window)| (label, window.is_focused().ok())),
+                            .filter(|(label, _)| label != "main")
+                            .map(|(_, child)| (child.is_focused().ok(), child.is_minimized().ok())),
                     )
                 {
                     let _ = tray::restore(&target);

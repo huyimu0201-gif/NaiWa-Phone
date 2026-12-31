@@ -12,7 +12,7 @@ from companion import build
 def test_secure_console_installed_before_system_bar_controller():
     # PhoneWindow.getInsetsController() itself can throw before decor creation (Huawei API 31).
     source = (build.ROOT / "src/io/naiwa/companion/MainActivity.java").read_text("utf-8")
-    startup = source.split("void onCreate(Bundle state)", 1)[1].split('console.section(', 1)[0]
+    startup = source.split("void onCreate(Bundle state)", 1)[1].split("console.section(", 1)[0]
     content = startup.index("setContentView(console)")
     assert startup.index("FLAG_SECURE") < content < startup.index("window.getInsetsController()")
 

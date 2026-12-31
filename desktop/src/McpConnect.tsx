@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {call,clients,message} from './api'
 import type {Client} from './api'
+import {Icon} from './art'
 import {useDesk} from './desk'
 import './connectMcp.css'
 
@@ -36,7 +37,7 @@ export function McpRow({row,receipt,locked,preview,undo}:{
       {receipt&&<button className="text-btn" disabled={locked}
         aria-label={'撤销 '+clients[client]+' 写入并恢复备份'} onClick={e=>{if(e.isTrusted)undo()}}>撤销</button>}
     </div>
-    {receipt&&<small className={receipt.verified?'':'amber'}>{receipt.verified?
+    {receipt&&<small className={receipt.verified?'state-in':'amber state-in'} role="status">{receipt.verified?
       'stdio 握手和工具清单验证通过。请重载客户端。':
       '已写入并备份，但 stdio 验证失败。可撤销后检查工作台与客户端设置。'}</small>}
   </li>
@@ -46,7 +47,7 @@ export function McpReview({data,locked,apply,cancel}:{
   data:Preview;locked:boolean;apply:()=>void;cancel:()=>void
 }){
   const [expanded,set]=useState(false)
-  return <div className="mcp-review">
+  return <div className="mcp-review state-in">
     <h3>{clients[data.client]} · 变更预览</h3>
     <code>{data.path}</code>
     <pre className="scroll" tabIndex={0}>{data.diff}</pre>
@@ -69,6 +70,7 @@ export function McpConnect(){
   const [rows,show]=useState<Row[]>([])
   const [review,select]=useState<Preview>()
   const [busy,setBusy]=useState(false)
+  const [scanning,scan]=useState(false)
   const [scanError,scanFailed]=useState(false)
   const [error,fail]=useState(''),[note,notice]=useState('')
   const pending=useRef(false)
@@ -80,11 +82,14 @@ export function McpConnect(){
   async function refresh(){
     if(!active.current||pending.current)return
     const n=++revision.current
+    scan(true)
     try{
       const {clients}=await call('mcp_scan')
       if(n===revision.current){show(clients);scanFailed(false)}
     }catch{
       if(n===revision.current)scanFailed(true)
+    }finally{
+      if(n===revision.current)scan(false)
     }
   }
   useEffect(()=>{
@@ -100,7 +105,7 @@ export function McpConnect(){
     if(!active.current||pending.current)return
     pending.current=true
     revision.current++
-    setBusy(true);fail('');notice('')
+    scan(false);setBusy(true);fail('');notice('')
     try{
       await fn()
     }catch(e){
@@ -138,7 +143,8 @@ export function McpConnect(){
   return <section className="panel mcp-connect" aria-label="本机 MCP 客户端">
     <div className="row between">
       <h3>本机客户端</h3>
-      {!demo&&<button className="text-btn" disabled={busy||!!review} onClick={()=>void refresh()}>重新检测</button>}
+      {!demo&&<button className={scanning?'text-btn turning':'text-btn'} aria-busy={scanning}
+        disabled={busy||!!review} onClick={()=>void refresh()}><Icon name="refresh" size={14}/>{scanning?'检测中…':'重新检测'}</button>}
     </div>
     {demo?<p>离线演示不检查本机配置。请在真机模式接入客户端，或在下方预览注册模板。</p>:<>
       <p>只读检查 7 个默认配置文件。「已连接」表示已识别本机注册，客户端是否加载请在重启后核实。</p>
@@ -151,7 +157,7 @@ export function McpConnect(){
       </div>
       {Object.values(latest).some(Boolean)&&<small>本次会话写入后 5 分钟内可撤销。文件或备份有变化时停止恢复。</small>}
       {error&&<p role="alert" className="amber">{error}</p>}
-      {note&&<p role="status">{note}</p>}
+      {note&&<p role="status" className="state-in">{note}</p>}
       <small>未检测到、使用自定义路径或已有同名项时，可在下方手动选择配置文件。</small>
     </>}
   </section>

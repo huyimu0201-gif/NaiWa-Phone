@@ -13,6 +13,7 @@ import java.security.SecureRandom;
 
 /** No Android dependency, so the exact boundary checks can run on a host JVM. */
 final class Wire {
+    static final int CONTROL_BUFFER = 16 * 1024;
     private static final SecureRandom RNG = new SecureRandom();
     private static final char[] DIGITS = "0123456789abcdef".toCharArray();
     private Wire() {}
@@ -23,11 +24,13 @@ final class Wire {
         return result.toString();
     }
 
-    static String token() {
+    static byte[] tokenBytes() {
         byte[] bytes = new byte[16];
         RNG.nextBytes(bytes);
-        return hex(bytes);
+        return bytes;
     }
+
+    static String token() { return hex(tokenBytes()); }
 
     static byte[] bounded(InputStream input, int max) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -42,7 +45,10 @@ final class Wire {
     }
 
     static String read(DataInputStream input) throws IOException {
-        int length = input.readInt();
+        return read(input, input.readInt());
+    }
+
+    static String read(DataInputStream input, int length) throws IOException {
         if (length <= 0 || length > 65536) throw new IOException();
         byte[] bytes = new byte[length];
         input.readFully(bytes);
@@ -52,8 +58,12 @@ final class Wire {
     static void write(DataOutputStream output, String message) throws IOException {
         byte[] bytes = message.getBytes(StandardCharsets.UTF_8);
         if (bytes.length == 0 || bytes.length > 2 * 1024 * 1024) throw new IOException();
+        // Keep the length and the start of large replies in the same TLS write.
+        // A single oversized write would flush the four-byte length on its own.
+        int first = Math.min(bytes.length, CONTROL_BUFFER - Integer.BYTES);
         output.writeInt(bytes.length);
-        output.write(bytes);
+        output.write(bytes, 0, first);
+        if (first < bytes.length) output.write(bytes, first, bytes.length - first);
         output.flush();
     }
 

@@ -10,13 +10,11 @@
   box-shadow:var(--glass-shadow);
   backdrop-filter:blur(18px) saturate(165%);
   -webkit-backdrop-filter:blur(18px) saturate(165%);
-  transition:transform var(--space-motion),box-shadow var(--effect-motion),opacity var(--effect-motion)
+  transition:transform var(--space-motion),opacity var(--effect-motion)
 }
 .pet-dock.active-dock{
   box-shadow:var(--glass-shadow),0 0 0 1px var(--accent-line)
 }
-.studio .pet-dock{top:calc(100% + 22px)}
-.studio .pet-dock:hover{transform:translateX(-50%) translateY(-2px)}
 .pet-dock.collapsed{height:36px;top:calc(100% + 16px);padding:4px;gap:4px}
 /* Keep the demo shortcuts in the reserved strip, clear of the live screen. */
 .compact .pet-dock.collapsed{opacity:0;transition:opacity var(--effect-motion)}
@@ -52,50 +50,33 @@
 .pet-row,.pet{display:flex;align-items:center;white-space:nowrap;min-width:0}
 .pet-row{height:100%;gap:8px;--size:42px}
 .pet{gap:6px;position:relative;padding:0;border-radius:14px;background:transparent;overflow:visible;
-  --pet-near:0;--pet-lift:0px;--pet-lean:0deg;--pet-scale:1;
-  transform:translateY(var(--pet-lift)) scale(var(--pet-scale)) rotate(var(--pet-lean));
-  transition:transform var(--space-motion)}
+  --pet-near:0;--pet-lift:0px;--pet-lean:0deg;--pet-scale:1}
 .pet:hover:not(:disabled){background-color:transparent}
-.pet:active:not(:disabled){transform:translateY(calc(var(--pet-lift) + 1px)) scale(calc(var(--pet-scale) * .92)) rotate(var(--pet-lean))}
-/* Perch silhouette playfully along the top glass rim of the dock. */
-.pet-dock .pet-perched .naiwa{margin-top:-18px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.22))}
-.studio-pet-perch .pet-perched .naiwa{margin-top:0;filter:drop-shadow(0 3px 5px rgba(0,0,0,.24))}
-
-/* Cursor-aware proximity + direct hover playful bounce & aura */
-.pet-perched:hover:not(:disabled){
-  transform:translateY(min(var(--pet-lift),-6px)) scale(max(var(--pet-scale),1.12)) rotate(var(--pet-lean))
-}
-.pet-perched:nth-child(odd):hover:not(:disabled) .naiwa{animation:pet-perk-l 380ms cubic-bezier(.22,1.25,.36,1) 1}
-.pet-perched:nth-child(even):hover:not(:disabled) .naiwa{animation:pet-perk-r 380ms cubic-bezier(.22,1.25,.36,1) 1}
+.pet:active:not(:disabled){transform:none;scale:none}
 .pet-perched:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-@keyframes pet-perk-l{
-  0%{transform:translateY(0) rotate(0deg)}
-  45%{transform:translateY(-3.5px) rotate(-5deg) scale(1.04)}
-  100%{transform:translateY(0) rotate(0deg)}
-}
-@keyframes pet-perk-r{
-  0%{transform:translateY(0) rotate(0deg)}
-  45%{transform:translateY(-3.5px) rotate(5deg) scale(1.04)}
-  100%{transform:translateY(0) rotate(0deg)}
-}
 
-/* Click micro-feedback spring hop (one-shot CSS keyframe, zero rAF). */
-.pet-perched.hopping .naiwa{animation:pet-hop 520ms cubic-bezier(.22,1.32,.36,1) 1!important}
-@keyframes pet-hop{
-  0%{transform:translateY(0) scale(1)}
-  28%{transform:translateY(-12px) scale(1.10,.92)}
-  58%{transform:translateY(1.5px) scale(.94,1.07)}
-  80%{transform:translateY(-3px) scale(1.03,.98)}
-  100%{transform:translateY(0) scale(1)}
+/* Keep pointer hit boxes still while the portraits follow the cursor. */
+.pet-perched .naiwa{
+  filter:drop-shadow(0 3px 4px rgba(0,0,0,.22));
+  transform:translateY(var(--pet-lift)) scale(var(--pet-scale)) rotate(var(--pet-lean));
+  transition:transform var(--state-motion)
+}
+.pet-dock .pet-perched .naiwa{margin-top:-18px}
+@media(prefers-reduced-motion:no-preference){
+  main:not(.reduce) .pet-perched:active .naiwa{
+    transform:translateY(1px) scale(.94);transition:transform var(--feedback-motion)
+  }
 }
 
 /* Hover / click frosted-glass floating chirp tooltip above each perched pet. */
 .pet-bubble{
-  position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%) translateY(5px) scale(.92);
-  display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:99px;
-  font-size:10.5px;font-weight:600;line-height:1.35;white-space:nowrap;pointer-events:none;opacity:0;z-index:12;
+  position:absolute;left:50%;bottom:calc(100% + 12px);translate:-50% 0;
+  transform:translateY(3px) scale(.97);transform-origin:bottom;visibility:hidden;
+  display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:12px;
+  width:max-content;max-width:min(60vw,180px);white-space:normal;overflow-wrap:anywhere;
+  font-size:10.5px;font-weight:600;line-height:1.35;pointer-events:none;opacity:0;z-index:12;
   color:var(--fg);background:var(--island-bg);box-shadow:var(--island-shadow);
-  transition:opacity var(--effect-motion),transform var(--space-motion)
+  transition:opacity var(--exit-motion),transform var(--exit-motion),visibility var(--exit-motion)
 }
 .pet-bubble-dot{
   width:6px;height:6px;border-radius:50%;flex-shrink:0;background:var(--accent);
@@ -107,14 +88,24 @@
 .role-agy .pet-bubble-dot{background:#e88cff}
 .role-cursor .pet-bubble-dot{background:#66dcff}
 .role-muse .pet-bubble-dot{background:#d8abff}
-.pet-perched:is(:hover,:focus-visible,[data-chirp="1"]) .pet-bubble{
-  opacity:1;transform:translateX(-50%) translateY(0) scale(1)
+.pet-perched:is(:focus-visible,[data-chirp="1"]) .pet-bubble{
+  opacity:1;visibility:visible;transform:none;
+  transition:opacity var(--state-motion),transform var(--state-motion)
 }
-.pet-row .pet-perched:first-child .pet-bubble{left:0;transform:translateY(5px) scale(.92)}
-.pet-row .pet-perched:first-child:is(:hover,:focus-visible,[data-chirp="1"]) .pet-bubble{transform:translateY(0) scale(1)}
-.pet-row .pet-perched:last-child:not(:first-child) .pet-bubble{left:auto;right:0;transform:translateY(5px) scale(.92)}
-.pet-row .pet-perched:last-child:not(:first-child):is(:hover,:focus-visible,[data-chirp="1"]) .pet-bubble{transform:translateY(0) scale(1)}
-.pet-row .pet-perched:not(:hover):not(:focus-visible):not([data-chirp="1"]) .pet-bubble{visibility:hidden}
+@media(hover:hover) and (pointer:fine){
+  .pet-perched:hover .pet-bubble{
+    opacity:1;visibility:visible;transform:none;
+    transition:opacity var(--state-motion),transform var(--state-motion)
+  }
+}
+.pet-perched:first-child:not(:only-child) .pet-bubble{left:0;translate:none;transform-origin:bottom left}
+.pet-perched:last-child:not(:first-child) .pet-bubble,.pet-row.resting .pet-perched:nth-last-child(2) .pet-bubble{
+  left:auto;right:0;translate:none;transform-origin:bottom right
+}
+@media(max-width:380px){
+  :is(.studio-pet-perch,.pet-row[data-count="5"],.pet-row[data-count="6"]) .pet-perched:nth-child(2) .pet-bubble{translate:-25% 0}
+  .studio-pet-perch .pet-perched:nth-child(5) .pet-bubble{translate:-75% 0}
+}
 
 .pet-label{display:block;line-height:1.34;text-align:left;font-size:11px;min-width:30px}
 .pet-label b{display:block;font-weight:600;color:var(--fg)}
@@ -136,8 +127,6 @@
   height:var(--size);
   isolation:isolate;
 }
-/* Species-harmonized radial aura glow driven by proximity, hover, hop, or active working state.
-   Zero filter cost and zero infinite animations while idle/resting. */
 .naiwa::before{
   content:"";position:absolute;inset:-6px;border-radius:50%;z-index:-1;pointer-events:none;
   background:radial-gradient(circle,color-mix(in srgb,var(--light) 40%,transparent) 0%,transparent 72%);
@@ -148,11 +137,14 @@
 [data-tone=light] .naiwa::before{
   background:radial-gradient(circle,color-mix(in srgb,var(--light) 30%,transparent) 0%,transparent 72%)
 }
-.pet-perched:is(:hover,:focus-visible,.hopping) .naiwa::before{
+.pet-perched:is(:focus-visible,[data-chirp="1"]) .naiwa::before{
   opacity:1;transform:scale(1.16)
 }
+@media(hover:hover) and (pointer:fine){
+  .pet-perched:hover .naiwa::before{opacity:1;transform:scale(1.16)}
+}
 .naiwa.pose-working::before{
-  opacity:.85;animation:pet-aura 3.0s ease-in-out infinite
+  opacity:.75
 }
 .naiwa.dragon{--light:#d6b2ff}
 .naiwa.clawd{--light:#ff9263}
@@ -182,45 +174,25 @@
 .pose-handoff{--signal:#c1c3ff}
 .pose-done{--signal:#6ff4b1}
 .pose-error{--signal:#ff8d82}
-.pet-signal{width:37%;height:37%;position:absolute;right:-4%;bottom:-5%;color:var(--signal)}
-.pet-flourish,.pet-confetti{overflow:visible;color:var(--light);pointer-events:none}
-.pet-confetti{color:#fff3ad}
-.pet-flourish{opacity:0;transition:opacity var(--effect-motion),transform var(--space-motion)}
-.pet-perched:is(:hover,:focus-visible) .pet-flourish{opacity:.95;transform:translateY(-2.5px) scale(1.06)}
-.pet-perched.hopping .pet-flourish{animation:pet-flourish-pop 640ms cubic-bezier(.22,1,.36,1) 1}
-@keyframes pet-flourish-pop{
-  0%{opacity:0;transform:translateY(2px) scale(.8)}
-  35%{opacity:1;transform:translateY(-4px) scale(1.16)}
-  100%{opacity:0;transform:translateY(-7px) scale(1.05)}
+.pet-signal{
+  width:37%;height:37%;position:absolute;right:-4%;bottom:-5%;color:var(--signal);
+  transform-origin:center;transition:opacity var(--state-motion),transform var(--space-motion)
 }
-.pose-working.dragon .pet-figure{animation:dragon-lift 2.1s ease-in-out infinite}
-.pose-working.clawd .pet-figure{animation:clawd-tick 2.6s ease-in-out infinite}
-.pose-working.whale .pet-figure{animation:whale-drift 3.3s ease-in-out infinite}
-.pose-working.cat .pet-figure{animation:cat-tilt 3s ease-in-out infinite}
-.pose-working.fox .pet-figure{animation:clawd-tick 2.8s ease-in-out infinite}
-.pose-working.rabbit .pet-figure{animation:dragon-lift 2.4s ease-in-out infinite}
-.pose-working .pet-flourish{animation:pet-wisp 3.3s ease-out infinite}
-.clawd .pet-flourish{animation-delay:.5s}
-.whale .pet-flourish{animation-delay:1s}
-.cat .pet-flourish{animation-delay:1.6s}
-.pose-working .quill{animation:write 1.9s ease-in-out infinite}
-.pose-approval_pending .bell{transform-origin:12px 6px;animation:ring .85s ease-in-out 3}
-.pose-approval_pending :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:attention 1.35s ease-out 2}
-.pose-done :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:cheer .85s ease-out 2}
-.pose-done .pet-confetti{animation:pet-wisp 1.4s ease-out 2}
-.pose-error :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:pet-no .42s ease-in-out 2}
-.pose-handoff :is(.pet-portrait,.pet-figure,.dragon-pearl,.silhouette){animation:attention 1s ease-out}
-@keyframes pet-aura{0%,100%{opacity:.55;transform:scale(.94)}50%{opacity:1;transform:scale(1.08)}}
-@keyframes dragon-lift{50%{transform:translateY(-2.5px)}}
-@keyframes clawd-tick{15%,45%{transform:rotate(3.5deg)}30%{transform:rotate(-3.5deg)}}
-@keyframes whale-drift{33%{transform:translate(-.8px,-1.2px) rotate(-3deg)}67%{transform:translate(.8px,-2.2px) rotate(2.5deg)}}
-@keyframes cat-tilt{25%,40%{transform:rotate(-5.5deg)}65%{transform:rotate(1.5deg)}}
-@keyframes pet-wisp{0%,65%,100%{transform:translateY(0);opacity:0}20%,38%{transform:translateY(-2px);opacity:1}60%{transform:translateY(-4px);opacity:0}}
-@keyframes write{25%,55%{transform:translate(1px,-1px)}40%{transform:translate(-1px,0)}}
-@keyframes ring{22%,62%{transform:rotate(18deg)}42%,80%{transform:rotate(-16deg)}}
-@keyframes attention{35%{transform:translateY(-2.5px) rotate(-5deg)}}
-@keyframes cheer{35%{transform:translateY(-4px) rotate(4deg)}70%{transform:translateY(-1px) rotate(-2deg)}}
-@keyframes pet-no{25%,75%{transform:translateX(2px)}50%{transform:translateX(-2px)}}
+.pet-flourish,.pet-confetti{overflow:visible;color:var(--light);pointer-events:none}
+.pet-confetti{color:#fff3ad;transition:opacity var(--state-motion),transform var(--space-motion)}
+.pet-flourish{opacity:0;transition:opacity var(--state-motion),transform var(--space-motion)}
+.pet-perched:is(:focus-visible,[data-chirp="1"]) .pet-flourish{opacity:.95;transform:translateY(-2px) scale(1.04)}
+@media(hover:hover) and (pointer:fine){
+  .pet-perched:hover .pet-flourish{opacity:.95;transform:translateY(-2px) scale(1.04)}
+}
+.pet-figure{transition:transform var(--space-motion)}
+.pose-approval_pending .pet-figure{transform:translateY(-1px) rotate(-3deg)}
+.pose-done .pet-figure{transform:translateY(-1px) rotate(2deg)}
+.pose-error .pet-figure,.pose-denied .pet-figure{transform:translateY(1px) scale(.96)}
+@starting-style{
+  .pet-signal{opacity:.5;transform:scale(.78)}
+  .pet-confetti{opacity:0;transform:translateY(2px) scale(.9)}
+}
 
 @container(max-width:430px){
   .compact .pet-row[data-count="4"]{--size:40px;gap:12px}

@@ -1,4 +1,4 @@
-# Releasing NaiWa Phone 0.5.0 for Windows x64
+# Releasing NaiWa Phone 0.6.0 for Windows x64
 
 Closing the main window hides it to the system tray. The local service and MCP bridge stay available. A new approval request can restore the window. Choose **退出 NaiWa Phone** from the tray before replacing a build.
 
@@ -63,6 +63,6 @@ After the frontend build, run `python tools/probe_themes.py` with Playwright, Pi
 
 ## GitHub review
 
-[CI](../.github/workflows/ci.yml) runs without signing secrets on pull requests, branch pushes and calls from [Release](../.github/workflows/release.yml). A matching tag such as `v0.5.0` runs CI before packaging. Configure `NAIWA_APK_KEYSTORE_B64`, `NAIWA_APK_PASSWORD` and `NAIWA_APK_CERT_SHA256` only for releases with an established identity. Protect release tags. The signing step alone receives those values.
+[CI](../.github/workflows/ci.yml) runs without signing secrets on pull requests, branch pushes and calls from [Release](../.github/workflows/release.yml). A matching tag such as `v0.6.0` runs CI before packaging. Configure `NAIWA_APK_KEYSTORE_B64`, `NAIWA_APK_PASSWORD` and `NAIWA_APK_CERT_SHA256` only for releases with an established identity. Protect release tags. The signing step alone receives those values.
 
 The build uploads the verified downloads as an Actions artifact. A separate job has permission to create a **draft** GitHub release. Review the checksums, certificate fingerprint, permissions and hardware results before publishing the draft manually. Never stage the cache, runtime directory, signed files or a signing identity.

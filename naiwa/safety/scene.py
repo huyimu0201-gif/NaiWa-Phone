@@ -145,10 +145,12 @@ class Scene:
         # (clocks, progress tips, passive decoration) cannot confirm an action.
         for child in captions:
             label = stable_label(child["text"])
-            if label and any(
-                inside(child["box"], rect) for rect in regions.get(child["window"], ())
-            ):
-                signature.update(repr((child["window"], child["box"], label)).encode())
+            if not label:
+                continue
+            for rect in regions.get(child["window"], ()):
+                if inside(child["box"], rect):
+                    signature.update(repr((child["window"], child["box"], label)).encode())
+                    break
         if self._editor:
             signature.update(self._editor.evidence.digest())
             if self._editor.prefix:

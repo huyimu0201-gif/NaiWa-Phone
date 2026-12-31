@@ -30,7 +30,16 @@ export const move=(e:PointerEvent)=>{
 export function AgentBar({low=false,relocate}:{low?:boolean;relocate?:(low:boolean)=>void}){
   const d=useDesk(),s=d.surface
   const still=useStill()
-  const origin=useRef<number>()
+  const drag=useRef<{id:number;mount:HTMLElement;start:number;y:number;limit:number}>()
+  function release(id:number,y?:number){
+    const held=drag.current
+    if(!held||held.id!==id)return
+    drag.current=undefined
+    if(y!==undefined&&Math.abs(y-held.start)>20)relocate?.(y>held.start)
+    delete held.mount.dataset.dragging
+    held.mount.style.transform=''
+  }
+  useLayoutEffect(()=>()=>{if(drag.current)release(drag.current.id)},[s?.device,d.presented,d.sheet,!!d.reviewing])
   if(!s||!d.presented||d.reviewing||d.sheet||(!s.busy&&!s.human))return null
   const name=agentName(d.snapshot,s.device,!s.human)
   const title=s.human?'已接管本设备':name||'Agent · 本设备'
@@ -38,14 +47,23 @@ export function AgentBar({low=false,relocate}:{low?:boolean;relocate?:(low:boole
   return <div className={'agent-bar'+(low?' low':'')+(s.human?' human':'')} data-testid="agent-bar"
     title={title+' · '+s.device+' · '+hint+(relocate?' · 上下拖动可移开':'')}
     onPointerDown={e=>{
-      if(relocate&&e.button===0&&!(e.target as Element).closest('button')){
-        origin.current=e.clientY;e.currentTarget.setPointerCapture(e.pointerId)
-      }
-    }} onPointerUp={e=>{
-      if(origin.current!==undefined&&Math.abs(e.clientY-origin.current)>20)relocate?.(e.clientY>origin.current)
-      origin.current=undefined
-    }} onLostPointerCapture={()=>origin.current=undefined}>
-    <Icon name={s.human?'hand':name?'agent':'eye'} size={17}/>
+      if(!relocate||!e.isPrimary||e.button!==0||(e.target as Element).closest('button'))return
+      const pill=e.currentTarget.closest<HTMLElement>('.capsule-origin')
+      const mount=pill?.parentElement,slot=mount?.parentElement
+      if(!mount||!slot||!pill)return
+      const y=pill.getBoundingClientRect().top-slot.getBoundingClientRect().top
+      drag.current={id:e.pointerId,mount,start:e.clientY,y,limit:Math.max(0,slot.clientHeight-pill.offsetHeight)}
+      mount.dataset.dragging='true'
+      mount.style.transform='translateY('+y+'px)'
+      e.currentTarget.setPointerCapture(e.pointerId)
+    }} onPointerMove={e=>{
+      const held=drag.current
+      if(held?.id!==e.pointerId)return
+      const y=Math.min(held.limit,Math.max(0,held.y+e.clientY-held.start))
+      held.mount.style.transform='translateY('+y+'px)'
+    }} onPointerUp={e=>release(e.pointerId,e.clientY)} onPointerCancel={e=>release(e.pointerId)}
+    onLostPointerCapture={e=>release(e.pointerId)}>
+    <span className="bar-icon state-change" key={'icon-'+s.human}><Icon name={s.human?'hand':name?'agent':'eye'} size={17}/></span>
     {d.host.studio?<span>{title}{s.human&&' · '+s.device}<em>{hint}</em></span>:
       <m.span key={String(s.human)} initial={still?false:{opacity:0}} animate={{opacity:1}} transition={transitionFor(still)}>
         {s.human?'你已接管':title}
@@ -126,7 +144,7 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
   const showRim=view==='approval'||view==='handoff'||view==='agent'||view==='confirm'||bgPending.length>0
   const showBeam=view==='approval'||view==='agent'
   const rimTone=view==='approval'||bgPending.length>0?'warn':view==='handoff'?'handoff':'accent'
-  const shape=[view,controls,lower,notice,bgPending.length,modal?.id].join('/')
+  const shape=[view,controls,notice,bgPending.length,modal?.id].join('/')
   useLayoutEffect(()=>{
     const home=slot.current!,top=dialog.current
     mount.className='capsule-mount'
@@ -206,6 +224,7 @@ function shortcuts(e:KeyboardEvent){
   if(d.tutorial||document.querySelector('.local-confirm[open]'))return
   if(!e.isTrusted||e.isComposing||d.reviewing||e.repeat)return
   const k=e.key.toLowerCase()
+  if(k==='escape'&&document.querySelector('.titlebar [aria-haspopup=dialog][aria-expanded=true]'))return
   if(k==='escape'&&d.sheet){e.preventDefault();sheet('');return}
   if(e.ctrlKey&&['=','+','-','0'].includes(k)){
     e.preventDefault()
@@ -260,7 +279,7 @@ export function Handset(){
     if(v)set(true);else leave()
   }
   function track(e:PointerEvent){
-    if(e.buttons||d.sheet||d.reviewing||!d.visible||locked.current)return
+    if(d.host.studio||e.buttons||e.pointerType==='touch'||d.sheet||d.reviewing||!d.visible||locked.current)return
     const r=e.currentTarget.getBoundingClientRect()
     // Only user motion changes hover intent. Layout springs can generate
     // pointerenter/leave events under a stationary cursor as the pill moves.

@@ -2,6 +2,7 @@
 package io.naiwa.companion;
 
 import io.naiwa.access.TextEdit;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -211,6 +212,22 @@ public final class BoundaryChecks {
         String message = "{\"text\":\"汉字🙂\"}";
         Wire.write(new DataOutputStream(data), message);
         check(message.equals(Wire.read(new DataInputStream(new ByteArrayInputStream(data.toByteArray())))));
+        for (int size : new int[]{16379, 16380, 16381, 32768, 65536}) {
+            char[] chars = new char[size];
+            Arrays.fill(chars, 'x');
+            String large = new String(chars);
+            ByteArrayOutputStream sink = new ByteArrayOutputStream() {
+                @Override public void write(byte[] part, int offset, int length) {
+                    if (size() == 0) check(length == Math.min(size + 4, Wire.CONTROL_BUFFER));
+                    super.write(part, offset, length);
+                }
+            };
+            DataOutputStream buffered = new DataOutputStream(new BufferedOutputStream(sink, Wire.CONTROL_BUFFER));
+            Wire.write(buffered, large);
+            Wire.write(buffered, message);
+            DataInputStream replies = new DataInputStream(new ByteArrayInputStream(sink.toByteArray()));
+            check(large.equals(Wire.read(replies)) && message.equals(Wire.read(replies)) && replies.available() == 0);
+        }
         for (byte[] invalid : new byte[][]{{0, 0, 0, 0}, {-1, -1, -1, -1}, {0, 1, 0, 1},
                 {0, 0, 0, 1, -1}, {0, 0, 0, 2, 65}}) {
             try {

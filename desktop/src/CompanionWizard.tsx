@@ -11,7 +11,7 @@ function Fingerprint({name,pin,checked,change}:{
 }){
   return <div className="companion-pin">
     <b>{name} · SHA-256</b>
-    {pin?<><code dir="ltr">{showPin(pin)}</code>
+    {pin?<><code className="state-in" dir="ltr">{showPin(pin)}</code>
       <label><input type="checkbox" checked={checked} onChange={e=>{
         if(e.isTrusted)change(e.currentTarget.checked)
       }}/>已与手机逐位核对{name}指纹</label>
@@ -45,7 +45,7 @@ export function CompanionWizard(){
     return ()=>{current.current=false}
   },[available])
 
-  if(d.host.demo)return <section className="panel companion">
+  if(d.host.demo)return <section className="panel companion state-in">
     <h3>Companion · 加密主屏</h3>
     <p>在真机模式中生成电脑证书、交换公开证书并核对指纹，最后保存配置。离线演示不创建密钥，也不连接手机。</p>
   </section>
@@ -88,13 +88,13 @@ export function CompanionWizard(){
     void discover()
     await connect({profile,codec,fps,device:alias,route:'secure',virtual:false})
   }
-  return <section className="panel companion" aria-label="Companion 配对向导">
-    <ol className="companion-progress" aria-label="配对进度">
+  return <section className="panel companion" aria-label="Companion 配对向导" aria-busy={busy}>
+    <ol className="companion-progress" data-step={step} aria-label="配对进度">
       {['电脑证书','核对双方指纹','连接主屏'].map((title,i)=>
         <li key={title} aria-current={step===i+1?'step':undefined}>{i+1}　{title}</li>)}
     </ol>
-    {step===1?<div className="companion-grid">
-      <div className="companion-form" key={String(create)}>
+    {step===1?<div className="companion-grid" key={step}>
+      <div className="companion-form state-in" key={String(create)}>
         <label>中性别名<input autoComplete="off" spellCheck={false} value={alias} disabled={busy}
           maxLength={10} onChange={e=>setAlias(e.target.value)} placeholder="phone-1"/></label>
         <label>私钥口令<input ref={password} type="password" autoComplete="new-password"
@@ -112,7 +112,7 @@ export function CompanionWizard(){
         <p>口令仅在内存中使用。请妥善保管，重启后需要用它解锁。加密私钥始终留在电脑上。</p>
         <p>请由机主在手机上手动确认录屏。若要操控，还需开启无障碍并允许本次操控。</p>
       </div>
-    </div>:identity&&!configure?<div className="companion-form">
+    </div>:identity&&!configure?<div className="companion-form state-in" key={step}>
       <h3>只交换公开证书 · {alias}</h3>
       <p>将 desktop.crt 传到手机，在 Companion 点「选择电脑公开证书」。核对电脑指纹后再在手机上确认。将手机导出的 phone.crt 传回本机。若已配对，可直接核对保存的指纹。</p>
       <div className="companion-grid">
@@ -135,18 +135,18 @@ export function CompanionWizard(){
       <button className="primary" disabled={busy||!verified} onClick={e=>{
         if(e.isTrusted&&verified){setError('');setConfigure(true)}
       }}>两组指纹均已核对，继续</button>
-    </div>:<div className="companion-grid">
+    </div>:<div className="companion-grid state-in" key={step}>
       <div className="companion-form">
         <h3>{alias} · 双向 TLS</h3>
         <label>手机局域网 IPv4<input autoComplete="off" inputMode="decimal" disabled={saved||busy}
           value={host} onChange={e=>setHost(e.target.value)} placeholder="手机投屏页显示的地址" maxLength={15}/></label>
         <label>端口<input inputMode="numeric" value={port} maxLength={5} disabled={saved||busy}
           onChange={e=>setPort(e.target.value.replace(/\D/g,''))}/></label>
-        {saved?<><p role="status">已生成并校验本机 config.json。</p>
+        {saved?<><p className="state-in" role="status">已生成并校验本机 config.json。</p>
           <button className="primary" disabled={!available||busy||d.busy||!!d.reviewing}
-            onClick={e=>void run(e,open)}>连接加密主屏</button></>:
+            onClick={e=>void run(e,open)}>{busy?'正在连接…':'连接加密主屏'}</button></>:
           <button className="primary" disabled={busy||!verified||!host.trim()||!port}
-            onClick={e=>void run(e,save)}>保存并校验配置</button>}
+            onClick={e=>void run(e,save)}>{busy?'正在校验…':'保存并校验配置'}</button>}
       </div>
       <div>
         <h3>在手机上开始加密投屏</h3>

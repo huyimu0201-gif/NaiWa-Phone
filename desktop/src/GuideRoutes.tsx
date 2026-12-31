@@ -28,20 +28,15 @@ const tools=[
 // Replace the old step immediately. No exit queue, retained canvases or stale
 // controls while the next page settles.
 export function GuideTurn({children,immediate=false}:{children:ReactNode;immediate?:boolean}){
-  const still=useStill()
-  return <m.div className="guide-turn" initial={still||immediate?false:{opacity:0,y:6}}
-    animate={{opacity:1,y:0}} transition={transitionFor(still)}>
+  return <div className={immediate?'guide-turn':'guide-turn state-in'}>
     {children}
-  </m.div>
+  </div>
 }
 
 function Disclosure({className,label,children}:{className:string;label:string;children:ReactNode}){
-  const [open,setOpen]=useState(false)
-  const still=useStill()
-  return <details className={className} onToggle={e=>setOpen(e.currentTarget.open)}>
+  return <details className={className}>
     <summary>{label}</summary>
-    <m.div initial={false} animate={{opacity:open?1:0,y:open?0:-4}}
-      transition={transitionFor(still||!open)}>{children}</m.div>
+    <div>{children}</div>
   </details>
 }
 
@@ -70,7 +65,7 @@ function Snippet({text,label,prose=false}:{text:string;label:string;prose?:boole
   return <div className="route-snippet">
     <div ref={content}>{prose?<p>{text}</p>:<pre>{text}</pre>}</div>
     <button type="button" className="text-btn" aria-live="polite" onClick={e=>{if(e.isTrusted)void copy()}}>
-      <Icon name={status==='已复制'?'check':'document'} size={15}/>{status||label}
+      <Icon name={status==='已复制'?'check':'document'} size={15}/><span key={status} className="state-in">{status||label}</span>
     </button>
   </div>
 }
@@ -114,9 +109,9 @@ export function ConfigLocation({client}:{client:Client}){
       <span>默认配置文件路径</span>
     </div>
     <div className="config-path-row">
-      <code ref={code}>{path}</code>
+      <code ref={code} className="state-in" key={client}>{path}</code>
       <button type="button" className="text-btn" aria-live="polite" onClick={e=>{if(e.isTrusted)void copy()}}>
-        <Icon name={status==='已复制'?'check':'document'} size={14}/>{status||'复制路径'}
+        <Icon name={status==='已复制'?'check':'document'} size={14}/><span key={status} className="state-in">{status||'复制路径'}</span>
       </button>
     </div>
     <p className="config-location-hint">常用位置 · {hint}</p>

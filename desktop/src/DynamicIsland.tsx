@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useState} from 'react'
 import * as m from 'motion/react-m'
 import {agents,defaults,describeQuality,display,phases,planReconnect,profiles,routes,targetOf,verifyReconnect} from './api'
 import type {Agent,AgentName,Options,Phase,Profile,ReconnectPlan} from './api'
@@ -11,6 +11,7 @@ import {RollingText,useRollingNumber} from './NumberRoll'
 import {usePointerPrism} from './optics'
 import {Pet} from './Pets'
 import {ThemeGrid} from './ThemePicker'
+import {TitlePopover,useTitlePopover} from './TitlePopover'
 import {useStill} from './transition'
 import type {VideoMetrics} from './video'
 import type {Theme} from './workspace'
@@ -173,13 +174,12 @@ const fpsList:(60|90|120)[]=[60,90,120]
 export function DynamicIsland({theme}:{theme:Theme}){
   const d=useDesk()
   const still=useStill()
-  const [open,setOpen]=useState(false)
+  const popover=useTitlePopover()
+  const {open,close}=popover
   const [fps,setFps]=useState<number|undefined>(undefined)
   const [confirmPlan,setConfirmPlan]=useState<ReconnectPlan|undefined>(undefined)
-  const host=useRef<HTMLDivElement>(null)
   const transition=transitionFor(still)
   const shellPrism=usePointerPrism<HTMLDivElement>()
-  const popoverPrism=usePointerPrism<HTMLDivElement>()
 
   // Sample canvas FPS once per second strictly while a live mirror is presented.
   // Zero timers and zero rAF when resting/idle.
@@ -203,29 +203,6 @@ export function DynamicIsland({theme}:{theme:Theme}){
     const timer=window.setInterval(sample,1000)
     return ()=>window.clearInterval(timer)
   },[d.presented,d.surface?.video.stream,d.visible])
-
-  useEffect(()=>{
-    if(d.reviewing)setOpen(false)
-  },[!!d.reviewing])
-
-  useEffect(()=>{
-    if(!open)return
-    const onPointer=(e:PointerEvent)=>{
-      if(!host.current?.contains(e.target as Node))setOpen(false)
-    }
-    const onKey=(e:KeyboardEvent)=>{
-      if(e.key==='Escape')setOpen(false)
-    }
-    const onBlur=()=>setOpen(false)
-    window.addEventListener('pointerdown',onPointer,true)
-    window.addEventListener('keydown',onKey)
-    window.addEventListener('blur',onBlur)
-    return ()=>{
-      window.removeEventListener('pointerdown',onPointer,true)
-      window.removeEventListener('keydown',onKey)
-      window.removeEventListener('blur',onBlur)
-    }
-  },[open])
 
   const model=deriveIsland(d,fps)
   const bgPending=backgroundPending(d)
@@ -271,7 +248,7 @@ export function DynamicIsland({theme}:{theme:Theme}){
       void connect(next)
     }else{
       setConfirmPlan(undefined)
-      setOpen(false)
+      close()
       if(d.page!=='overview')void navigate('overview')
       sheet('connect')
     }
@@ -288,9 +265,10 @@ export function DynamicIsland({theme}:{theme:Theme}){
     void resume(model.device,d.snapshot)
   }
 
-  const shape=[model.mode,open,model.steps,model.pendingCount,bgPending.length,d.presented].join('/')
+  const shape=[model.mode,model.title,model.device,stepRoll.text.length,model.total,
+    bgPending.length,bgPending[0]?.device,d.presented,s?.route,d.busy].join('/')
 
-  return <div className="island-anchor" ref={host} onPointerDown={e=>e.stopPropagation()}>
+  return <div className="island-anchor" ref={popover.host} onPointerDown={e=>e.stopPropagation()}>
     <m.div className={'island-shell frost prism-surface'+(model.expanded?' is-expanded':'')+(open?' is-open':'')}
       data-testid="dynamic-island"
       data-state={model.mode}
@@ -302,28 +280,29 @@ export function DynamicIsland({theme}:{theme:Theme}){
       {...shellPrism}>
       {showRim&&<i className="prism-rim" data-tone={rimTone} aria-hidden="true"/>}
       {showBeam&&<i className="prism-border-beam" data-tone={rimTone} aria-hidden="true"/>}
-      <button type="button" className="island-trigger"
+      <button type="button" className="island-trigger" ref={popover.trigger}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={'灵动岛 · '+model.title+' · '+model.subtitle}
-        onClick={()=>setOpen(v=>!v)}>
-        <span className="island-lead">
+        onClick={popover.toggle}>
+        <m.span className="island-lead" key={model.client??'rest'}
+          initial={still?false:{opacity:.45,transform:'scale(.94)'}} animate={{opacity:1,transform:'scale(1)'}} transition={transition}>
           {model.client
             ? <span className="island-pet-badge"><Pet client={model.client} phase={model.mode==='approval'?'approval_pending':model.mode==='handoff'?'handoff':'working'} size={22}/></span>
             : <>
                 <span className="naiwa-emblem island-emblem" aria-hidden="true"><img src="./naiwa-badge.webp" alt="" width="16" height="16" draggable={false}/></span>
                 <i className="prism-orb prism-orb--xs" data-orb-state={orbState} aria-hidden="true"/>
               </>}
-        </span>
-        <span className="island-copy">
-          <b>{model.title}</b>
+        </m.span>
+        <m.span className="island-copy" layout={still?false:'position'} layoutDependency={shape} transition={transition}>
+          <b key={model.title} className="state-in">{model.title}</b>
           <span className="island-sep" aria-hidden="true">·</span>
           <small>{model.mode==='resting'&&d.presented&&s
-            ? <>{routes[s.route]} · <RollingText snapshot={fpsRoll} suffix=" fps"/></>
+            ? <>{routes[s.route]} · <RollingText snapshot={fpsRoll} suffix=" fps" className="island-fps"/></>
             : model.mode==='working'&&(model.steps??0)>0
             ? <>{model.device?model.device+' · ':''}第 <RollingText snapshot={stepRoll}/> 步</>
             : model.subtitle}</small>
-        </span>
+        </m.span>
         {model.mode==='working'&&<span className="island-status" data-known={model.total?'true':'false'} aria-hidden="true">
           <i className="prism-orb prism-orb--xs" data-orb-state="active"/>
           {model.total!==undefined&&<span className="island-status-meter">
@@ -335,8 +314,9 @@ export function DynamicIsland({theme}:{theme:Theme}){
       </button>
       {!d.reviewing&&bgPending.length>0&&<button type="button" className="island-pending-btn"
         data-testid="island-bg-pending"
+        aria-label={bgPending.length+' 项待批，切换至 '+bgPending[0].device+' 复核'}
         title={bgPending[0].device+' 有待审批操作 · 点击切换复核'}
-        onClick={e=>{e.stopPropagation();setOpen(false);openReview(bgPending[0])}}>
+        onClick={e=>{e.stopPropagation();close();openReview(bgPending[0])}}>
         <Icon name="shield" size={12}/>
         <span>{bgPending.length>1?bgPending.length+' 项待批':bgPending[0].device+' 待批'}</span>
       </button>}
@@ -352,12 +332,7 @@ export function DynamicIsland({theme}:{theme:Theme}){
       </button>}
     </m.div>
 
-    {open&&<m.div className="island-popover frost prism-surface" role="dialog" aria-label="灵动岛快捷控制台"
-      data-testid="island-popover"
-      initial={still?false:{opacity:0,transform:'translateY(-8px) scale(.97)'}}
-      animate={{opacity:1,transform:'translateY(0px) scale(1)'}}
-      transition={transition}
-      {...popoverPrism}>
+    {popover.present&&<TitlePopover state={popover} name="island-popover" label="灵动岛快捷控制台">
       <i className="prism-rim" data-tone={rimTone} aria-hidden="true"/>
       <div className="island-pop-head row between">
         <div className="row">
@@ -381,7 +356,7 @@ export function DynamicIsland({theme}:{theme:Theme}){
             <small>{req.operation}{req.target?' · '+req.target:''}</small>
           </div>
           <button type="button" className="soft" disabled={d.busy} onClick={()=>{
-            setOpen(false)
+            close()
             openReview(req)
           }}>切换复核</button>
         </div>)}
@@ -462,17 +437,17 @@ export function DynamicIsland({theme}:{theme:Theme}){
       </div>
 
       <div className="island-pop-foot row between">
-        <button type="button" className="soft" onClick={()=>{setOpen(false);void compact()}}>
+        <button type="button" className="soft" onClick={()=>{close();void compact()}}>
           <Icon name="phone" size={14}/>收起为悬浮机身
         </button>
         <button type="button" className="text-btn" onClick={()=>{
-          setOpen(false)
+          close()
           if(d.page!=='overview')void navigate('overview')
           sheet('connect')
         }}>
           <Icon name="settings" size={14}/>连接设置
         </button>
       </div>
-    </m.div>}
+    </TitlePopover>}
   </div>
 }

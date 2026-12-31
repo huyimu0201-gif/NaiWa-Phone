@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = "tools/desktop_licenses.json"
-REVIEWED = "f3c0ff687e6412a9018e8f4b6458fbce896976ce09ad23176fcbef2d52361a63"
+REVIEWED = "54b182b62e6de9598bd28e57d7182dfc35ecdbe3b8bc71947508341b0d4ceb62"
 GNU = "x86_64-pc-windows-gnu"
 MSVC = "x86_64-pc-windows-msvc"
 CRATES = "registry+https://github.com/rust-lang/crates.io-index"

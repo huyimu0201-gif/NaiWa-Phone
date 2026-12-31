@@ -1683,7 +1683,7 @@ dependencies = [
 
 [[package]]
 name = "naiwa-phone-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.3.4",

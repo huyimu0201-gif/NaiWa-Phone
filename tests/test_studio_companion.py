@@ -4,6 +4,7 @@
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pytest
 from test_companion import ALIAS
@@ -13,6 +14,146 @@ from naiwa.contract import Fault
 from naiwa.desktop import Desktop
 from naiwa.gateway import Gateway
 from naiwa.pool import Pool
+
+
+@contextmanager
+def _drag_mirror(phone, enabled=True):
+    phone.live_drag = enabled
+    pool = Pool([phone.load()])
+    desk = Desktop(Gateway(pool))
+    target = dict(device=ALIAS, virtual=False)
+    try:
+        pane = desk.command({"op": "open", "options": target})["pane"]
+        surface = pool.device(ALIAS).surfaces[False]
+        ready = threading.Event()
+        sub = surface.video.subscribe(ready.set)
+        try:
+            assert ready.wait(3)
+            binding = dict(
+                **target,
+                op="input",
+                stream=surface.video.stream,
+                epoch=surface.device.desktop_epoch,
+                generation=surface.video.generation,
+            )
+
+            def send(phase, **updates):
+                args = dict(
+                    pane=pane, id="contact-A", phase=phase, width=864, height=1920, x=100, y=100
+                )
+                args.update(updates)
+                return desk.command(dict(binding, action="touch", arguments=args))
+
+            yield desk, send, binding
+        finally:
+            sub.close()
+    finally:
+        desk.close()
+        pool.close()
+
+
+@pytest.mark.integration
+def test_refused_drag_does_not_disconnect_viewer(local_peer):  # noqa: F811
+    with _drag_mirror(local_peer) as (desk, send, _):
+        local_peer.access = False
+        with pytest.raises(Fault, match="dispatch_outcome_unknown"):
+            send("down", x2=180, y2=240)
+        assert desk.status()["surfaces"][0]["online"]
+        local_peer.access = True
+        assert send("down", id="contact-B", x2=180, y2=240)["dispatched"]
+        assert send("up", id="contact-B")["dispatched"]
+
+
+@pytest.mark.integration
+def test_long_secure_hold_does_not_block_video_status(local_peer, monkeypatch):  # noqa: F811
+    with _drag_mirror(local_peer) as (desk, _, binding):
+        endpoint = desk.gateway.pool.device(ALIAS).surfaces[False].endpoint
+        dispatch = endpoint.manual_dispatch
+        sent, release = threading.Event(), threading.Event()
+
+        def held(*args):
+            sent.set()
+            assert release.wait(3)
+            return dispatch(*args)
+
+        monkeypatch.setattr(endpoint, "manual_dispatch", held)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            request = dict(
+                binding, action="tap", arguments=dict(x=10, y=20, width=864, height=1920, ms=5000)
+            )
+            hold = executor.submit(desk.command, request)
+            try:
+                assert sent.wait(1)
+                status = executor.submit(desk.status).result(1)
+                assert status["surfaces"][0]["video"]["stream"] == binding["stream"]
+            finally:
+                release.set()
+            assert hold.result(2)["dispatched"]
+
+
+@pytest.mark.integration
+def test_secure_drag_uses_live_lease_and_physical_coordinates(local_peer):  # noqa: F811
+    with _drag_mirror(local_peer) as (desk, send, binding):
+        assert desk.status()["surfaces"][0]["capabilities"]["touch"]
+        start = len(local_peer.received)
+        assert send("down", x2=180, y2=240)["dispatched"]
+        send("move", x=340, y=240)
+        send("up")
+        requests = local_peer.received[start:]
+        assert [r["args"]["phase"] for r in requests] == ["down", "move", "up"]
+        assert all(
+            r["op"] == "manual"
+            and r["action"] == "touch"
+            and r["lease"] == local_peer.lease
+            and "proof" not in r
+            for r in requests
+        )
+        assert requests[0]["args"] == dict(
+            phase="down", id="contact-A", x=125, y=125, x2=225, y2=300
+        )
+        assert requests[1]["args"]["x"] == 425
+        for phase in ("up", "move", "down"):
+            with pytest.raises(Fault, match="stale_touch"):
+                send(phase, **({"x2": 220, "y2": 320} if phase == "down" else {}))
+        with pytest.raises(Fault, match="stale_touch"):
+            desk.command(
+                dict(binding, action="text", arguments={"text": "x"}, after_touch="contact-A")
+            )
+        assert len(local_peer.received) == start + 3
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("enabled", [False, True])
+def test_secure_gestures_negotiate_completion_without_replay(local_peer, enabled):  # noqa: F811
+    with _drag_mirror(local_peer, enabled) as (desk, send, binding):
+        if not enabled:
+            with pytest.raises(Fault, match="touch_stream_unavailable"):
+                send("down", x2=150, y2=300)
+        tap = dict(binding, action="tap", arguments=dict(x=10, y=20, width=864, height=1920))
+        assert desk.command(tap)["dispatched"]
+        assert ("finish" in local_peer.received[-1]) is enabled
+        if enabled:
+            local_peer.problem = "cancelled"
+            before = len(local_peer.received)
+            with pytest.raises(Fault, match="dispatch_outcome_unknown"):
+                desk.command(tap)
+            assert len(local_peer.received) == before + 1
+
+
+@pytest.mark.integration
+def test_secure_drag_cancels_on_invalid_segment_and_never_retaps(local_peer):  # noqa: F811
+    with _drag_mirror(local_peer) as (_, send, _binding):
+        start = len(local_peer.received)
+        for change in (dict(x2=1), dict(x2=100, y2=100), dict(x2=False, y2=0), dict(x2=900, y2=20)):
+            with pytest.raises(Fault):
+                send("down", **change)
+        assert len(local_peer.received) == start
+        send("down", id="contact-B", x2=220, y2=320)
+        with pytest.raises(Fault):
+            send("move", id="contact-B", x=True)
+        with pytest.raises(Fault):
+            send("up", id="contact-B")
+        assert [r["args"]["phase"] for r in local_peer.received[start:]] == ["down", "cancel"]
 
 
 @pytest.mark.integration

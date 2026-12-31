@@ -14,18 +14,18 @@
 
 ## 在 Windows 上安装
 
-以下是 0.5.0 的文件名。发布后，从仓库 **Releases → 0.5.0 → Assets** 下载 `SHA256SUMS.txt` 和下面任一 Windows x64 包。应用使用电脑上的 Microsoft Edge WebView2 运行时。
+以下是 0.6.0 的文件名。发布后，从仓库 **Releases → 0.6.0 → Assets** 下载 `SHA256SUMS.txt` 和下面任一 Windows x64 包。应用使用电脑上的 Microsoft Edge WebView2 运行时。
 
 | 文件 | 启动方式 |
 | --- | --- |
-| `NaiWa-Phone-0.5.0-setup.exe` | 运行安装程序（需 .NET Framework 4.8），为当前用户安装后，从开始菜单打开 NaiWa Phone。 |
-| `NaiWa-Phone-0.5.0-windows-x64.zip` | 将整个压缩包解压到本地文件夹，保留原目录结构，双击 `naiwa-phone-desktop.exe`。 |
+| `NaiWa-Phone-0.6.0-setup.exe` | 运行安装程序（需 .NET Framework 4.8），为当前用户安装后，从开始菜单打开 NaiWa Phone。 |
+| `NaiWa-Phone-0.6.0-windows-x64.zip` | 将整个压缩包解压到本地文件夹，保留原目录结构，双击 `naiwa-phone-desktop.exe`。 |
 
 打开下载的文件前，先核对它的 SHA-256 是否与发布清单中对应的值一致。在下载目录打开 PowerShell，按文件名选一条命令运行。
 
 ```powershell
-Get-FileHash .\NaiWa-Phone-0.5.0-setup.exe -Algorithm SHA256
-Get-FileHash .\NaiWa-Phone-0.5.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.6.0-setup.exe -Algorithm SHA256
+Get-FileHash .\NaiWa-Phone-0.6.0-windows-x64.zip -Algorithm SHA256
 ```
 
 两种包均含 Python、所需依赖、ADB 和官方 `scrcpy-server-v5.2`，无需另配开发环境或修改 `PATH`。默认打开真机工作台。想先试用四台模拟手机，可在应用目录运行 `.\naiwa-phone-desktop.exe --demo`，不启动 ADB。
@@ -71,11 +71,11 @@ Android 11 及以上还可把手机和电脑连到同一可信 Wi-Fi，在 Studi
 
 ### 可选的 Companion
 
-USB 主屏上的自定义输入框若无法提供标准编辑节点，请安装 Companion 0.5.0 并切换到「NaiWa 电脑键盘」。此功能仅供机主手动输入。要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
+USB 主屏上的自定义输入框若无法提供标准编辑节点，请安装 Companion 0.6.0 并切换到「NaiWa 电脑键盘」。此功能仅供机主手动输入。要在可信局域网内加密投屏，可将 [NaiWa Companion](docs/COMPANION.md) 与电脑配对。它支持主屏、可选输入法、无障碍操控和文件授权。每次共享屏幕都由机主在手机上确认。
 
-发布包附带维护者签名版时，连接 **USB 主屏**，结束占用该手机的 Agent 任务，再点「连接 → 一键安装 Companion」。若本机已有 `%LOCALAPPDATA%\NaiWa-Companion-0.5.0.apk`，Studio 会优先使用该文件。也可从发布页下载 `NaiWa-Companion-0.5.0.apk`，直接在 Android 上安装。
+发布包附带维护者签名版时，连接 **USB 主屏**，结束占用该手机的 Agent 任务，再点「连接 → 一键安装 Companion」。若本机已有 `%LOCALAPPDATA%\NaiWa-Companion-0.6.0.apk`，Studio 会优先使用该文件。也可从发布页下载 `NaiWa-Companion-0.6.0.apk`，直接在 Android 上安装。
 
-安装下载的 APK 前，按 [Companion 说明](docs/COMPANION.md) 核对文件摘要，再将签名证书的 SHA-256 与 `NaiWa-Companion-0.5.0.signer-sha256.txt` 及可信渠道取得的维护者指纹比对。原位升级须沿用原签名身份。未配置签名凭据的构建不含签名 APK。开发者可以用[本地自签工具](companion/sign.py)签署[未签名包](companion/build/NaiWa-Companion-unsigned.apk)，升级时保留同一签名身份。
+安装下载的 APK 前，按 [Companion 说明](docs/COMPANION.md) 核对文件摘要，再将签名证书的 SHA-256 与 `NaiWa-Companion-0.6.0.signer-sha256.txt` 及可信渠道取得的维护者指纹比对。原位升级须沿用原签名身份。未配置签名凭据的构建不含签名 APK。开发者可以用[本地自签工具](companion/sign.py)签署[未签名包](companion/build/NaiWa-Companion-unsigned.apk)，升级时保留同一签名身份。
 
 <details>
 <summary>独立应用窗口、文件传输与快捷键</summary>

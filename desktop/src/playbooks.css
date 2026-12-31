@@ -6,7 +6,7 @@
 .book-library>.text-btn{justify-self:start;color:var(--muted)}
 .book-library .book-choice{display:grid;grid-template-columns:minmax(0,1fr);width:100%;padding:12px;gap:4px;
   font-size:13px;text-align:left;overflow-wrap:anywhere}
-.book-choice[aria-pressed=true]{background:var(--selected);box-shadow:var(--inset);font-weight:600}
+.book-choice[aria-pressed=true]{background:var(--selected);box-shadow:var(--inset);color:var(--fg)}
 .book-choice small{font-weight:400}.book-choice strong{color:var(--fg)}
 .book-detail{overflow-wrap:anywhere;font-size:13px;gap:12px}
 .book-detail>.row{flex-wrap:wrap}
@@ -20,10 +20,19 @@
 .book-fields{gap:10px;padding-bottom:14px;border-bottom:1px solid var(--line)}
 .book-fields label{display:grid;grid-template-columns:minmax(90px,30%) minmax(0,1fr);align-items:center;gap:12px}
 .book-fields small{font-size:12px}
+.book-progress{position:relative}
+.book-progress small{font-variant-numeric:tabular-nums}
+.book-progress small>span{display:block}
+.book-progress i{position:absolute;inset:calc(100% + 5px) 0 auto;height:2px;background:var(--accent);border-radius:2px;
+  transform-origin:left;transition:transform var(--space-motion)}
 .book-plan{list-style:none;padding:0;max-height:clamp(170px,32vh,370px)}
-.book-plan li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;padding:7px 8px;color:var(--body);border-radius:10px}
+.book-plan li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;padding:7px 8px;color:var(--body);border-radius:10px;
+  transition:background-color var(--state-motion),color var(--state-motion)}
 .book-plan li[aria-current=step]{background:var(--selected);box-shadow:var(--inset);color:var(--fg)}
-.book-plan li>span{display:grid;place-items:center;height:22px;border-radius:50%;font-size:12px;color:var(--muted);background:var(--fill)}
+.book-plan li>span{display:grid;place-items:center;height:22px;border-radius:50%;font-size:12px;color:var(--muted);background:var(--fill);
+  transition:background-color var(--state-motion),color var(--state-motion)}
+.book-plan li>span>*{grid-area:1/1;transition:opacity var(--feedback-motion),transform var(--state-motion)}
+.book-plan li>span:not(.verified)>.glyph,.book-plan .verified>span{opacity:0;transform:scale(.72)}
 .book-plan li[aria-current=step]>span{background:var(--accent);color:var(--button-ink)}
 .book-plan li>span.verified,.book-success{color:var(--success)}
 .book-plan li>div{display:flex;align-items:baseline;gap:3px 10px;flex-wrap:wrap}

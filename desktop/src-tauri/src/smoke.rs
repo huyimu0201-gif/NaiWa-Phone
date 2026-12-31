@@ -204,6 +204,7 @@ fn capture(stage: &str) {
     assert!(status.success(), "PrintWindow failed");
 }
 
+#[track_caller]
 fn eventually(mut condition: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(12);
     while !condition() {
@@ -336,10 +337,12 @@ fn independent_review(window: &WebviewWindow) {
     );
     child.minimize().unwrap();
     verify_memory_state(&child, true);
+    assert!(child.is_minimized().unwrap());
     window.close().unwrap();
     verify_memory_state(window, true);
     assert!(!window.is_visible().unwrap());
     post(serde_json::json!({"op":"rehearse","scenario":"review","device":"demo-1","virtual":true}));
+    eventually(|| status()["pending"].as_array().unwrap().len() == 1);
     eventually(|| window.is_visible().unwrap());
     verify_memory_state(window, false);
     wait_for(
@@ -586,25 +589,29 @@ fn ui(window: &WebviewWindow) {
         window,
         "document.querySelectorAll('.pet.working .pet-signal').length === 4",
     );
-    wait_for(window, "document.querySelector('.pet .dragon-pearl')?.naturalWidth === 1254 && [...document.querySelectorAll('.pet .pet-figure')].every(i=>i.naturalWidth===256)");
+    wait_for(
+        window,
+        r#"(() => {
+            const perch = document.querySelector('.studio-pet-perch');
+            const images = [...perch.querySelectorAll('.pet-figure')];
+            return images.length === 6 && !perch.querySelector('.dragon-pearl')
+                && images.every(i => i.naturalWidth === 192 && i.naturalHeight === 192);
+        })()"#,
+    );
     let species = read(
         window,
         "[...document.querySelectorAll('.pet .naiwa')].map(e=>e.dataset.species).join(',')",
     );
     assert_eq!(species, "dragon,clawd,whale,cat,fox,rabbit");
+    wait_for(
+        window,
+        "!document.querySelector('.studio-pet-perch').getAnimations({subtree:true}).some(a => a instanceof CSSTransition)",
+    );
     let animated = read(
         window,
         "document.querySelector('.studio-pet-perch').getAnimations({subtree:true}).length",
     );
-    let reduced = read(
-        window,
-        "matchMedia('(prefers-reduced-motion:reduce)').matches",
-    );
-    if reduced == true {
-        assert_eq!(animated, 0);
-    } else {
-        assert!(animated.as_u64().unwrap() >= 4);
-    }
+    assert_eq!(animated, 0);
     thread::sleep(Duration::from_secs(1));
     // Record state transitions in the isolated demo only. Never log pointer
     // coordinates, key values, user text or a target application identifier.

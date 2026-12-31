@@ -68,7 +68,7 @@ export type Input =
   | {action:'key';arguments:{name:Key}}
   | {action:'text';arguments:{text:string;mode:'insert'|'replace'|'clear'}}
   | {action:'tap';arguments:Point & {ms:number}}
-  | {action:'touch';arguments:Point & {id:string;pane:string;phase:'down'|'move'|'up'|'cancel'}}
+  | {action:'touch';arguments:Point & {id:string;pane:string;phase:'down'|'move'|'up'|'cancel';x2?:number;y2?:number}}
   | {action:'swipe';arguments:Point & {ms:number;x2:number;y2:number}}
   | {action:'launch';arguments:{package:string}}
   | {action:'shortcut';arguments:{name:'select_all'|'newline'}}
@@ -276,7 +276,7 @@ export const message=(reason:unknown)=>{
     touch_stream_unavailable:'当前连接不支持连续触控',size_mismatch:'屏幕尺寸已变化，请等待画面更新',
     fresh_focus_required:'输入焦点已变化，请重新点按手机输入框',
     screen_protected:'当前页面或输入框受保护，请在手机上操作',
-    owner_keyboard_required:'此自定义输入框需要安装或更新 Companion 0.5.0 并切换到「NaiWa 电脑键盘」，也可直接在手机上输入',
+    owner_keyboard_required:'此自定义输入框需要安装或更新 Companion 0.6.0 并切换到「NaiWa 电脑键盘」，也可直接在手机上输入',
     unicode_input_unavailable:'手机未提供文字输入服务，请检查调试授权或使用手机键盘',
     edit_outcome_unknown:'未能确认输入结果，请在手机上核对，内容不会重发',
     payment_blocked:'密码输入已对 Agent 隐藏，请机主接管',
@@ -312,7 +312,7 @@ export const message=(reason:unknown)=>{
     companion_main_only:'Companion 仅支持主屏。请由机主明确选择主屏，或用 USB 连接独立屏。',
     companion_busy:'Companion 已有镜像连接。请使用原窗口，或先断开原连接再试。',
     companion_usb_required:'请先连接已授权的 USB 主屏',
-    companion_apk_missing:'请从 Release 下载并核验签名包，或用 companion/sign.py 自签，存入 %LOCALAPPDATA%\\NaiWa-Companion-0.5.0.apk',
+    companion_apk_missing:'请从 Release 下载并核验签名包，或用 companion/sign.py 自签，存入 %LOCALAPPDATA%\\NaiWa-Companion-0.6.0.apk',
     companion_apk_invalid:'安装包版本、内容或签名不符，请核对来源和摘要',
     companion_install_unknown:'安装结果未确认，请在手机上核对安装授权与原签名',
     input_unverified:'未核实输入结果，请查看手机。不会重发或继续发送排队内容。',

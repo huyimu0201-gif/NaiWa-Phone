@@ -3,6 +3,7 @@ package io.naiwa.companion;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.accessibilityservice.GestureDescription.StrokeDescription;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -10,6 +11,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
@@ -63,17 +65,56 @@ public final class SafeAccess extends AccessibilityService {
         MirrorService.refreshPanel();
     }
     @Override public boolean onUnbind(Intent intent) {
-        if (active == this) active = null;
+        retire();
         changed();
         MirrorService.refreshPanel();
         return super.onUnbind(intent);
     }
     @Override public void onDestroy() {
-        if (active == this) active = null;
+        retire();
         changed();
         MirrorService.refreshPanel();
         super.onDestroy();
     }
+
+    private void retire() {
+        if (active != this) return;
+        active = null;
+        MirrorService owner = MirrorService.running;
+        if (owner != null) owner.releaseDrag();
+    }
+
+    private void submit(StrokeDescription stroke, OwnerDrag.Receipt result) throws IOException {
+        GestureDescription.Builder builder = new GestureDescription.Builder().addStroke(stroke);
+        if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(Display.DEFAULT_DISPLAY);
+        GestureResultCallback callback = result == null ? null : new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription gesture) { result.finish(true); }
+            @Override public void onCancelled(GestureDescription gesture) { result.finish(false); }
+        };
+        if (!dispatchGesture(builder.build(), callback, null)) throw new IOException();
+    }
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final OwnerDrag.Driver<StrokeDescription> strokes = new OwnerDrag.Driver<StrokeDescription>() {
+        @Override public void arm(Runnable task) throws IOException {
+            if (!main.postDelayed(task, OwnerDrag.LIFETIME_MS)) throw new IOException();
+        }
+
+        @Override public void disarm(Runnable task) { main.removeCallbacks(task); }
+
+        @Override public StrokeDescription send(StrokeDescription previous, int x, int y, int endX, int endY,
+                                                boolean more, OwnerDrag.Receipt result) throws IOException {
+            Path path = new Path();
+            path.moveTo(x, y);
+            if (x != endX || y != endY) path.lineTo(endX, endY);
+            // Desktop samples already carry the timing. Only the ordered endpoints
+            // need injecting here, never replay the time the mouse was held.
+            StrokeDescription next = previous == null ? new StrokeDescription(path, 0, OwnerDrag.SEGMENT_MS, more)
+                    : previous.continueStroke(path, 0, OwnerDrag.SEGMENT_MS, more);
+            submit(next, result);
+            return next;
+        }
+    };
 
     private static boolean allowed(String pkg) {
         return pkg.length() <= 255 && pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
@@ -267,9 +308,14 @@ public final class SafeAccess extends AccessibilityService {
             return editor;
         }
 
-        void gesture(JSONObject args, boolean swipe, BooleanSupplier valid) throws Exception {
+        boolean gesture(JSONObject args, boolean swipe, BooleanSupplier valid, boolean finish) throws Exception {
             int x = args.getInt("x"), y = args.getInt("y"), ms = args.getInt("ms");
             int x2 = swipe ? args.getInt("x2") : x, y2 = swipe ? args.getInt("y2") : y;
+            return gesture(x, y, x2, y2, ms, swipe, valid, finish);
+        }
+
+        boolean gesture(int x, int y, int x2, int y2, int ms, boolean swipe,
+                        BooleanSupplier valid, boolean finish) throws Exception {
             if (!screen.contains(x, y) || !screen.contains(x2, y2) || ms < 10 || ms > 5000) {
                 throw new IOException();
             }
@@ -278,10 +324,11 @@ public final class SafeAccess extends AccessibilityService {
             Path path = new Path();
             path.moveTo(x, y);
             if (swipe) path.lineTo(x2, y2);
-            GestureDescription.Builder builder = new GestureDescription.Builder()
-                    .addStroke(new GestureDescription.StrokeDescription(path, 0, ms));
-            if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(Display.DEFAULT_DISPLAY);
-            if (!valid.getAsBoolean() || !access.dispatchGesture(builder.build(), null, null)) throw new IOException();
+            StrokeDescription stroke = new StrokeDescription(path, 0, ms);
+            OwnerDrag.Receipt result = finish ? new OwnerDrag.Receipt() : null;
+            if (!valid.getAsBoolean()) throw new IOException();
+            access.submit(stroke, result);
+            return result != null && result.await(ms);
         }
 
         void key(String name, BooleanSupplier valid, JSONObject result) throws Exception {
@@ -517,23 +564,85 @@ public final class SafeAccess extends AccessibilityService {
         private String token;
         private byte[] fingerprint;
         private long expiry;
+        final OwnerDrag<StrokeDescription> drag = new OwnerDrag<>();
+
+        private static int pixel(JSONObject args, String key) throws Exception {
+            Object value = args.get(key);
+            if (!(value instanceof Integer)) throw new IOException();
+            return (int) value;
+        }
+
+        private void touch(MirrorService owner, JSONObject args, BooleanSupplier connected) throws Exception {
+            if (!(args.get("id") instanceof String)) throw new IOException();
+            String phase = args.getString("phase");
+            boolean down = "down".equals(phase), cancel = "cancel".equals(phase);
+            if (args.length() != (down ? 6 : 4)) throw new IOException();
+            touch(owner, args.getString("id"), phase, cancel ? 0 : pixel(args, "x"), cancel ? 0 : pixel(args, "y"),
+                    down ? pixel(args, "x2") : 0, down ? pixel(args, "y2") : 0, 0, connected);
+        }
+
+        private void touch(MirrorService owner, String id, String phase, int x, int y, int x2, int y2,
+                           int downSeq, BooleanSupplier connected) throws IOException {
+            SafeAccess service = active;
+            DisplayMetrics screen = owner.physical();
+            if (service == null || x < 0 || x >= screen.widthPixels || y < 0 || y >= screen.heightPixels
+                    || x2 < 0 || x2 >= screen.widthPixels || y2 < 0 || y2 >= screen.heightPixels) {
+                throw new IOException();
+            }
+            drag.step(service.strokes, id, phase, x, y, x2, y2, downSeq,
+                    () -> service == active && connected.getAsBoolean() && owner.ownerControl());
+        }
 
         // Only the paired desktop's explicit manual operation enters here. Never
         // consume an Agent proof as owner authority or leave one usable afterwards.
-        void manual(MirrorService owner, JSONObject request, JSONObject reply,
-                    BooleanSupplier connected) throws Exception {
+        private void beginManual() {
             token = null;
             fingerprint = null;
-            if (!owner.ownerControl() || request.has("proof")) throw new IOException();
+        }
+
+        private Tree manualDisplay(MirrorService owner) throws IOException {
+            drag.requireIdle();
+            if (!owner.ownerControl()) throw new IOException();
+            return new Tree(owner.physical());
+        }
+
+        private static BooleanSupplier manualGuard(MirrorService owner, Tree display, BooleanSupplier connected) {
+            return () -> connected.getAsBoolean() && display.access == active
+                    && display.access != null && owner.ownerControl();
+        }
+
+        boolean pointer(MirrorService owner, PointerWire frame, BooleanSupplier connected) throws Exception {
+            beginManual();
+            if (frame.phase != null) {
+                touch(owner, frame.id, frame.phase, frame.x, frame.y, frame.x2, frame.y2, frame.downSeq, connected);
+                return true;
+            }
+            try (Tree display = manualDisplay(owner)) {
+                BooleanSupplier valid = manualGuard(owner, display, connected);
+                if (!valid.getAsBoolean()) throw new IOException();
+                return display.gesture(frame.x, frame.y, frame.x2, frame.y2, frame.ms, frame.swipe, valid, true);
+            }
+        }
+
+        void manual(MirrorService owner, JSONObject request, JSONObject reply,
+                    BooleanSupplier connected) throws Exception {
+            beginManual();
+            if (request.has("proof")) throw new IOException();
             JSONObject args = request.getJSONObject("args");
             String action = request.getString("action");
-            try (Tree display = new Tree(owner.physical())) {
-                BooleanSupplier valid = () -> connected.getAsBoolean() && display.access == active
-                        && display.access != null && owner.ownerControl();
+            if ("touch".equals(action)) {
+                touch(owner, args, connected);
+                reply.put("dispatched", true);
+                return;
+            }
+            try (Tree display = manualDisplay(owner)) {
+                BooleanSupplier valid = manualGuard(owner, display, connected);
                 if (!valid.getAsBoolean()) throw new IOException();
                 switch (action) {
                     case "tap": case "swipe":
-                        display.gesture(args, "swipe".equals(action), valid);
+                        boolean finish = Boolean.TRUE.equals(request.opt("finish"));
+                        boolean completed = display.gesture(args, "swipe".equals(action), valid, finish);
+                        if (finish) reply.put("completed", completed);
                         break;
                     case "launch": display.launch(args.getString("package"), valid); break;
                     case "key": case "shortcut":
@@ -568,6 +677,7 @@ public final class SafeAccess extends AccessibilityService {
         JSONObject snapshot(MirrorService owner, JSONObject reply) throws Exception {
             token = null;
             fingerprint = null;
+            drag.requireIdle();
             DisplayMetrics metrics = owner.physical();
             long started = revision;
             try (Tree tree = new Tree(metrics)) {
@@ -593,6 +703,7 @@ public final class SafeAccess extends AccessibilityService {
             byte[] model = fingerprint;
             token = null;
             fingerprint = null;
+            drag.requireIdle();
             if (pending == null || !pending.equals(request.getString("proof"))
                     || SystemClock.elapsedRealtime() >= expiry) throw new IOException();
             try (Tree tree = new Tree(owner.physical())) {
@@ -603,8 +714,8 @@ public final class SafeAccess extends AccessibilityService {
                 JSONObject args = request.getJSONObject("args");
                 reply.put("input_route", "accessibility");
                 switch (request.getString("action")) {
-                    case "tap": tree.gesture(args, false, valid); break;
-                    case "swipe": tree.gesture(args, true, valid); break;
+                    case "tap": tree.gesture(args, false, valid, false); break;
+                    case "swipe": tree.gesture(args, true, valid, false); break;
                     case "key": tree.key(args.getString("name"), valid, reply); break;
                     case "shortcut":
                         String name = args.getString("name");

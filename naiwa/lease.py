@@ -173,8 +173,9 @@ class Lease:
         )
         if mode == "elements":
             items = []
+            needle = query.casefold()
             for i, node in enumerate(scene.nodes if self.latest else ()):
-                if query.casefold() not in (node["text"] + " " + node["id"]).casefold():
+                if needle and needle not in (node["text"] + " " + node["id"]).casefold():
                     continue
                 if len(items) >= 100:
                     result["truncated"] = True
@@ -240,12 +241,14 @@ class Lease:
     ) -> dict:
         start = time.monotonic()
         deadline = start + wait_ms / 1000
+        before_actions = None
         while True:
             with self.surface.device.io:
                 if not live():
                     raise Fault("client_disconnected")
                 view = self.inspect()
                 scene = view.scene
+                actions_changed = None
                 if action == "launch":
                     ready = scene.package == args["package"] and scene.source == "access"
                 elif action == "text":
@@ -267,7 +270,10 @@ class Lease:
                     # A device acknowledgement can precede an intervening focus change.
                     # Require an exact read-back of the same editor for confirmation.
                 else:
-                    ready = scene.action_fingerprint != before.scene.action_fingerprint
+                    if before_actions is None:
+                        before_actions = before.scene.action_fingerprint
+                    actions_changed = scene.action_fingerprint != before_actions
+                    ready = actions_changed
                 ready = ready and not scene.protected and scene.source != "empty"
                 expired = time.monotonic() >= deadline
                 if ready or expired or (scene.protected and scene.reason != "tree_incomplete"):
@@ -281,11 +287,15 @@ class Lease:
                         if ready
                         else None,
                     )
+                    if actions_changed is None and not scene.protected:
+                        actions_changed = (
+                            scene.action_fingerprint != before.scene.action_fingerprint
+                        )
+                    title = scene.title
                     result["pageChanged"] = not scene.protected and (
-                        scene.action_fingerprint != before.scene.action_fingerprint
-                        or scene.title != before.scene.title
+                        actions_changed or title != before.scene.title
                     )
-                    result["newTitle"] = scene.title if result["pageChanged"] else None
+                    result["newTitle"] = title if result["pageChanged"] else None
                     if action == "text":
                         result["verified"] = ready
                         result["write_status"] = "verified" if ready else "unknown"

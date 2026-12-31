@@ -59,6 +59,8 @@ _FIELDS = (
     "state_description",
     "stateDescription",
 )
+_EMPTY_VALUES = dict.fromkeys(_FIELDS, "")
+_ENCODE_EVIDENCE = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
 _PASSWORD_TYPES = {0x81, 0x91, 0xE1, 0x12}
 CALCULATORS = frozenset(
     {
@@ -135,21 +137,15 @@ class _Reading:
 
     @property
     def caption(self) -> str:
-        return next(
-            (
-                self.values[k]
-                for k in (
-                    "text",
-                    "desc",
-                    "hint",
-                    "contentDescription",
-                    "content_description",
-                    "content-desc",
-                    "label",
-                )
-                if self.values[k]
-            ),
-            "",
+        fields = self.values
+        return (
+            fields["text"]
+            or fields["desc"]
+            or fields["hint"]
+            or fields["contentDescription"]
+            or fields["content_description"]
+            or fields["content-desc"]
+            or fields["label"]
         )
 
 
@@ -183,10 +179,15 @@ def _read_node(
         input_type = int(input_type, 0)
     _require(type(input_type) is int and 0 <= input_type <= 2**31 - 1)
     _require(input_type & 0xFFF not in _PASSWORD_TYPES, "sensitive_content")
-    values = {}
+    # Preserve field order for the full fingerprint, including omitted fields.
+    values = _EMPTY_VALUES.copy()
+    visible = {}
     for key in _FIELDS:
         raw = row.get(key, "")
-        _require(type(raw) is str and len(raw) <= 16_384)
+        if type(raw) is not str or len(raw) > 16_384:
+            raise SafetyError("unverified_window")
+        if not raw:
+            continue
         # This exemption is local to this button. Never memoize it for a
         # subsequent field, disabled element, title, description or value.
         if (
@@ -198,12 +199,12 @@ def _read_node(
             and not _EDIT_CLASS.search(str(row.get("class", "")))
             and verification_request(raw)
         ):
-            values[key] = normalize(raw)
+            clean = normalize(raw)
         else:
-            values[key] = _checked(raw, memo, relaxed)
-    visible = dict.fromkeys(
-        v for k, v in values.items() if v and k not in ("id", "resource_id", "class")
-    )
+            clean = _checked(raw, memo, relaxed)
+        values[key] = clean
+        if clean and key not in ("id", "resource_id", "class"):
+            visible[clean] = None
     if len(visible) > 1:
         _checked(" ".join(visible), memo, relaxed)
     selection = None
@@ -290,10 +291,13 @@ def _arithmetic_keys(
 def _check_fragments(readings: list[_Reading], keypad: frozenset[int]) -> None:
     # A keypad can expose a row per digit, with no common label or useful bounds.
     digits: dict[int, int] = {}
+    captions_match_text = True
     for i, row in enumerate(readings):
+        caption = row.caption
+        if caption != row.values["text"]:
+            captions_match_text = False
         if i in keypad:
             continue  # Only the order-based heuristic. Check visual lines as usual below.
-        caption = row.caption
         if caption and caption.isdecimal():
             digits[row.window] = digits.get(row.window, 0) + len(caption)
             _require(digits[row.window] < 4, "sensitive_content")
@@ -315,6 +319,8 @@ def _check_fragments(readings: list[_Reading], keypad: frozenset[int]) -> None:
         "state_description",
         "stateDescription",
     ):
+        if field == "text" and captions_match_text:
+            continue  # Already checked exactly this line layout in the caption pass.
         line = []
         owner, center, height = -1, 0, 0
         for row in ordered:
@@ -506,8 +512,7 @@ def _project(
     budget = 2_097_152
     # Common Android class names, ids and labels often repeat hundreds of times.
     # Never retain a cache entry across requests, users, devices or stale revisions.
-    checked = {"": ""}
-    actions = {"": None}
+    checked: dict[str, str] = {}
     local_widget = False
     for row in rows:
         provider = row.get("package", package) if type(row) is dict else package
@@ -548,14 +553,19 @@ def _project(
         # A custom PIN pad often exposes no editable field and no isPassword.
         # Detect digit keys even in shuffled trees or with separated labels.
         digits = {digit for row in rows if (digit := keypad_digit(row)) is not None}
+        # Only nonempty inputs enter checked. Without a redaction, there is
+        # no need to scan every field again to separate editor text from labels.
         if relaxed and (
             any(sensitive(title) for title in titles)
-            or any(
-                raw and not checked.get(raw, raw) and raw.strip()
-                for row in rows
-                for key in _FIELDS
-                if not (row.get("editable") and key in ("text", "value"))
-                if (raw := row.get(key))
+            or (
+                "" in checked.values()
+                and any(
+                    raw and not checked.get(raw, raw) and raw.strip()
+                    for row in rows
+                    for key in _FIELDS
+                    if not (row.get("editable") and key in ("text", "value"))
+                    if (raw := row.get(key))
+                )
             )
         ):
             guard = guard or "guarded"
@@ -568,6 +578,7 @@ def _project(
             ):
                 keypad = _arithmetic_keys(readings, masks, extent, video)
             _require(bool(keypad), "password")
+    del checked
     if relaxed:
         # Keep controls usable even when a label looks like a code. Withhold
         # split secrets without erasing a calculator's individual digit keys.
@@ -606,27 +617,22 @@ def _project(
         # supplied by a foreign package. Only the host editor can bind here.
         _require(len(focused) == 1 and focused[0].flags["enabled"])
     controls, risks, search, exact = [], [], set(), set()
+    actions = {"": None}
     editor = None
     seen = set()
     for row in readings:
         flags, values = row.flags, row.values
-        stamp.update(
-            json.dumps(
-                (row.window, row.box, flags, values, row.raw, row.selection, row.input_type),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ).encode()
-        )
+        record = (row.window, row.box, flags, values, row.raw, row.selection, row.input_type)
+        stamp.update(_ENCODE_EVIDENCE(record).encode())
         rect = _scale(row.box, extent, video)
         if not inside(rect, video) or any(overlaps(rect, mask) for mask in masks):
             continue
         logical_rect = _scale(row.box, extent, logical)
         resource = (values["id"] or values["resource_id"]).rsplit("/", 1)[-1]
         widget = values["class"].rsplit(".", 1)[-1]
-        title = row.caption
+        caption = row.caption
         # A text field may be echoed by another accessibility node.
-        if row.editor_like or echoed(title):
-            title = ""
+        title = "" if row.editor_like or echoed(caption) else caption
         if source == "visual":
             key = (rect, title, flags["clickable"])
             if key in seen:
@@ -640,10 +646,10 @@ def _project(
             v for k, v in values.items() if v and k not in ("text", "id", "resource_id", "class")
         ]
         evidence = " ".join(meta)
-        for phrase in (evidence, row.caption):
+        for phrase in (evidence, caption):
             if phrase not in actions:
                 actions[phrase] = risk_label(phrase)
-        detected = strongest(actions[evidence], actions[row.caption])
+        detected = strongest(actions[evidence], actions[caption])
         risks.append(detected)
         if flags["editable"] and not detected:
             field_identity = [resource, widget]

@@ -286,7 +286,10 @@ def risk_label(value: str) -> str | None:
     key = compact(value)
     if _REQUEST_CODE.fullmatch(key):
         return "verification"
-    return next((reason for reason, pattern in _RISK if pattern.search(key)), None)
+    for reason, pattern in _RISK:
+        if pattern.search(key):
+            return reason
+    return None
 
 
 def strongest(*reasons: str | None) -> str | None:
@@ -294,4 +297,7 @@ def strongest(*reasons: str | None) -> str | None:
     for high in ("payment", "verification", "permission"):
         if high in reasons:
             return high
-    return next((reason for reason in reasons if reason), None)
+    for reason in reasons:
+        if reason:
+            return reason
+    return None

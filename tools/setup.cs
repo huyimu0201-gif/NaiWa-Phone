@@ -21,7 +21,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("NaiWa Phone Setup")]
 [assembly: AssemblyProduct("NaiWa Phone")]
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
@@ -35,7 +35,7 @@ static class Setup
     const int AdbPort = 5037;
     const string Removal = "Uninstall.exe";
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NaiWaPhone";
-    const string Title = "NaiWa Phone 0.5.0";
+    const string Title = "NaiWa Phone 0.6.0";
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
     static readonly string Home = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -415,7 +415,7 @@ static class Setup
         set("NoModify", 1);
         set("NoRepair", 1);
         set("UninstallString", "\"" + Path.Combine(Home, Removal) + "\"");
-        set("DisplayVersion", "0.5.0");
+        set("DisplayVersion", "0.6.0");
     }
 
     static void VerifyStage(string stage, Dictionary<string,string> payload)

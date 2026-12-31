@@ -8,7 +8,8 @@ import {GuideRoute,GuideTurn} from './GuideRoutes'
 import type {Route} from './GuideRoutes'
 import type {Layout} from './workspace'
 import {placeNote} from './guidePlacement'
-import {effectSpring,transitionFor} from './motion'
+import {effectSpring,exitTransition,transitionFor} from './motion'
+import {RollingNumber} from './NumberRoll'
 import {useStill} from './transition'
 
 type Scene=Route|'welcome'
@@ -105,15 +106,29 @@ function usePosition(point:Point|undefined,layout:Layout){
     const anchor=point&&document.querySelector<HTMLElement>('[data-guide="'+point+'"]')
     if(anchor)anchor.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
     function position(){
-      const r=anchor?.getBoundingClientRect()
+      const bounds=anchor?.getBoundingClientRect()
+      const r=bounds&&bounds.width>0&&bounds.height>0&&bounds.left>=0&&bounds.right<=innerWidth
+        &&bounds.top>=0&&bounds.bottom<=innerHeight?bounds:undefined
       // The card is laid out against the final slot, never the animated FLIP rect.
       const slot=stage.querySelector('.handset-space')!.getBoundingClientRect()
       const center=(slot.left+slot.right)/2
       const half=Math.ceil(video.offsetWidth/2)
       const {left,size,leftSide}=placeNote(innerWidth,{left:center-half,right:center+half},r)
+      let shift=0,highlight=!!r
+      if(r&&r.right+8>left&&r.left-8<left+size){
+        const height=card.offsetHeight
+        const top=(innerHeight-height)/2
+        const above=r.top-height-16,below=r.bottom+16
+        if(above>=16)shift=Math.min(0,above-top)
+        else if(below+height<=innerHeight-16)shift=Math.max(0,below-top)
+        else highlight=false
+      }
       card.style.left=left+'px'
       card.style.width=size+'px'
-      if(!ring||!r)return
+      card.style.translate=shift?'0 '+shift+'px':'none'
+      if(!ring)return
+      ring.hidden=!highlight
+      if(!r)return
       Object.assign(ring.style,{left:r.left-4+'px',top:r.top-4+'px',width:r.width+8+'px',height:r.height+8+'px'})
       ring.classList.toggle('point-left',leftSide)
       const gap=leftSide?r.left-left-size:left-r.right
@@ -123,6 +138,7 @@ function usePosition(point:Point|undefined,layout:Layout){
     position()
     // Layout notifications only. Never remeasure the video on the frame clock.
     const observer=new ResizeObserver(position)
+    observer.observe(card)
     observer.observe(video)
     if(anchor)observer.observe(anchor)
     observer.observe(stage)
@@ -131,12 +147,15 @@ function usePosition(point:Point|undefined,layout:Layout){
     const animations=sidebar?.getAnimations()??[]
     for(const animation of animations)animation.addEventListener('finish',position)
     window.addEventListener('resize',position)
-    document.addEventListener('scroll',position,true)
+    function scroll(e:Event){
+      if(anchor&&e.target instanceof Element&&e.target.contains(anchor))position()
+    }
+    document.addEventListener('scroll',scroll,true)
     return ()=>{
       observer.disconnect()
       for(const animation of animations)animation.removeEventListener('finish',position)
       window.removeEventListener('resize',position)
-      document.removeEventListener('scroll',position,true)
+      document.removeEventListener('scroll',scroll,true)
     }
   },[point,layout.peek,layout.rail,layout.inspector])
   return {note,marker}
@@ -154,6 +173,7 @@ export function Guide({layout}:{layout:Layout}){
   const {host}=useDesk()
   const still=useStill()
   const dialog=useRef<HTMLDialogElement>(null)
+  const [closing,close]=useState(false)
   const [route,pick]=useState<Route>()
   const [step,move]=useState(0)
   const [alternate,choose]=useState(false)
@@ -167,8 +187,8 @@ export function Guide({layout}:{layout:Layout}){
   const scroll=useRef<HTMLDivElement>(null)
   const last=step===notes.length
   const page=(route??'start')+step
-  const resize=page+String(alternate)
-  const transition=transitionFor(still)
+  const resize=page+String(alternate)+point
+  const transition=still?transitionFor(true):{...transitionFor(false),layout:effectSpring}
   useLayoutEffect(()=>{
     const modal=dialog.current!
     modal.showModal()
@@ -178,41 +198,50 @@ export function Guide({layout}:{layout:Layout}){
     if(scroll.current)scroll.current.scrollTop=0
     title.current?.focus({preventScroll:true})
   },[step,route])
+  useLayoutEffect(()=>{
+    if(still&&closing)dismissTutorial()
+  },[still,closing])
+  function dismiss(){
+    if(still)dismissTutorial()
+    else close(true)
+  }
   function back(){
     select(0)
     if(step)move(step-1)
     else{pick(undefined);choose(false)}
   }
   function next(){
-    if(last)return dismissTutorial()
+    if(last)return dismiss()
     select(0);move(step+1)
   }
   return <dialog ref={dialog} aria-labelledby="note-title" className="guide-dialog"
-    onCancel={e=>{e.preventDefault();dismissTutorial()}}
-    onClick={e=>{if(e.target===e.currentTarget)dismissTutorial()}}
+    onCancel={e=>{e.preventDefault();dismiss()}}
+    onClick={e=>{if(e.target===e.currentTarget)dismiss()}}
     onKeyDown={e=>{
-      if(!route||e.target instanceof HTMLSelectElement||e.altKey||e.metaKey||e.ctrlKey||e.repeat)return
+      if(closing||!route||e.target instanceof HTMLSelectElement||e.altKey||e.metaKey||e.ctrlKey||e.repeat)return
       if(e.key==='ArrowLeft')back()
       if(e.key==='ArrowRight')next()
     }}>
     <m.div className="guide-shade" aria-hidden="true" initial={still?false:{opacity:0}}
-      animate={{opacity:1}} transition={still?{duration:0}:effectSpring}>
+      animate={{opacity:closing?0:1}} transition={still?{duration:0}:closing?exitTransition:effectSpring}>
       {point?<div key={point} ref={marker} className="guide-ring" data-point={point}>
-        <m.span initial={still?false:{opacity:0,scale:.96}} animate={{opacity:1,scale:1}}
+        <m.span initial={still?false:{opacity:0,transform:'scale(.96)'}} animate={{opacity:1,transform:'scale(1)'}}
           transition={transition}><i/>{labels[point]}</m.span>
       </div>:<div className="guide-dim"/>}
     </m.div>
     <m.article ref={note} data-route={route??'welcome'} className="guide-note"
-      layout={still?false:'size'} layoutDependency={resize} style={{borderRadius:24}}
-      initial={still?false:{opacity:0,y:8,scale:.98}} animate={{opacity:1,y:0,scale:1}} transition={transition}>
+      layout={!still} layoutDependency={resize} style={{borderRadius:24}} {...(closing?{inert:''}:{})}
+      variants={{open:{opacity:1,transform:'translateY(0px) scale(1)'},closed:{opacity:0,transform:'translateY(5px) scale(.985)'}}}
+      initial={still?false:'closed'} animate={closing?'closed':'open'} transition={closing?exitTransition:transition}
+      onAnimationComplete={target=>{if(target==='closed')dismissTutorial()}}>
       <m.header className="guide-hero" layout={still?false:'position'} layoutDependency={resize} transition={transition}>
         <Artwork scene={route??'welcome'}/>
-        <div className="guide-heading">
+        <div key={page} className="guide-heading state-in">
           <small>{route?profile?.name:'NaiWa Phone'}</small>
           <h2 tabIndex={-1} id="note-title" ref={title}>{current?.title??profile?.title??'想怎么用手机？'}</h2>
           {!route&&<p>选一种，跟奶蛙走一遍。</p>}
         </div>
-        <button className="guide-skip" title="关闭教程 · Esc" aria-keyshortcuts="Escape" onClick={dismissTutorial}>跳过</button>
+        <button className="guide-skip" title="关闭教程 · Esc" aria-keyshortcuts="Escape" onClick={dismiss}>跳过</button>
       </m.header>
       <m.div ref={scroll} className="guide-body scroll" layoutScroll
         layout={still?false:'position'} layoutDependency={resize} transition={transition}>
@@ -235,7 +264,7 @@ export function Guide({layout}:{layout:Layout}){
         <Icon name="help" size={15}/>{host.demo?'当前是离线演示。':''}随时从帮助或偏好设置重新打开
       </footer>:<m.footer className="row guide-foot" layout={still?false:'position'} layoutDependency={resize} transition={transition}>
         <button className="text-btn" onClick={back}><Icon name="back" size={14}/>{step?'上一步':'重选'}</button>
-        <small aria-live="polite">{step+1} / {notes.length+1}</small>
+        <small aria-live="polite"><RollingNumber value={step+1}/> / {notes.length+1}</small>
         <span className="spring"/>
         {point&&point!=='handoff'&&point!=='compact'&&
           <button className="soft jump" onClick={()=>openPoint(point)}>打开{point==='devices'?'连接':point==='config'?' MCP 配置':labels[point]}<Icon name="open" size={14}/></button>}

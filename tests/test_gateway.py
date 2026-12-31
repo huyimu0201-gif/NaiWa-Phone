@@ -55,6 +55,7 @@ def test_compact_step_and_full_projection(lab):
     after = c.call("phone_step", click(before))
     assert p.opened[0].ops == reads + 2  # One fresh proof and one read-back.
     assert after["controls"][1]["selected"] and after["ready"]
+    assert after["pageChanged"] and after["newTitle"] == "Notes"
     assert p.opened[0].actions == ["tap"]
     with pytest.raises(Fault, match="stale_reference"):
         c.call("phone_step", click(before))
@@ -66,6 +67,27 @@ def test_compact_step_and_full_projection(lab):
     assert len(items) == 1 and items[0]["box"] == [24, 236, 336, 296]
     result = c.call("phone_click", {"session": session["session"], "ref": items[0]["ref"]})
     assert result["ready"] and len(result["jpeg"]) > 100
+
+
+def test_heading_change_alone_cannot_confirm_a_click(lab, monkeypatch):
+    provider, _, _, client, _ = lab
+    page = client.call("phone_step")
+    endpoint = provider.opened[0]
+    snapshot = endpoint.snapshot
+
+    def heading_only():
+        result = snapshot()
+        if endpoint.actions:
+            result["nodes"][0]["text"] = "Loading"
+            result["nodes"][2]["selected"] = False
+        return result
+
+    monkeypatch.setattr(endpoint, "snapshot", heading_only)
+    result = client.call("phone_step", click(page))
+    assert result["pageChanged"] and result["newTitle"] == "Loading"
+    assert not result["ready"] and result["refreshing"]
+    assert not result["replay_safe"] and result["controls"] == []
+    assert endpoint.actions == ["tap"]
 
 
 def test_one_dispatch_and_verified_unicode_without_echo(lab):

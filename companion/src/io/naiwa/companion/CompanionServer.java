@@ -2,6 +2,7 @@
 package io.naiwa.companion;
 
 import android.util.DisplayMetrics;
+import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -54,8 +55,8 @@ final class CompanionServer implements AutoCloseable {
         } finally { close(); }
     }
 
-    private static JSONObject next(DataInputStream input, int seq) throws Exception {
-        JSONObject body = new JSONObject(Wire.read(input));
+    private static JSONObject next(DataInputStream input, int seq, int length) throws Exception {
+        JSONObject body = new JSONObject(Wire.read(input, length));
         if (body.getInt("v") != 1 || body.getLong("seq") != seq) throw new IOException();
         return body;
     }
@@ -69,10 +70,12 @@ final class CompanionServer implements AutoCloseable {
             tls.verify(client);
             if (!owner.usable() || stopped) return;
             DataInputStream in = new DataInputStream(client.getInputStream());
+            JSONObject body = next(in, 1, in.readInt());
+            String op = body.getString("op");
+            int capacity = "open".equals(op) || "info".equals(op) ? Wire.CONTROL_BUFFER : 32 * 1024;
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(
-                    client.getOutputStream(), 32 * 1024));
-            JSONObject body = next(in, 1);
-            switch (body.getString("op")) {
+                    client.getOutputStream(), capacity));
+            switch (op) {
                 case "info":
                     Wire.write(out, answer(1).put("active", owner.usable())
                             .put("brand", android.os.Build.MANUFACTURER)
@@ -125,7 +128,8 @@ final class CompanionServer implements AutoCloseable {
         final SSLSocket control;
         final Capture capture;
         final SafeAccess.Lease access = new SafeAccess.Lease();
-        final String token = Wire.token();
+        final byte[] lease = Wire.tokenBytes();
+        final String token = Wire.hex(lease);
         final AtomicBoolean closed = new AtomicBoolean();
         volatile SSLSocket video;
 
@@ -151,12 +155,32 @@ final class CompanionServer implements AutoCloseable {
                     && valid() && owner.acceptStop(CompanionServer.this);
         }
 
-        void serve(DataInputStream input, DataOutputStream output) throws Exception {
-            Wire.write(output, capture.describe(answer(1)).put("lease", token).toString());
+        void serve(DataInputStream channel, DataOutputStream output) throws Exception {
+            JSONObject opening = capture.describe(answer(1)).put("lease", token)
+                    .put("touch", true).put("pointer_v", 1);
+            // A full-display resize callback can arrive after open on API 34+.
+            if (owner.ownerControl()) opening.put("access", true);
+            Wire.write(output, opening.toString());
             control.setSoTimeout(65_000);
+            // Even the largest pointer frame (94 bytes) fits in a single buffered TLS read.
+            DataInputStream input = new DataInputStream(new BufferedInputStream(channel, 128));
+            PointerWire pointer = new PointerWire();
             int seq = 1;
             while (!stopped && !closed.get() && owner.usable()) {
-                JSONObject body = next(input, ++seq);
+                int header = input.readInt();
+                if (++seq < 2) throw new IOException();
+                if (header < 0) {
+                    boolean accepted = pointer.read(input, header, seq, lease);
+                    if (!valid()) break;
+                    if (accepted) {
+                        try { accepted = access.pointer(owner, pointer, this::valid); }
+                        catch (Exception refused) { accepted = false; }
+                    }
+                    if (!valid()) break;
+                    PointerWire.reply(output, seq, accepted);
+                    continue;
+                }
+                JSONObject body = next(input, seq, header);
                 if (!valid()) break;
                 JSONObject reply = answer(seq);
                 // Only this already authenticated, ordered control stream can end
@@ -189,7 +213,7 @@ final class CompanionServer implements AutoCloseable {
                             break;
                         case "act": access.act(owner, body, reply, this::valid); break;
                         case "idr": capture.reset(); break;
-                        case "ping": break;
+                        case "ping": reply.put("access", owner.ownerControl()); break;
                         default: throw new IOException();
                     }
                 } catch (Exception refused) {
@@ -202,6 +226,7 @@ final class CompanionServer implements AutoCloseable {
 
         @Override public synchronized void close() {
             if (!closed.compareAndSet(false, true)) return;
+            access.drag.release();
             SafeAccess.changed();
             drop(control);
             if (video != null) drop(video);
@@ -212,6 +237,11 @@ final class CompanionServer implements AutoCloseable {
     void geometry(DisplayMetrics metrics) {
         Session session = active;
         if (session != null && !session.capture.matches(metrics)) session.close();
+    }
+
+    void releaseDrag() {
+        Session session = active;
+        if (session != null) session.access.drag.release();
     }
 
     private void drop(SSLSocket client) {

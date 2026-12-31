@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {useEffect,useRef,useState} from 'react'
+import {useState} from 'react'
 import {useStill} from './transition'
 
 export interface RollSnapshot{
@@ -7,6 +7,7 @@ export interface RollSnapshot{
   dir:'up'|'down'|null
   changed:readonly boolean[]
   seq:number
+  previous?:string
 }
 
 function formatNumber(value:number,decimals:number){
@@ -25,44 +26,20 @@ export function diffDigits(prev:string,next:string):boolean[]{
   return out
 }
 
-// Unconditional hook for smooth Light-DOM numeric digit rolling.
-// Zero external runtime, freezePrototype-safe, tabular-nums, 0 idle animations.
 export function useRollingNumber(value:number|undefined,decimals=0,minDelta=1):RollSnapshot{
   const still=useStill()
   const text=value!==undefined&&Number.isFinite(value)?formatNumber(value,decimals):''
-  const prevRef=useRef<{value:number|undefined;text:string}>({value,text})
-  const seqRef=useRef(0)
-  const [roll,setRoll]=useState<{dir:'up'|'down';changed:boolean[];seq:number}|null>(null)
+  const [last,update]=useState<RollSnapshot>({text,dir:null,changed:[],seq:0})
+  if(last.text===text&&(!still||!last.dir))return last
 
-  useEffect(()=>{
-    const prev=prevRef.current
-    prevRef.current={value,text}
-    if(still||!text||!prev.text||prev.text===text||value===undefined||prev.value===undefined){
-      setRoll(null)
-      return
-    }
-    if(Math.abs(value-prev.value)<minDelta){
-      setRoll(null)
-      return
-    }
-    const dir:'up'|'down'=value>=prev.value?'up':'down'
-    const changed=diffDigits(prev.text,text)
-    if(!changed.some(Boolean)){
-      setRoll(null)
-      return
-    }
-    seqRef.current+=1
-    setRoll({dir,changed,seq:seqRef.current})
-    const timer=window.setTimeout(()=>setRoll(null),240)
-    return ()=>window.clearTimeout(timer)
-  },[value,text,still,minDelta])
-
-  return {
-    text,
-    dir:still||!roll?null:roll.dir,
-    changed:still||!roll?[]:roll.changed,
-    seq:roll?.seq??0,
+  const delta=Number(text)-Number(last.text)
+  const roll=!still&&!!text&&!!last.text&&Math.abs(delta)>=minDelta
+  const next:RollSnapshot={
+    text,dir:roll?(delta>0?'up':'down'):null,seq:last.seq+1,
+    changed:roll?diffDigits(last.text,text):[],previous:roll?last.text:undefined,
   }
+  update(next)
+  return next
 }
 
 export function RollingText({snapshot,suffix='',className=''}:{
@@ -74,9 +51,10 @@ export function RollingText({snapshot,suffix='',className=''}:{
   if(!snapshot.dir){
     return <span className={cls}>{snapshot.text}{suffix}</span>
   }
+  const previous=snapshot.previous?.padStart(snapshot.text.length).slice(-snapshot.text.length)
   return <span className={cls} aria-label={snapshot.text+suffix}>
     {[...snapshot.text].map((ch,i)=>snapshot.changed[i]
-      ? <span key={i+'-'+snapshot.seq} className="num-roll-digit" data-roll={snapshot.dir} aria-hidden="true">{ch}</span>
+      ? <span key={i+'-'+snapshot.seq} className="num-roll-digit" data-roll={snapshot.dir} data-old={previous?.[i]} aria-hidden="true">{ch}</span>
       : <span key={i} className="num-roll-digit" aria-hidden="true">{ch}</span>)}
     {suffix&&<span className="num-roll-suffix" aria-hidden="true">{suffix}</span>}
   </span>

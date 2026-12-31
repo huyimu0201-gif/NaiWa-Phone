@@ -45,7 +45,12 @@
   --card-shadow:inset 0 1px 0 var(--shine),inset 0 0 0 1px var(--line),0 1px 2px var(--shade),0 8px 20px -12px rgba(24,52,102,.14);
   --float:inset 0 1px 0 var(--shine),inset 0 0 0 1px var(--glass-border),0 4px 12px var(--shade),0 18px 40px -12px rgba(24,52,102,.22);
   --mono:"Cascadia Mono",Consolas,monospace;
-  --space-motion:0s;--effect-motion:0s;
+  --ease-out:cubic-bezier(.23,1,.32,1);
+  --feedback-motion:100ms var(--ease-out);
+  --state-motion:160ms var(--ease-out);
+  --exit-motion:120ms var(--ease-out);
+  --space-motion:220ms var(--ease-out);
+  --effect-motion:var(--state-motion);
   color:var(--fg)
 }
 
@@ -194,15 +199,22 @@ em{font-style:normal}
 code,pre,kbd{font-family:var(--mono)}
 code,pre,p,dd,input,textarea{user-select:text}
 button,input,select,textarea{font:inherit;font-variant-numeric:tabular-nums;color:inherit;border:0;outline:none;min-width:0}
-button,summary{cursor:pointer}
+button,summary{cursor:pointer;touch-action:manipulation}
 button{background:none;display:inline-flex;justify-content:center;align-items:center;gap:var(--s2);padding:0;line-height:1.4;
-  border-radius:10px;transition:transform var(--space-motion),opacity var(--effect-motion),color var(--effect-motion),background-color var(--effect-motion),box-shadow var(--effect-motion)}
-button:hover:not(:disabled){background-color:var(--hover)}
-button:active:not(:disabled){transform:scale(.972)}
+  border-radius:10px;transition:transform var(--state-motion),opacity var(--state-motion),color var(--feedback-motion),background-color var(--feedback-motion)}
+@media(hover:hover) and (pointer:fine){
+  button:hover:not(:disabled){background-color:var(--hover)}
+}
+main:not(.reduce) button:active:not(:disabled,.pet,.pet-perched,.drag-file,.edge-tab,.side-shade,.app-row button,.file-row button){
+  transform:scale(.975);transition-duration:100ms
+}
+main:not(.reduce) :is(.switch,.device,.lane,.recent,.wide,.audit-link,.timeline button,.sidebar button):active:not(:disabled,.drag-file){
+  transform:scale(.99)
+}
 button:disabled{opacity:.44;cursor:default}
 :focus-visible{outline:2px solid var(--focus);outline-offset:-2px;box-shadow:0 0 0 3px var(--focus-glow)}
 .primary:focus-visible,.studio-welcome:focus-visible{outline-offset:2px}
-input,select{border-radius:10px;padding:8px 12px;background:var(--field);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--input-border) 55%,var(--line));transition:box-shadow var(--effect-motion),background-color var(--effect-motion)}
+input,select{border-radius:10px;padding:8px 12px;background:var(--field);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--input-border) 55%,var(--line));transition:background-color var(--feedback-motion)}
 input:hover:not(:disabled),select:hover:not(:disabled){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--input-border-hover) 72%,var(--line-strong))}
 input::placeholder{color:var(--subtle)}
 select{cursor:pointer}option{background:var(--raised);color:var(--fg)}
@@ -223,7 +235,6 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
   box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 2px 8px var(--shade)}
 [data-tone=dark] .primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.44),0 2px 10px rgba(0,0,0,.40)}
 .primary:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 88%,var(--button-ink));
-  transform:translateY(-.5px);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.40),0 5px 16px -4px var(--rim-halo)}
 .soft:hover:not(:disabled){background-color:var(--hover);
   box-shadow:inset 0 1px 0 var(--shine),inset 0 0 0 1px color-mix(in srgb,var(--control-border-hover) 62%,var(--line-strong)),0 3px 10px -4px var(--shade)}
@@ -240,7 +251,6 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
 .choices button:hover:not(:disabled):not([aria-pressed=true]){color:var(--fg);background-color:transparent}
 .choices button[aria-pressed=true]{color:var(--fg);font-weight:600;isolation:isolate}
 .choices button[aria-pressed=true]:hover:not(:disabled){background-color:transparent}
-.choices button:active:not(:disabled){transform:scale(.978)}
 .segment-hover-spot{display:block;position:absolute;inset:0;z-index:-2;pointer-events:none;border-radius:24px;
   background:var(--hover-spot);box-shadow:inset 0 0 0 1px var(--hover-spot-line)}
 .selection{display:block;position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--surface);
@@ -255,7 +265,8 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
 [data-tone=dark] .switch span:before{background:#d8dde8}
 .switch[aria-checked=true] span{background:var(--switch)}
 .switch[aria-checked=true] span:before{transform:translateX(14px);background:var(--button-ink)}
-.online-dot{width:7px;height:7px;display:block;flex-shrink:0;border-radius:50%;background:var(--subtle);opacity:.55}
+.online-dot{width:7px;height:7px;display:block;flex-shrink:0;border-radius:50%;background:var(--subtle);opacity:.55;
+  transition:opacity var(--state-motion),background-color var(--state-motion)}
 .online-dot.on{background:var(--success);opacity:1;box-shadow:0 0 0 2.5px color-mix(in srgb,var(--success) 20%,transparent)}
 .online-dot.hold{background:var(--amber);opacity:1;box-shadow:0 0 0 2.5px color-mix(in srgb,var(--amber) 22%,transparent)}
 .online-dot.danger{background:var(--danger);opacity:1;box-shadow:0 0 0 2.5px color-mix(in srgb,var(--danger) 22%,transparent)}
@@ -283,13 +294,13 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
   background-image:radial-gradient(circle,transparent 30%,color-mix(in srgb,var(--orb-core) 38%,transparent) 56%,transparent 100%)
 }
 .prism-orb[data-orb-state=idle]::after{opacity:.22}
-.prism-orb[data-orb-state=active]::after{animation:nw-orb-pulse 2.4s ease-in-out infinite}
+.prism-orb[data-orb-state=active]::after{animation:nw-orb-pulse var(--space-motion)}
 @keyframes nw-orb-pulse{
   0%,100%{transform:scale(.9);opacity:.38}
   50%{transform:scale(1.16);opacity:.88}
 }
 
-/* Pure-CSS running border beam: hidden (0 animation) when idle, glides strictly while running or approval is live. */
+/* Highlight a new request once. A persistent status must not repaint the video frame. */
 .prism-border-beam{display:none;pointer-events:none;overflow:clip}
 :is(
   .island-shell[data-state=working],
@@ -303,15 +314,13 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
   mask:linear-gradient(white,white) border-box exclude,linear-gradient(white,white) content-box
 }
 .prism-border-beam::before{
-  content:"";position:absolute;inset:0 auto auto 0;width:112px;aspect-ratio:1;border-radius:50%;
+  content:"";position:absolute;inset:-56px auto auto calc(50% - 56px);width:112px;aspect-ratio:1;border-radius:50%;
   background:radial-gradient(closest-side,rgba(255,255,255,.96) 4%,var(--rim-b) 32%,var(--rim-a) 64%,transparent);
-  offset-path:inset(0 round var(--beam-radius,26px));
-  animation:nw-beam-orbit var(--beam-period,3.8s) linear infinite
+  animation:prism-rim-enter var(--space-motion)
 }
 .prism-border-beam[data-tone=warn]::before{
   background:radial-gradient(closest-side,rgba(255,255,255,.96) 4%,var(--rim-spark) 30%,var(--amber) 64%,transparent)
 }
-@keyframes nw-beam-orbit{to{offset-distance:100%}}
 
 /* Smooth Light-DOM rolling numeric digits with soft vertical aperture mask. */
 .num-roll{
@@ -321,10 +330,13 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
   mask-image:linear-gradient(to bottom,transparent,#000 12%,#000 88%,transparent)
 }
 .num-roll-digit{display:inline-block;position:relative}
-.num-roll-digit[data-roll=up]{animation:nw-digit-up 200ms cubic-bezier(.22,1.08,.36,1) 1}
-.num-roll-digit[data-roll=down]{animation:nw-digit-down 200ms cubic-bezier(.22,1.08,.36,1) 1}
-@keyframes nw-digit-up{from{transform:translateY(76%);opacity:.3}to{transform:translateY(0);opacity:1}}
-@keyframes nw-digit-down{from{transform:translateY(-76%);opacity:.3}to{transform:translateY(0);opacity:1}}
+.num-roll-digit[data-roll=up]{animation:nw-digit-up var(--state-motion)}
+.num-roll-digit[data-roll=down]{animation:nw-digit-down var(--state-motion)}
+.num-roll-digit[data-old]::before{content:attr(data-old);position:absolute;left:0;bottom:100%}
+.num-roll-digit[data-roll=down]::before{top:100%;bottom:auto}
+.num-roll-suffix{white-space:pre}
+@keyframes nw-digit-up{from{transform:translateY(100%)}}
+@keyframes nw-digit-down{from{transform:translateY(-100%)}}
 
 /* Crisp NaiWa emblem badge accent used inside Dynamic Island & Approval header. */
 .naiwa-emblem{
@@ -354,12 +366,9 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
 
 /* Universal pointer-tracking optical system: 1px theme-harmonized prism rim + frosted-glass radial specular sheen.
    Driven strictly by --mx, --my, --glow-alpha from pointermove / pointerleave with zero idle rAF. */
-@property --ripple-r{syntax:"<percentage>";inherits:false;initial-value:0%}
-@property --ripple-o{syntax:"<number>";inherits:false;initial-value:0}
 @keyframes prism-ripple-wave{
-  0%{--ripple-r:0%;--ripple-o:.38}
-  60%{--ripple-r:92%;--ripple-o:.16}
-  100%{--ripple-r:138%;--ripple-o:0}
+  from{opacity:.85}
+  to{opacity:0}
 }
 @keyframes prism-rim-enter{
   0%{opacity:.22;transform:scale(.992)}
@@ -421,7 +430,7 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
     );
     mask:linear-gradient(white,white) border-box exclude,linear-gradient(white,white) content-box;
     opacity:calc(var(--glow-alpha) * var(--prism-rim-strength));
-    transition:opacity 240ms cubic-bezier(.22,1,.36,1)
+    transition:opacity var(--feedback-motion)
   }
   &::after{
     z-index:1;
@@ -432,31 +441,19 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
       transparent 74%
     );
     opacity:calc(var(--glow-alpha) * var(--prism-sheen-strength));
-    transition:opacity 260ms cubic-bezier(.22,1,.36,1)
+    transition:opacity var(--feedback-motion)
   }
 }
-/* Origin-aware finite tactile press ripple (zero idle rAF, 420ms finite settlement). */
 :is(
   .prism-ripple,.primary,.soft,.island-cta,.bar-action,.theme-card,.island-chip,
   .choices button,.sidebar nav button,.device,.lane,.recent
 )[data-ripple="1"]::after{
   position:absolute;inset:0;pointer-events:none;z-index:2;
   content:"";border-radius:inherit;
-  background-image:
-    radial-gradient(
-      circle at var(--ripple-x,50%) var(--ripple-y,50%),
-      color-mix(in srgb,var(--ripple-tint) calc(var(--ripple-o) * 100%),transparent) 0%,
-      color-mix(in srgb,var(--ripple-tint) calc(var(--ripple-o) * 52%),transparent) calc(var(--ripple-r) * .68),
-      transparent var(--ripple-r)
-    ),
-    radial-gradient(
-      var(--prism-sheen-radius,160px) circle at var(--mx,50%) var(--my,50%),
-      var(--prism-sheen-core) 0%,
-      var(--prism-sheen-mid) 42%,
-      transparent 74%
-    );
-  opacity:1;
-  animation:prism-ripple-wave 420ms cubic-bezier(.16,1,.3,1) 1
+  background:radial-gradient(80px circle at var(--ripple-x) var(--ripple-y),
+    color-mix(in srgb,var(--ripple-tint) 22%,transparent),transparent);
+  opacity:0;transition:none;
+  animation:prism-ripple-wave var(--state-motion)
 }
 .island-cta,.bar-action{position:relative}
 .island-cta,.bar-action{--ripple-tint:var(--button-ink)}
@@ -487,7 +484,7 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
       color-mix(in srgb,var(--rim-a) 26%,transparent) 252deg,
       color-mix(in srgb,var(--rim-a) 38%,transparent) 360deg
     );
-  animation:prism-rim-enter 820ms cubic-bezier(.22,1,.36,1) 1;
+  animation:prism-rim-enter var(--space-motion);
   opacity:.9
 }
 .prism-rim[data-tone=warn]::before{
@@ -552,11 +549,32 @@ input:focus,select:focus{box-shadow:inset 0 0 0 1.5px var(--focus),0 0 0 3px var
 .local-body button{flex:1}
 .studio>.toast{bottom:auto;top:64px;max-width:min(390px,34%);font-size:12px}
 @keyframes spin{to{transform:rotate(360deg)}}
-.turning svg{animation:spin 1s linear infinite}
+.turning svg{animation:spin 1s linear 120ms infinite}
+@keyframes state-in{from{opacity:.35;transform:translateY(3px)}}
+@keyframes state-change{from{opacity:.35;transform:scale(.92)}}
+@keyframes reveal{from{opacity:.35}}
+.state-in,.confirm,.confirm-write,.callout,[role=alert],.drop-mask{animation:state-in var(--state-motion)}
+.preedit{animation:reveal var(--feedback-motion)}
+.state-change{animation:state-change var(--state-motion)}
+.icon-btn .glyph :is([data-glyph=play],[data-glyph=pause],[data-glyph=check]),
+.icon-btn[aria-pressed=true] .glyph [data-glyph=pin],:is(.check-grid,.check-row)>.glyph path{
+  transform-box:fill-box;transform-origin:center;animation:state-change var(--state-motion)
+}
+details[open]::details-content{animation:reveal var(--state-motion)}
+@supports not selector(details::details-content){
+  details[open]>:not(summary){animation:reveal var(--state-motion)}
+}
+.reduce :is(.island-shell,.island-copy,.island-lead,.island-copy b,.island-popover,.theme-popover,
+  .nav-selection,.selection,.sidebar,.capsule-body,.capsule,.guide-turn,.inspector){transform:none!important}
+.reduce,.reduce details::details-content,.reduce *,.reduce *:before,.reduce *:after{
+  animation-duration:0s!important;animation-iteration-count:1!important;animation-delay:0s!important;transition:none!important
+}
 .settings-guide{margin-bottom:20px}
-.reduce *,.reduce *:before,.reduce *:after{animation:none!important;transition:none!important}
 .reduce .prism-border-beam::before{display:none!important}
-@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}.prism-border-beam::before{display:none!important}}
+@media (prefers-reduced-motion:reduce){
+  *,*:before,*:after,details::details-content{animation-duration:0s!important;animation-iteration-count:1!important;animation-delay:0s!important;transition:none!important}
+  .prism-border-beam::before{display:none!important}
+}
 @media (prefers-reduced-transparency:reduce){
   .frost,.pet-dock,.island-shell,.island-popover,.theme-popover,.heatmap-card,.approval-card,.local-confirm-card,.capsule,.heat-tooltip,.pet-bubble{
     backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background-color:var(--material)!important;background-image:none!important

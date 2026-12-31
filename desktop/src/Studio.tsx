@@ -66,13 +66,14 @@ function Unit({row,i,leave,hovered,hoverId,onHover}:{row:Device;i:number;leave:(
   }
   return <button className={'device prism-surface prism-ripple tone-'+i%4+(pending?' has-pending':'')} aria-pressed={selected} disabled={d.busy}
     title={label(row)+' · '+text} aria-label={label(row)+' · '+text}
-    onPointerEnter={()=>onHover(row.device)} onFocus={()=>onHover(row.device)}
+    onPointerEnter={e=>{if(!still&&e.pointerType!=='touch')onHover(row.device)}}
+    onFocus={e=>{if(!still&&e.currentTarget.matches(':focus-visible'))onHover(row.device)}}
     onClick={choose}>
     {!still&&hovered&&!selected&&<m.i aria-hidden="true" className="device-hover-spot" layoutId={hoverId}
       style={{borderRadius:12}} transition={transitionFor(still)}/>}
     <span className="device-case"><i/>{i+1}</span>
     <span className="device-id"><b>{brands[row.brand]||'Android'} <span>{row.device}</span></b>
-      <small>{routes[row.route]} · {text}</small>
+      <small className="state-in" key={text}>{routes[row.route]} · {text}</small>
     </span>
     {pending&&<span className="device-pending-badge" data-testid={'sidebar-pending-'+row.device}>待批</span>}
     <i className={'online-dot '+(pending||handoff?'hold':viewing?'on':'')} title={text}/>
@@ -94,8 +95,9 @@ export function Sidebar({layout}:{layout:Layout}){
   const leave=()=>layout.show(false)
   function go(page:Page){leave();void navigate(page)}
   return <>
-    {layout.peek&&<button aria-label="收起浮动侧栏" className="side-shade" onClick={leave}/>}
+    {(layout.peek||layout.overlay)&&<button aria-label="收起浮动侧栏" className="side-shade" aria-hidden={!layout.peek} disabled={!layout.peek} onClick={leave}/>}
     <m.aside className={'sidebar'+(layout.peek?' peek':layout.overlay?' absent':layout.rail?' folded':'')}
+      {...(layout.overlay&&!layout.peek?{inert:''}:{})}
       layout={!still&&!layout.overlay} layoutDependency={layout.rail} style={{originX:0}}
       initial={still?false:{opacity:0}}
       animate={{opacity:1}} transition={transitionFor(still)}>
@@ -104,7 +106,8 @@ export function Sidebar({layout}:{layout:Layout}){
         {nav.map(([page,icon,title])=><button key={page} title={title} aria-label={title} data-guide={page}
           className="prism-surface prism-ripple"
           aria-current={page===d.page?'page':undefined}
-          onPointerEnter={()=>setHoveredNav(page)} onFocus={()=>setHoveredNav(page)}
+          onPointerEnter={e=>{if(!still&&e.pointerType!=='touch')setHoveredNav(page)}}
+          onFocus={e=>{if(!still&&e.currentTarget.matches(':focus-visible'))setHoveredNav(page)}}
           onClick={()=>go(page)}>
           {!still&&hoveredNav===page&&page!==d.page&&<m.i aria-hidden="true" className="nav-hover-spot" layoutId={navHoverId}
             style={{borderRadius:12}} transition={transitionFor(still)}/>}
@@ -112,7 +115,7 @@ export function Sidebar({layout}:{layout:Layout}){
             style={{borderRadius:12}} transition={transitionFor(still)}/>}
           <Icon name={icon} size={18}/><span>{title}</span></button>)}
       </nav>
-      <div className="device-head row"><span>设备</span><small>{rows.length}</small><div className="spring"/>
+      <div className="device-head row"><span>设备</span><small><RollingNumber value={rows.length}/></small><div className="spring"/>
         <Action name="refresh" data-guide="devices" hint="刷新设备列表" size={15} disabled={looking} className={looking?'turning':''}
           onClick={async()=>{busy(true);await discover();busy(false)}}/></div>
       <div className="devices scroll" onPointerLeave={()=>setHoveredDev(null)}
@@ -151,12 +154,15 @@ export function WorkspaceHeader(){
   const controls=s?.route==='secure'&&s.capabilities?.control!=='available'
     ?s.capabilities?.control==='blocked'?'仅可观看 · 手机未授权操控':'可观看 · 操控待核验':'可直接操控'
   const orbState=d.presented?(s?.busy&&!s?.human?'active':s?.human?'handoff':'ready'):'idle'
+  const status=d.presented?(s?.human?'已接管':s?.busy?'协作中':controls):
+    d.busy?'连接中':disconnected(d)?'镜像已断开':d.pane?'等待视频':
+      device?.state==='device'?'设备在线':device?'待授权':'未连接'
   return <div className="preview-heading row">
     <i className="prism-orb prism-orb--sm" data-orb-state={orbState} aria-hidden="true"/>
     <strong>{device?brands[device.brand]||'Android':'设备预览'}</strong>
-    <span>{d.target?.device}</span>
-    {d.presented&&(s?.busy||s?.human)&&!d.reviewing&&!d.sheet?<AgentBar/>:<span className="live-label">{d.presented?(s?.human?'已接管':s?.busy?'协作中':controls):
-      d.busy?'连接中':disconnected(d)?'镜像已断开':d.pane?'等待视频':device?.state==='device'?'设备在线':device?'待授权':'未连接'}</span>}
+    <span className="state-in" key={d.target?.device}>{d.target?.device}</span>
+    {d.presented&&(s?.busy||s?.human)&&!d.reviewing&&!d.sheet?<AgentBar/>:
+      <span className="live-label state-in" key={'status-'+status}>{status}</span>}
     <div className="spring"/>
     {s&&<span className="profile">{s.codec==='h265'?'H.265':'H.264'} · {profiles[s.profile]}</span>}
     <Action name="more" hint="镜像设置" onClick={()=>sheet('connect')} size={18}/>
@@ -275,15 +281,15 @@ function Health({target}:{target?:Target}){
     <div className="row between part-title"><h2>设备能力</h2><button className="text-btn" onClick={()=>navigate('guide')}>体检详情<Icon name="right" size={13}/></button></div>
     {paused?<div className="muted-box">人工接管中，体检已暂停</div>:<>
       <div className="summary row">
-        <div><b>{loading?'正在体检':!rows.length?'连接前体检':n+' / '+rows.length+' 项可用'}</b>
+        <div><b>{loading?'正在体检':!rows.length?'连接前体检':<><RollingNumber value={n}/> / {rows.length} 项可用</>}</b>
           <small>{rows.length?rows.some(r=>r.status==='blocked')?'存在受限项目':(rows.length-n)+' 项待核验':'只读检查'}</small>
         </div>
         <div className="spring"/>
-        <button className="soft" disabled={!target||loading} onClick={run}><Icon name="refresh" size={14}/>{rows.length?'重新体检':'开始体检'}</button>
+        <button className={loading?'soft turning':'soft'} aria-busy={loading} disabled={!target||loading} onClick={run}><Icon name="refresh" size={14}/>{rows.length?'重新体检':'开始体检'}</button>
       </div>
       {error&&<p role="alert" className="amber">{error}</p>}
       <div className="check-grid">{rows.map(r=><button key={r.name} title={r.detail} onClick={()=>navigate('guide',r.name)} className={r.status}>
-        <Icon name={good(r.status)?'check':r.status==='unknown'?'minus':'alert'} size={15}/>{checkLabels[r.name]||r.name}
+        <Icon key={r.status} name={good(r.status)?'check':r.status==='unknown'?'minus':'alert'} size={15}/>{checkLabels[r.name]||r.name}
       </button>)}</div>
     </>}
   </section>
@@ -294,7 +300,7 @@ function Lane({agent:a}:{agent:Agent}){
   return <button className={'lane '+a.phase} onClick={()=>navigate('audit',a.task)} title="查看该任务的审计记录">
     <Pet client={a.client} size={36}/>
     <span className="lane-data">
-      <span className="row"><b>{agents[a.client]}</b><small>{a.device} · {display(a.virtual)}</small><span className="spring"/><em>{phases[a.phase]}</em></span>
+      <span className="row"><b>{agents[a.client]}</b><small>{a.device} · {display(a.virtual)}</small><span className="spring"/><em key={a.phase} className="state-in">{phases[a.phase]}</em></span>
       <span className="progress">{steps.map(step=><span title={step===a.steps?a.action:'步骤 '+step} key={step}/>)}
         <small><RollingNumber value={a.steps} suffix=" 步"/></small></span>
     </span>
@@ -321,7 +327,9 @@ function Divider({layout}:{layout:Layout}){
     onPointerMove={e=>{
       const d=drag.current
       if(!d||d.id!==e.pointerId)return
-      d.next=Math.max(300,Math.min(layout.limit,Math.round(d.width+d.x-e.clientX)))
+      const width=Math.max(300,Math.min(layout.limit,Math.round(d.width+d.x-e.clientX)))
+      if(width===d.next)return
+      d.next=width
       e.currentTarget.closest('main')?.style.setProperty('--inspector',d.next+'px')
     }}
     onLostPointerCapture={()=>{
@@ -355,7 +363,7 @@ export function Inspector({layout}:{layout:Layout}){
           <button className="text-btn" data-guide="policy" onClick={()=>navigate('settings')}>{d.snapshot.approval_mode==='strict'?'严格模式':'默认审批'}<Icon name="right" size={13}/></button>
         </div>
         <div className={'safety-card prism-surface row'+(d.snapshot.pending.length?' has-pending':'')}><span className="safe-mark"><Icon name="shield" size={18}/></span>
-          <div><b>{d.snapshot.pending.length?d.snapshot.pending.length+' 项待审批':d.surface?.human?'本设备由你接管':'没有待审批的操作'}</b>
+          <div><b>{d.snapshot.pending.length?<RollingNumber value={d.snapshot.pending.length} suffix=" 项待审批"/>:d.surface?.human?'本设备由你接管':'没有待审批的操作'}</b>
             <small>{bgPending.length?'其他设备待审批不会打断当前操控，点击下方切换复核':d.snapshot.approval_mode==='strict'?'新请求将在这里显示，30 秒内有效':'密码始终禁止，其余敏感操作需确认'}</small></div>
         </div>
         {bgPending.length>0&&<div className="safety-pending-list" data-testid="inspector-bg-pending">

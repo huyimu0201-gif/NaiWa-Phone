@@ -58,7 +58,7 @@ export type Glyph=keyof typeof paths
 export function Icon({name,size=18}:{name:Glyph;size?:number}){
   return <svg className="glyph" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"
     fill="none" stroke="currentColor" strokeWidth={name==='more'?3:1.7} strokeLinecap="round" strokeLinejoin="round">
-    <path d={paths[name]}/>
+    <path key={name} d={paths[name]} data-glyph={name}/>
   </svg>
 }
 

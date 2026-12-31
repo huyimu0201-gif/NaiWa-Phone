@@ -7,7 +7,7 @@ import {Inspector,Sidebar,StageIdleHeatmap,Titlebar,WorkspaceFooter,WorkspaceHea
 import {Guide} from './Guide'
 import {Tools} from './Tools'
 import {showTutorial,start,useDesk} from './desk'
-import {MotionRoot,Notifications} from './transition'
+import {MotionRoot,Notifications,useStill} from './transition'
 import {layoutStyle,ThemeContext,useLayout,useTheme} from './workspace'
 import './base.css'
 import './phone.css'
@@ -18,12 +18,13 @@ import './guide.css'
 function App(){
   const d=useDesk(),studio=d.host.studio
   const layout=useLayout(),theme=useTheme()
+  const still=useStill()
   const overview=!studio||d.page==='overview'
   useEffect(()=>{void start()},[])
   useEffect(()=>{
     if(studio&&overview&&d.initialized&&!d.moving&&d.visible&&!d.busy)void showTutorial(true)
   },[studio,overview,d.initialized,d.moving,d.visible,d.busy])
-  return <ThemeContext.Provider value={theme}><main className={(studio?'studio':'compact')+(d.reduce||!d.visible?' reduce':'')+(d.moving?' moving':'')+(d.host.child?' child':'')}
+  return <ThemeContext.Provider value={theme}><main className={(studio?'studio':'compact')+(still?' reduce':'')+(d.moving?' moving':'')+(d.host.child?' child':'')}
     style={studio?layoutStyle(layout):undefined} data-rail={layout.rail} data-page={d.page}
     data-engine={d.host.demo?'demo':'local'} data-live={d.live} data-playing={d.presented}>
     {studio&&<><Titlebar layout={layout} theme={theme}/><Sidebar layout={layout}/><Grips/></>}

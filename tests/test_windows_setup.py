@@ -253,7 +253,7 @@ def test_upgrade_repair_and_uninstall_preserve_changes(box):
     box.install_old()
     old, link = snapshot(box.home), box.link.read_bytes()
     box.run()
-    assert box.version() == "0.5.0" and box.link.read_bytes() == link
+    assert box.version() == "0.6.0" and box.link.read_bytes() == link
     assert [snapshot(p) for p in box.home.parent.glob("*.previous-*")] == [old]
     for name, data in PAYLOAD.items():
         assert (box.home / name).read_bytes() == data
@@ -338,7 +338,7 @@ def test_stops_only_verified_bundled_adb_before_upgrade(server_box):
         box.run()
         assert server.poll() == 0 and mine.read_bytes() == b"0009host:kill"
         assert external.poll() is None and not other.exists()
-    assert box.version() == "0.5.0"
+    assert box.version() == "0.6.0"
     assert [snapshot(p) for p in box.home.parent.glob("*.previous-*")] == [old]
 
 
@@ -388,7 +388,7 @@ def test_transient_old_directory_rename_is_retried(box, code):
     (box.root / "rename-test").write_text(str(code), encoding="ascii")
     box.run()
     assert (box.root / "renames").read_bytes() == b"xx"
-    assert box.version() == "0.5.0"
+    assert box.version() == "0.6.0"
     assert [snapshot(p) for p in box.home.parent.glob("*.previous-*")] == [old]
 
 
@@ -475,4 +475,4 @@ def test_retry_after_interrupt_between_renames(box):
     assert snapshot(box.home) == old and box.version() == "0.4.0"
     (box.root / "fail").unlink()
     box.run()
-    assert box.version() == "0.5.0"
+    assert box.version() == "0.6.0"

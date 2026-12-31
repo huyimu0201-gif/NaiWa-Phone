@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
+import {cloneElement,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
 import type {ReactNode} from 'react'
 import {agents,brands,call,clients,label,localTime,message,phases} from './api'
 import type {Client,Guide,Pair,Preview} from './api'
@@ -7,27 +7,23 @@ import {Action,Icon} from './art'
 import {discover,get,navigate,showTutorial,useDesk} from './desk'
 import {Choices,Settings,Shortcuts,Switch} from './Drawer'
 import {checkLabels,good,outcomes,useCheck} from './Studio'
-import {describeStep,reportSteps} from './report'
+import {describeStep,reportSteps,type Step} from './report'
+import {RollingNumber} from './NumberRoll'
 import {ExportGif} from './ExportGif'
 import {Playbooks,SavePlaybook} from './Playbooks'
 import {CompanionWizard} from './CompanionWizard'
 import {McpConnect} from './McpConnect'
 import {ConfigLocation} from './GuideRoutes'
 import {ActivityHeatmap} from './ActivityHeatmap'
-import * as m from 'motion/react-m'
-import {useStill} from './transition'
-import {transitionFor} from './motion'
 
 function Page({title,note,children}:{title:string;note:string;children:ReactNode}){
-  const still=useStill()
-  return <m.article className="tool-page scroll" initial={still?false:{opacity:0,transform:'translateY(6px)'}}
-    animate={{opacity:1,transform:'translateY(0px)'}} transition={transitionFor(still)}>
+  return <article className="tool-page scroll state-in">
     <header className="tool-top">
       <button className="text-btn" onClick={()=>navigate('overview')}><Icon name="back" size={14}/>工作台</button>
       <h2>{title}</h2><p>{note}</p>
     </header>
     {children}
-  </m.article>
+  </article>
 }
 export function CheckPage(){
   const d=useDesk()
@@ -57,16 +53,17 @@ export function CheckPage(){
     <div className="tool-split">
       <section className="panel">
         <div className="row between"><h3>{label(current)}</h3>
-          <button className="primary" onClick={run} disabled={paused||!d.target||loading}><Icon name="refresh" size={15}/>{loading?'体检中…':result?'重新体检':'开始体检'}</button>
+          <button className={loading?'primary turning':'primary'} onClick={run} aria-busy={loading}
+            disabled={paused||!d.target||loading}><Icon name="refresh" size={15}/>{loading?'体检中…':result?'重新体检':'开始体检'}</button>
         </div>
-        {paused?<p>请先由本人恢复 Agent，再进行体检。</p>:error?<p className="amber">{error}</p>:
+        {paused?<p role="status" className="state-in">请先由本人恢复 Agent，再进行体检。</p>:error?<p className="amber" role="alert">{error}</p>:
           !result?<p>{d.target?'点击开始体检，获取当前检查结果。':'请在左侧发现并选择设备。'}</p>:
-          <div className="results">{result.checks.map(c=>{
+          <div className="results state-in" aria-busy={loading}>{result.checks.map(c=>{
             const skip=result.route==='secure'&&c.name==='adb'
             const unknown=!skip&&c.status==='unknown'
             const name=checkLabels[c.name]||c.name
             return <div key={c.name} className={'check-row '+c.status+(c.name===d.task?' emphasis':'')}>
-              <Icon name={good(c.status)?'check':c.status==='unknown'?'minus':'alert'}/>
+              <Icon key={c.status} name={good(c.status)?'check':c.status==='unknown'?'minus':'alert'}/>
               <div><b>{name}</b><p>{c.detail}</p>
                 {unknown&&next[c.name]&&!/复查|核对输入焦点/.test(c.detail)&&<p>{next[c.name]}</p>}
               </div>
@@ -84,7 +81,7 @@ export function CheckPage(){
           </select>
         </div>
         {selected&&<><h4>{selected.name}</h4>
-          <ol className="steps">
+          <ol className="steps state-in" key={brand}>
             {[[ '找到开发者选项',selected.developer_options],['授权 USB 调试',selected.usb],
               ['无线调试',selected.wireless],['排查限制',selected.troubleshooting]].map(([key,text])=>
               text&&<li key={key}><b>{key}</b><p>{text}</p></li>)}
@@ -172,7 +169,7 @@ export function Pairing(){
     {companion?<CompanionWizard/>:<div className="tool-split pair-content">
       <section className="panel">
         <Choices values={[['qr','二维码'],['code','配对码'],['connect','已配对']]} value={mode} change={choose} label="配对方式"/>
-        <form ref={form} className="pair-form" key={mode} autoComplete="off" onSubmit={e=>{
+        <form ref={form} className="pair-form state-in" key={mode} aria-busy={pending} autoComplete="off" onSubmit={e=>{
           e.preventDefault()
           if((e.nativeEvent as SubmitEvent).submitter?.id==='pair-start')void start(e.currentTarget)
         }}>
@@ -182,11 +179,13 @@ export function Pairing(){
               <label>六位配对码<input required type="password" name="code" autoComplete="new-password" maxLength={6} pattern="[0-9]{6}" inputMode="numeric" placeholder="• • • • • •"/></label>
               <label>连接地址（可选）<input name="connect" maxLength={80} placeholder="无线调试主页的 IP 地址:端口" spellCheck="false"/></label>
             </>}</>}
-          {job&&<p className={job.phase==='error'?'amber':'mint'} role="status">
-            {pairingText[job.phase]} {job.phase==='waiting'?Math.ceil(job.expires_in)+' 秒':job.device||''}
-            {job.error&&' · '+message(job.error)}
-          </p>}
-          {error&&<p role="alert" className="amber">{error}</p>}
+          <div className="pair-status">
+            {pending?<p role="status">{qr?'正在生成二维码…':code?'正在配对…':'正在连接…'}</p>:
+              job?<p key={job.phase} className={job.phase==='error'?'amber state-in':'mint state-in'} role="status">
+                {pairingText[job.phase]} {job.phase==='waiting'?<RollingNumber value={Math.ceil(job.expires_in)} suffix=" 秒"/>:job.device||''}
+                {job.error&&' · '+message(job.error)}
+              </p>:error&&<p role="alert" className="amber">{error}</p>}
+          </div>
           {!pending&&job?.phase!=='waiting'&&job?.phase!=='paired'&&
             <button id="pair-start" type="submit" className="primary">{qr?job?'重新生成':'生成单次二维码':code?'配对设备':'连接设备'}</button>}
         </form>
@@ -199,7 +198,7 @@ export function Pairing(){
         <h3>在手机上完成连接</h3>
         <ol className="steps">
           <li><b>打开无线调试</b><p>在手机开发者选项中开启。华为等手机若没有「无线调试」开关，扫码和配对码都不可用。请改用 USB 数据线并开启 USB 调试。</p></li>
-          <li><b>{qr?'使用二维码配对':code?'使用配对码配对':'查看连接端口'}</b>
+          <li key={mode} className="state-in"><b>{qr?'使用二维码配对':code?'使用配对码配对':'查看连接端口'}</b>
             <p>{qr?'在电脑上生成二维码，使用手机的无线调试扫码入口。':code?'使用配对弹窗内的地址与六位数字。关闭弹窗后请重新获取。':'使用无线调试主页的 IP 地址和端口。'}</p></li>
           <li><b>连接与重连</b><p>配对端口与连接端口不同。配对后若未连接或中途掉线，选择「已配对」，填写无线调试主页当前的地址和端口。连接成功后返回工作台，核对并选择手机。</p></li>
         </ol>
@@ -322,10 +321,10 @@ export function Config(){
       <section className="panel">
         <h3>客户端</h3>
         <div className="client-list">{(Object.keys(clients) as Client[]).map(key=>
-          <button key={key} disabled={locked} aria-pressed={client===key} onClick={()=>set(key)}>{clients[key]}{client===key&&<Icon name="check" size={15}/>}</button>)}</div>
+          <button key={key} disabled={locked} aria-pressed={client===key} onClick={()=>set(key)}>{clients[key]}<span className="client-check"><Icon name="check" size={15}/></span></button>)}</div>
         <div className="config-switches">
           <Switch on={source} disabled={locked} change={()=>local(!source)}>使用当前 NaiWa 的 Python 和启动脚本</Switch>
-          {!source&&<p className="amber">仅在已单独安装 naiwa-phone 命令时关闭。安装版和便携版请保持开启。</p>}
+          {!source&&<p className="amber state-in">仅在已单独安装 naiwa-phone 命令时关闭。安装版和便携版请保持开启。</p>}
           <Switch on={legacy} disabled={locked} change={()=>alias(!legacy)}>兼容名称 nova_phone</Switch>
           <Switch on={replace} disabled={locked} change={()=>allow(!replace)}>允许更新已有的同名注册</Switch>
         </div>
@@ -338,7 +337,7 @@ export function Config(){
         {rollback?<div className="row between"><h3>回滚上次写入</h3>
           {undo&&<code className="code-badge">{clients[undo.client]} · {configType(undo.client)}</code>}</div>:
           <div className="row between"><h3>{picked?'变更预览':'注册预览'}</h3><code className="code-badge">{type} · {picked?'合并':'新建'}</code></div>}
-        {!rollback&&data&&<div className="code-frame">
+        {!rollback&&data&&<div className="code-frame state-in">
           <div className="code-frame-head">
             <code>{clients[client]} · {type}</code>
             <span>{picked?'合并差异':'仅本机预览 · 隐藏旧值'}</span>
@@ -347,11 +346,11 @@ export function Config(){
             <PreviewLine key={i} line={line} diff={picked}/>)}</pre>
         </div>}
         {error&&<p className="amber" role="alert">{error}</p>}
-        {busy&&<p role="status">正在处理…</p>}
-        {!rollback&&data&&!data.changed&&<p className="mint">已有相同注册，无需修改。</p>}
-        {!rollback&&picked&&data?.changed&&!data.writable&&<p className="amber">合并结果超出原位写入上限，请另存配置副本。</p>}
-        {!rollback&&saved&&<p role="status" className="mint">已另存配置副本，原文件保持不变。请在 {clients[client]} 中启用新配置。</p>}
-        {restored&&<p role="status" className="mint">已回滚，原始文件已恢复。</p>}
+        {busy&&(!rollback&&!data?<div className="code-frame" aria-busy="true"><p role="status">正在读取配置…</p></div>:<p role="status">正在处理…</p>)}
+        {!rollback&&data&&!data.changed&&<p className="mint state-in">已有相同注册，无需修改。</p>}
+        {!rollback&&picked&&data?.changed&&!data.writable&&<p className="amber state-in">合并结果超出原位写入上限，请另存配置副本。</p>}
+        {!rollback&&saved&&<p role="status" className="mint state-in">已另存配置副本，原文件保持不变。请在 {clients[client]} 中启用新配置。</p>}
+        {restored&&<p role="status" className="mint state-in">已回滚，原始文件已恢复。</p>}
         {confirm?<div className="confirm-write" key={confirm.kind}>
           {rollback?(undo?<p>将撤销 {undo.when} 写入 {clients[undo.client]} 的 {undo.name} 注册，从备份恢复原始文件。若文件或备份有改动，将停止回滚。{data&&'当前预览不会写入。'}</p>:
             <p className="amber" role="alert">此回滚请求已失效。可查看原文件同目录下的 .bak 备份。</p>):
@@ -360,7 +359,7 @@ export function Config(){
           <div className="row"><button className="soft" disabled={busy} onClick={()=>review(undefined)}>取消</button>
             <button className="primary" disabled={busy||(rollback&&!undo)}
               onClick={e=>{if(e.isTrusted)void apply(confirm.kind)}}>{rollback?'确认回滚':'确认备份并写入'}</button></div>
-        </div>:data?.changed&&<div className="row">
+        </div>:data?.changed&&<div className="row state-in">
           <button className={data.writable?'soft':'primary'} disabled={busy} onClick={()=>apply('copy')}><Icon name="download" size={16}/>另存配置副本</button>
           {data.writable&&<button className="primary" disabled={busy} onClick={()=>review({kind:'write',preview:data})}>写入所选文件</button>}
         </div>}
@@ -374,13 +373,52 @@ export function Config(){
   </Page>
 }
 
+function Replay({steps,html,raw,visible}:{steps:Step[];html:string;raw:boolean;visible:boolean}){
+  const [pos,seek]=useState(0),[playing,play]=useState(false)
+  const active=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{
+    if(raw){play(false);return}
+    if(!playing||!visible)return
+    const t=setTimeout(()=>{if(pos>=steps.length-1)play(false);else seek(pos+1)},1250)
+    return ()=>clearTimeout(t)
+  },[pos,playing,steps.length,visible,raw])
+  useLayoutEffect(()=>{
+    const options={block:'nearest',container:'nearest',behavior:'instant'} as const
+    active.current?.scrollIntoView(options)
+  },[pos,raw])
+  // The report is immutable. Dragging only changes the previous and next selections.
+  const rows=useMemo(()=>steps.map((step,i)=>{
+    const summary=describeStep(step)
+    return <button key={i} onClick={()=>{play(false);seek(i)}}>
+      <span>{step.number}</span><div><b>{step.action} · {step.tool}</b><small>{step.utc} UTC · {step.ms} ms</small></div>
+      <span className={summary.caution?'amber':''}>{summary.result}
+        {summary.detail&&<small>{summary.detail}</small>}</span>
+    </button>
+  }),[steps])
+  if(raw)return <iframe className="state-in" title="HTML 审计报告" sandbox="" referrerPolicy="no-referrer" srcDoc={html}/>
+  if(!rows.length)return <p role="status" className="state-in">本次任务没有可回放的步骤。</p>
+  const timeline=rows.slice()
+  timeline[pos]=cloneElement(rows[pos],{className:'selected','aria-current':'step',ref:active})
+  return <>
+    <div className="player">
+      <Action name="back" hint="上一步" disabled={pos===0} onClick={()=>{play(false);seek(pos-1)}}/>
+      <Action name={playing?'pause':'play'} hint={playing?'暂停':'播放'} onClick={()=>{if(pos===steps.length-1)seek(0);play(!playing)}}/>
+      <Action name="right" hint="下一步" disabled={pos===steps.length-1} onClick={()=>{play(false);seek(pos+1)}}/>
+      <input aria-label="回放进度" type="range" min="0" max={steps.length-1} value={pos}
+        onChange={e=>{play(false);seek(+e.target.value)}}/>
+      <small>{pos+1} / {steps.length}</small>
+    </div>
+    <div className="timeline scroll state-in">{timeline}</div>
+  </>
+}
+
 export function Audit(){
   const d=useDesk()
   const tasks=d.snapshot.tasks.slice().reverse()
   const [task,set]=useState(d.task||tasks[0]?.task)
   const [report,load]=useState<{task:string;html:string;time?:string}>(),[error,fail]=useState('')
   const [revision,read]=useState(0)
-  const [pos,seek]=useState(0),[playing,play]=useState(false),[raw,view]=useState(false)
+  const [raw,view]=useState(false)
   const selected=tasks.find(t=>t.task===task)
   const html=report?.task===task?report?.html||'':''
   useEffect(()=>{if(!selected&&tasks.length)set(tasks[0].task)},[tasks.length,selected])
@@ -388,26 +426,18 @@ export function Audit(){
     let active=true
     // Read a stable snapshot. Incoming steps must not restart the player or
     // cancel an export, or repeatedly load the entire journal in the background.
-    play(false);load(undefined);fail('');seek(0)
+    load(undefined);fail('')
     if(task)call('report',{task}).then(r=>{if(active)load({task,html:r.html,time:selected?.time})},e=>{if(active)fail(message(e))})
     return ()=>{active=false}
   },[task,revision])
   const steps=useMemo(()=>reportSteps(html),[html])
-  const summaries=useMemo(()=>steps.map(describeStep),[steps])
   const count=Number(steps.at(-1)?.number)||0
   const added=Math.max(0,(selected?.steps||0)-count)
-  const current=steps[pos]
-  useEffect(()=>{
-    if(!playing||!d.visible||raw)return
-    const t=setTimeout(()=>{if(pos>=steps.length-1)play(false);else seek(pos+1)},1250)
-    return ()=>clearTimeout(t)
-  },[pos,playing,steps.length,d.visible,raw])
-  useEffect(()=>{if(playing)document.querySelector('.timeline .selected')?.scrollIntoView({block:'nearest'})},[playing,pos])
   return <Page title="审计回放" note="按步骤回看本机任务。记录仅包含动作摘要与决定，不保存屏幕或输入内容。">
     <ActivityHeatmap tasks={d.snapshot.tasks} variant="audit"/>
     <div className="tool-split audit">
       <div className="panel task-list">
-        <h3>任务记录 <span>{tasks.length}</span></h3>
+        <h3>任务记录 <RollingNumber value={tasks.length}/></h3>
         <div className="scroll">{tasks.map(t=>{
           const a=d.snapshot.agents.find(a=>a.task===t.task)
           return <button key={t.task} aria-pressed={task===t.task} onClick={()=>set(t.task)}>
@@ -417,33 +447,17 @@ export function Audit(){
         })}</div>
       </div>
       <section className="panel journal">
-        <div className="row between"><h3>任务详情</h3><Choices label="报告样式" values={[[false,'逐步回放'],[true,'HTML 报告']]} value={raw} change={v=>{view(v);play(false)}}/></div>
+        <div className="row between"><h3>任务详情</h3><Choices label="报告样式" values={[[false,'逐步回放'],[true,'HTML 报告']]} value={raw} change={view}/></div>
         {steps.length>0&&<div className="row between replay-head">
           <small>{selected?.brand&&brands[selected.brand]} {selected?.device} · {localTime(report?.time)} · {count} 步
             {count&&count>steps.length?' · 节选 '+steps.length+' 步':''}</small>
-          {added>0&&<button className="text-btn" onClick={()=>read(n=>n+1)}><Icon name="refresh" size={14}/>更新 {added} 步</button>}
+          {added>0&&<button className="text-btn" onClick={()=>read(n=>n+1)}><Icon name="refresh" size={14}/>更新 <RollingNumber value={added} suffix=" 步"/></button>}
           <SavePlaybook key={'book-'+task} task={selected}/>
           <ExportGif key={task} steps={steps}/>
         </div>}
-        {!task||!html?<p>{error||(!task?'还没有可回放的任务。':'正在读取…')}
-          {error&&<button className="text-btn" onClick={()=>read(n=>n+1)}>重试</button>}</p>:raw?
-          <iframe title="HTML 审计报告" sandbox="" referrerPolicy="no-referrer" srcDoc={html}/>:
-          current&&<>
-            <div className="player">
-              <Action name="back" hint="上一步" disabled={pos===0} onClick={()=>{play(false);seek(pos-1)}}/>
-              <Action name={playing?'pause':'play'} hint={playing?'暂停':'播放'} onClick={()=>{if(pos===steps.length-1)seek(0);play(!playing)}}/>
-              <Action name="right" hint="下一步" disabled={pos===steps.length-1} onClick={()=>{play(false);seek(pos+1)}}/>
-              <input aria-label="回放进度" type="range" min="0" max={steps.length-1} value={pos}
-                onChange={e=>{play(false);seek(+e.target.value)}}/>
-              <small>{pos+1} / {steps.length}</small>
-            </div>
-            <div className="timeline scroll">{steps.map((step,i)=>
-              <button className={i===pos?'selected':''} key={i} onClick={()=>{play(false);seek(i)}}>
-                <span>{step.number}</span><div><b>{step.action} · {step.tool}</b><small>{step.utc} UTC · {step.ms} ms</small></div>
-                <span className={summaries[i].caution?'amber':''}>{summaries[i].result}
-                  {summaries[i].detail&&<small>{summaries[i].detail}</small>}</span>
-              </button>)}</div>
-          </>}
+        {!task||!html?<p role={error?'alert':'status'} className={error?'amber':''}>{error||(!task?'还没有可回放的任务。':'正在读取…')}
+          {error&&<button className="text-btn" onClick={()=>read(n=>n+1)}>重试</button>}</p>:
+          <Replay key={task+'-'+revision} steps={steps} html={html} raw={raw} visible={d.visible}/>}
       </section>
     </div>
   </Page>

@@ -178,6 +178,10 @@ class Phone(socketserver.ThreadingTCPServer):
         self.node = _node()
         self.titles = []
         self.codec = "h264"
+        self.live_drag = False
+        self.pointer_v = None
+        self.pointer_frames = []
+        self.bad_pointer_reply = None
 
     def load(self, **changes):
         profile = {
@@ -214,7 +218,23 @@ class Phone(socketserver.ThreadingTCPServer):
         control_lease = None
         while True:
             seq += 1
-            length = struct.unpack(">I", _read(sock, 4))[0]
+            header = _read(sock, 4)
+            length = struct.unpack(">i", header)[0]
+            if length < 0:
+                assert control_lease == self.lease and self.video_socket is not None
+                assert length == -seq and self.live_drag and self.pointer_v == 1
+                tag = _read(sock, 1)
+                body = _read(sock, {1: 22, 2: 26, 3: 25, 4: 8, 5: 8, 6: 4}[tag[0]])
+                if tag[0] == 3:
+                    body += _read(sock, body[-1])
+                self.pointer_frames.append(header + tag + body)
+                self.proof = ""
+                if self.bad_pointer_reply is not None:
+                    sock.sendall(self.bad_pointer_reply)
+                    return
+                sock.sendall(header[:2])
+                sock.sendall(header[2:] + bytes([self.access and self.problem != "cancelled"]))
+                continue
             assert 0 < length <= 65536
             data = json.loads(_read(sock, length))
             assert data["v"] == 1 and data["seq"] == seq
@@ -245,6 +265,8 @@ class Phone(socketserver.ThreadingTCPServer):
                     video_width=864,
                     video_height=1920,
                     display=0,
+                    **({"touch": True, "access": self.access} if self.live_drag else {}),
+                    **({"pointer_v": self.pointer_v} if self.pointer_v is not None else {}),
                 )
             elif op == "video":
                 assert data["lease"] == self.lease
@@ -339,6 +361,9 @@ class Phone(socketserver.ThreadingTCPServer):
                         _reply(sock, seq, ok=False)
                         continue
                 receipt = {"dispatched": True, "input_route": "ime", "debug": "no"}
+                if data.get("finish"):
+                    assert op == "manual" and self.live_drag
+                    receipt["completed"] = self.problem != "cancelled"
                 if self.problem != "no-readback":
                     receipt["verified"] = self.problem != "unverified"
                 _reply(sock, seq, **receipt)
@@ -444,6 +469,143 @@ def phone(monkeypatch):
         assert not server.failures
 
 
+@contextmanager
+def _pointer_lease(phone, *, touch=True, version=1):
+    phone.live_drag = touch
+    phone.pointer_v = version
+    hub = VideoHub()
+    ready = threading.Event()
+    sub = hub.subscribe(ready.set)
+    endpoint = phone.connect_app(hub)
+    try:
+        assert ready.wait(3)
+        yield endpoint
+    finally:
+        endpoint.close()
+        sub.close()
+        hub.close()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("touch", "version"), [(False, 1), (True, None), (True, True), (True, 1.0), (True, 2)]
+)
+def test_pointer_requires_explicit_version_and_touch(phone, touch, version):
+    with _pointer_lease(phone, touch=touch, version=version) as endpoint:
+        assert endpoint.manual_dispatch(
+            "swipe", dict(x=0, y=0, x2=100, y2=100, _live=lambda: True)
+        )["dispatched"]
+        assert not phone.pointer_frames
+        assert phone.received[-1]["action"] == "swipe"
+        assert phone.received[-1].get("finish", False) is touch
+
+
+@pytest.mark.integration
+def test_pointer_frames_keep_coordinates_duration_contact_and_json_order(phone):
+    phone.lease = "00112233445566778899aabbccddeeff"
+    point = dict(x=100, y=100, _live=lambda: True)
+    drag = dict(point, id="A_1-byte")
+    with _pointer_lease(phone) as endpoint:
+        send = endpoint.manual_dispatch
+        assert send("tap", dict(point, ms=10))["dispatched"]
+        tap = phone.received[-1]
+        assert tap["op"] == "manual" and tap["action"] == "tap" and tap["finish"] is True
+        assert tap["args"] == {"x": 125, "y": 125, "ms": 10}
+        assert send("swipe", dict(point, x=0, y=0, x2=863, y2=1919, ms=5000))["dispatched"]
+        assert send("touch", dict(drag, phase="down", x2=180, y2=240))["dispatched"]
+        assert endpoint.wait_change(5, 1)
+        with pytest.raises(PermissionError):
+            send("touch", dict(drag, phase="move", id="B_1-byte"))
+        assert send("touch", dict(drag, phase="move", x=340, y=240))["dispatched"]
+        assert send("touch", dict(drag, phase="up"))["dispatched"]
+        key = "Z" * 64
+        assert send("touch", dict(drag, phase="down", id=key, x2=180, y2=240))["dispatched"]
+        endpoint.cancel_contact("A_1-byte")
+        endpoint.cancel_contact(key)
+        endpoint.cancel_contact(key)
+        assert phone.pointer_frames == [
+            bytes.fromhex(f"fffffffd 02 {phone.lease} 0000 0000 0437 095f 1388"),
+            bytes.fromhex(f"fffffffc 03 {phone.lease} 007d 007d 00e1 012c 08") + b"A_1-byte",
+            bytes.fromhex("fffffffa 04 00000004 01a9 012c"),
+            bytes.fromhex("fffffff9 05 00000004 007d 007d"),
+            bytes.fromhex(f"fffffff8 03 {phone.lease} 007d 007d 00e1 012c 40") + key.encode(),
+            bytes.fromhex("fffffff7 06 00000008"),
+        ]
+        assert [m["op"] for m in phone.received] == ["open", "video", "manual", "wait"]
+
+
+@pytest.mark.integration
+def test_pointer_refusal_leaves_viewing_alive_but_invalidates_agent_proof(phone):
+    point = dict(x=100, y=100, _live=lambda: True)
+    drag = dict(point, id="contact-A")
+    with _pointer_lease(phone) as endpoint:
+        endpoint.snapshot()
+        phone.problem = "cancelled"
+        with pytest.raises(PermissionError):
+            endpoint.manual_dispatch("swipe", dict(point, x2=180, y2=240))
+        with pytest.raises(PermissionError):
+            endpoint.dispatch("tap", point)
+        phone.problem = ""
+        phone.access = False
+        with pytest.raises(PermissionError):
+            endpoint.manual_dispatch("touch", dict(drag, phase="down", x2=180, y2=240))
+        phone.access = True
+        with pytest.raises(PermissionError):
+            endpoint.manual_dispatch("touch", dict(drag, phase="move"))
+        with pytest.raises(PermissionError):
+            endpoint.manual_dispatch("tap", dict(point, _live=lambda: False))
+        assert endpoint.alive()
+        endpoint.manual_dispatch("touch", dict(drag, phase="down", x2=180, y2=240))
+        endpoint.snapshot()
+        phone.access = False
+        endpoint.cancel_contact("contact-A")
+        phone.access = True
+        with pytest.raises(PermissionError):
+            endpoint.dispatch("tap", point)
+        endpoint.manual_dispatch("key", dict(name="home", _live=lambda: True))
+        endpoint.snapshot()
+        assert endpoint.dispatch("tap", point)["dispatched"]
+        assert [frame[4] for frame in phone.pointer_frames] == [2, 3, 3, 6]
+        assert [m["action"] for m in phone.received if "action" in m] == ["key", "tap"]
+        assert phone.received[-1]["op"] == "act" and "proof" in phone.received[-1]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bad", ["", "fffffffe", "fffffffd01", "fffffffe02", "0000000201"])
+def test_pointer_lost_or_invalid_response_disconnects_without_fallback(phone, bad):
+    phone.bad_pointer_reply = bytes.fromhex(bad)
+    with _pointer_lease(phone) as endpoint:
+        with pytest.raises(ConnectionError):
+            endpoint.manual_dispatch(
+                "swipe", dict(x=100, y=100, x2=180, y2=240, _live=lambda: True)
+            )
+        assert not endpoint.alive()
+        assert len(phone.pointer_frames) == 1
+        assert [m["op"] for m in phone.received] == ["open", "video"]
+
+
+@pytest.mark.integration
+def test_pointer_timeout_during_write_is_ambiguous_and_never_retried(phone, monkeypatch):
+    writes = []
+    sendall = ssl.SSLSocket.sendall
+
+    def partial_write(sock, data):
+        if sock.server_side:
+            return sendall(sock, data)
+        writes.append(data)
+        sendall(sock, data[:7])
+        raise TimeoutError
+
+    with _pointer_lease(phone) as endpoint:
+        monkeypatch.setattr(ssl.SSLSocket, "sendall", partial_write)
+        with pytest.raises(ConnectionError):
+            endpoint.manual_dispatch(
+                "swipe", dict(x=100, y=100, x2=180, y2=240, ms=5000, _live=lambda: True)
+            )
+        assert not endpoint.alive()
+        assert writes == [bytes.fromhex(f"fffffffe 02 {phone.lease} 007d 007d 00e1 012c 1388")]
+
+
 @pytest.mark.integration
 def test_mtls_stationary_checkup_and_alias_only(phone):
     provider = phone.load()
@@ -538,6 +700,8 @@ def test_control_hint_ignores_old_lease_and_out_of_order_info():
     hint.observe(old, time.monotonic(), True)
     assert hint.status(current) == "unknown"
     hint.observe(current, time.monotonic(), True)
+    assert hint.info(time.monotonic(), {**active, "access": False}, owner=old) == "unknown"
+    assert hint.status(current) == "available"
     hint.release(old)
     assert hint.status(current) == "available"
     assert hint.status(old) == "unknown"

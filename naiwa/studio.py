@@ -151,7 +151,11 @@ def capabilities(surface: Surface) -> dict[str, bool | str]:
         # scrcpy maps virtual-display power requests to the physical main screen.
         "power": demo or (adb and not surface.target.virtual),
         "shortcuts": demo or adb or isinstance(provider, CompanionProvider),
-        "touch": adb,
+        "touch": adb
+        or (
+            isinstance(provider, CompanionProvider)
+            and getattr(surface.endpoint, "live_drag", False) is True
+        ),
     }
     if surface.target.route == "secure":
         control = getattr(surface.endpoint, "control_status", "unknown")

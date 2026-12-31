@@ -138,8 +138,8 @@ class Desktop:
         }
 
     def _device_status(self, state: Device, entries: list, reviews: list):
-        # A real secondary display may take longer than an entire status IPC
-        # timeout. Only the source pane is committed during that transaction.
+        # Opening a secondary display or awaiting a long Companion gesture
+        # can outlast the status IPC timeout. Keep the committed pane visible.
         # The writer still owns io. No new grants or reviews are issued here.
         while not state.io.acquire(timeout=0.05):
             with self._guard:
@@ -511,11 +511,20 @@ class Desktop:
                 if state.agents or state.installing:
                     raise Fault("device_busy")
                 state.installing = True
-            if op == "open_app":
+            long_gesture = (
+                op == "input"
+                and data["action"] in ("tap", "swipe")
+                and getattr(endpoint, "live_drag", False)
+                and type(data["arguments"].get("ms")) is int
+                and data["arguments"]["ms"] >= 2000
+            )
+            if op == "open_app" or long_gesture:
                 view = self._presentation(surface, state.control_snapshot())
                 with self._guard:
                     self._opening[state] = (view, video)
                 try:
+                    if long_gesture:
+                        return self._manual(data, surface, endpoint, live)
                     return self._open_app(surface, endpoint, data["package"], live)
                 except Exception as exc:
                     raise _error(exc) from None

@@ -8,6 +8,7 @@ import {navigate} from './desk'
 import {transitionFor} from './motion'
 import {usePointerPrism} from './optics'
 import {Pet} from './Pets'
+import {RollingNumber} from './NumberRoll'
 import {useStill} from './transition'
 
 export interface DayBucket{
@@ -194,19 +195,19 @@ export function ActivityHeatmap({tasks,variant='stage',initialHoverKey}:{tasks:r
 
     <div className="heatmap-metrics">
       <div className="heatmap-stat prism-surface">
-        <b>{summary.totalTasks}</b>
+        <b><RollingNumber value={summary.totalTasks}/></b>
         <small>任务</small>
       </div>
       <div className="heatmap-stat prism-surface">
-        <b>{summary.totalSteps}</b>
+        <b><RollingNumber value={summary.totalSteps}/></b>
         <small>执行步骤</small>
       </div>
       <div className="heatmap-stat prism-surface">
-        <b>{summary.doneTasks}</b>
+        <b><RollingNumber value={summary.doneTasks}/></b>
         <small>已完成</small>
       </div>
       <div className="heatmap-stat prism-surface">
-        <b>{summary.stoppedTasks}</b>
+        <b><RollingNumber value={summary.stoppedTasks}/></b>
         <small>出错 / 拒绝</small>
       </div>
     </div>
@@ -220,9 +221,9 @@ export function ActivityHeatmap({tasks,variant='stage',initialHoverKey}:{tasks:r
         animate={{opacity:1,transform:'translateY(0px) scale(1)'}}
         transition={transitionFor(still)}>
         <div className="heat-tooltip-inner frost">
-          <b>{hover.day.key}</b>
-          <span>{hover.day.tasks>0?hover.day.tasks+' 次任务 · '+hover.day.steps+' 步':'当日无记录'}</span>
-          {hover.day.clients.length>0&&<small>{hover.day.clients.map(c=>agents[c]).join(' / ')}</small>}
+          <b>{activeDay.key}</b>
+          <span>{activeDay.tasks>0?activeDay.tasks+' 次任务 · '+activeDay.steps+' 步':'当日无记录'}</span>
+          {activeDay.clients.length>0&&<small>{activeDay.clients.map(c=>agents[c]).join(' / ')}</small>}
         </div>
       </m.div>}
       <div className="heatmap-grid" role="grid" aria-label="本次服务任务按日期分布">
@@ -236,10 +237,9 @@ export function ActivityHeatmap({tasks,variant='stage',initialHoverKey}:{tasks:r
             data-tasks={day.tasks}
             data-steps={day.steps}
             aria-label={desc}
-            onPointerEnter={e=>inspectCell(day,index,e.currentTarget)}
-            onMouseEnter={e=>inspectCell(day,index,e.currentTarget)}
-            onFocus={e=>inspectCell(day,index,e.currentTarget)}
-            onClick={e=>inspectCell(day,index,e.currentTarget)}/>
+            onPointerEnter={e=>{if(e.pointerType!=='touch')inspectCell(day,index,e.currentTarget)}}
+            onFocus={e=>{if(e.currentTarget.matches(':focus-visible'))inspectCell(day,index,e.currentTarget)}}
+            onClick={e=>{if(hover?.day.key!==day.key)inspectCell(day,index,e.currentTarget)}}/>
         })}
       </div>
     </div>}

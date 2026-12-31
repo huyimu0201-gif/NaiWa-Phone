@@ -45,6 +45,7 @@ function applyPetProximity(container:HTMLElement,pointerX:number,pointerY:number
   const weights=computePetProximity(centers,pointerX,pointerY)
   for(let i=0;i<nodes.length;i++){
     const el=nodes[i],w=weights[i]
+    if(!w.near&&!el.style.getPropertyValue('--pet-near'))continue
     el.style.setProperty('--pet-near',w.near.toFixed(3))
     el.style.setProperty('--pet-lift',w.lift.toFixed(2)+'px')
     el.style.setProperty('--pet-lean',w.lean.toFixed(2)+'deg')
@@ -52,13 +53,34 @@ function applyPetProximity(container:HTMLElement,pointerX:number,pointerY:number
   }
 }
 
-function clearPetProximity(container:HTMLElement){
-  for(const el of container.querySelectorAll<HTMLElement>('.pet-perched')){
-    el.style.setProperty('--pet-near','0')
-    el.style.setProperty('--pet-lift','0px')
-    el.style.setProperty('--pet-lean','0deg')
-    el.style.setProperty('--pet-scale','1')
+function usePetProximity(){
+  const still=useStill()
+  const row=useRef<HTMLDivElement>(null)
+  const point=useRef({x:0,y:0})
+  const frame=useRef<number>()
+  function reset(){
+    if(frame.current!==undefined)cancelAnimationFrame(frame.current)
+    frame.current=undefined
+    for(const el of row.current?.querySelectorAll<HTMLElement>('.pet-perched')??[]){
+      for(const prop of ['--pet-near','--pet-lift','--pet-lean','--pet-scale'])el.style.removeProperty(prop)
+    }
   }
+  useEffect(()=>{
+    if(still)reset()
+    else window.addEventListener('blur',reset)
+    return ()=>{window.removeEventListener('blur',reset);reset()}
+  },[still])
+  function move(e:ReactPointerEvent<HTMLDivElement>){
+    if(still||e.pointerType==='touch')return
+    point.current.x=e.clientX
+    point.current.y=e.clientY
+    if(frame.current!==undefined)return
+    frame.current=requestAnimationFrame(()=>{
+      frame.current=undefined
+      if(row.current)applyPetProximity(row.current,point.current.x,point.current.y)
+    })
+  }
+  return {ref:row,onPointerMove:move,onPointerLeave:reset,onPointerCancel:reset}
 }
 
 const family = {
@@ -137,7 +159,7 @@ export const Pet = memo(function Pet({client, phase, size}: Portrait) {
     {phase==='done' && <svg className="pet-confetti" viewBox="0 0 64 64" fill="currentColor">
       <path d="m8 6 2 6 5 2-5 2-2 6-2-6-5-2 5-2zM52 0l1.7 5.3L59 7l-5.3 1.7L52 14l-1.7-5.3L45 7l5.3-1.7z"/>
     </svg>}
-    {phase && <Signal phase={phase}/>}
+    {phase && <Signal key={phase} phase={phase}/>}
   </span>
 })
 
@@ -152,11 +174,7 @@ export function Family() {
 function InteractivePet({client,agent,showLabel,studio}:{
   client:AgentName;agent?:Agent;showLabel?:boolean;studio?:boolean
 }){
-  const [hop,setHop]=useState(false)
   const [chirp,setChirp]=useState(false)
-  const [hopSeq,setHopSeq]=useState(0)
-  const still=useStill()
-  const btn=useRef<HTMLButtonElement>(null)
   const timer=useRef<number>()
   useEffect(()=>()=>{clearTimeout(timer.current)},[])
   const member=members.find(key=>key===client)
@@ -171,27 +189,15 @@ function InteractivePet({client,agent,showLabel,studio}:{
 
   function tap(){
     clearTimeout(timer.current)
-    // Pure CSS keyframe spring hop triggered via state toggle; zero rAF loop.
-    if(!still){
-      const el=btn.current
-      if(el&&hop){
-        el.classList.remove('hopping')
-        void el.offsetWidth
-        el.classList.add('hopping')
-      }
-      setHop(true)
-      setHopSeq(n=>n+1)
-    }
     setChirp(true)
-    timer.current=window.setTimeout(()=>{setHop(false);setChirp(false)},1300)
+    timer.current=window.setTimeout(()=>setChirp(false),1300)
     if(studio&&agent)void navigate('audit',agent.task)
   }
 
-  return <button type="button" ref={btn}
-    className={'pet pet-perched '+(agent?agent.phase+' role-'+agent.client:'resting-pet role-'+client)+(hop?' hopping':'')}
+  return <button type="button"
+    className={'pet pet-perched '+(agent?agent.phase+' role-'+agent.client:'resting-pet role-'+client)}
     data-client={client}
     data-chirp={chirp?'1':undefined}
-    data-hops={hopSeq||undefined}
     title={title}
     aria-label={title}
     onClick={tap}>
@@ -204,28 +210,22 @@ function InteractivePet({client,agent,showLabel,studio}:{
 // Perched along the top edge of Studio's main control dock (WorkspaceFooter).
 export function StudioPetPerch(){
   const d=useDesk()
-  const still=useStill()
+  const proximity=usePetProximity()
   if(!d.visible||d.host.child||d.hidden)return null
   const activeByClient=new Map<AgentName,Agent>()
   for(const task of featured(d.snapshot.agents.filter(a=>a.phase!=='done'))){
     activeByClient.set(task.client,task)
   }
   const hasActive=activeByClient.size>0
-  const onMove=(e:ReactPointerEvent<HTMLDivElement>)=>{
-    if(!still)applyPetProximity(e.currentTarget,e.clientX,e.clientY)
-  }
-  const onLeave=(e:ReactPointerEvent<HTMLDivElement>)=>{
-    clearPetProximity(e.currentTarget)
-  }
   return <div className={'studio-pet-perch'+(hasActive?' has-active':'')} data-testid="studio-pet-perch"
-    role="group" aria-label="AI 助手栖息栏" onPointerMove={onMove} onPointerLeave={onLeave}>
+    role="group" aria-label="AI 助手栖息栏" {...proximity}>
     {members.map(client=><InteractivePet key={client} client={client} agent={activeByClient.get(client)} studio/>)}
   </div>
 }
 
 export function Dock() {
   const d = useDesk()
-  const still = useStill()
+  const proximity=usePetProximity()
   const dockPrism = usePointerPrism<HTMLDivElement>()
   const rows = featured(d.snapshot.agents.filter(a=>a.phase!=='done'))
   const pets=showPets(d)
@@ -239,21 +239,15 @@ export function Dock() {
   if(child)return <div className="pet-dock collapsed child-caption prism-surface" role="status" title={identity} aria-label={identity} {...dockPrism}>
     <Icon name="layers" size={16}/>
   </div>
-  const onRowMove=(e:ReactPointerEvent<HTMLDivElement>)=>{
-    if(!still)applyPetProximity(e.currentTarget,e.clientX,e.clientY)
-  }
-  const onRowLeave=(e:ReactPointerEvent<HTMLDivElement>)=>{
-    clearPetProximity(e.currentTarget)
-  }
   return <div className={'pet-dock prism-surface'+(!pets?' collapsed':'')+(rows.length?' active-dock':'')} data-testid="operator-dock" {...dockPrism}>
     {!pets ? <>
       <button className="quick-label icon-btn" title={identity+' · 演示控制'} aria-label="演示控制" onClick={()=>sheet('activity')}><Icon name="play" size={15}/></button>
       <Action name="help" hint="新手教程" size={17} onClick={()=>showTutorial()}/>
       <Action name="agent" hint="显示奶蛙 · Alt + M" size={16} onClick={()=>preference('hidden')}/>
     </> : <>
-      {rows.length ? <div className="pet-row" data-count={rows.length} onPointerMove={onRowMove} onPointerLeave={onRowLeave}>{rows.map(a =>
+      {rows.length ? <div className="pet-row" data-count={rows.length} {...proximity}>{rows.map(a =>
         <InteractivePet key={a.task} client={a.client} agent={a} showLabel studio={d.host.studio}/>
-      )}</div> : <div className="pet-row resting" data-count={members.length} onPointerMove={onRowMove} onPointerLeave={onRowLeave}>
+      )}</div> : <div className="pet-row resting" data-count={members.length} {...proximity}>
         {members.map(client => <InteractivePet key={client} client={client} studio={d.host.studio}/>)}
         <span className="pet-label"><b>奶蛙</b><small>{d.surface?.human?'已接管':'待机中'}</small></span>
       </div>}

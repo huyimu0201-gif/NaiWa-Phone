@@ -3,7 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {ReactNode} from 'react'
 import {agents,call,defaults,describeQuality,direct,display,label,localTime,message,operable,phases,planReconnect,profiles,routes,same,screenKey,targetOf,verifyReconnect} from './api'
 import * as m from 'motion/react-m'
-import {transitionFor} from './motion'
+import {exitTransition,transitionFor} from './motion'
 import {Segments,useStill} from './transition'
 import {useAppearance} from './workspace'
 import {Files} from './Files'
@@ -12,7 +12,7 @@ import {Action,AppMark,Icon} from './art'
 import {Family} from './Pets'
 import {ThemeGrid} from './ThemePicker'
 import type {Glyph} from './art'
-import {agentName,clearRecovery,connect,context,discover,get,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,resume,resumeKey,sheet,toast,transfer,useDesk,viewMain,warn,windowOp,wirelessReview} from './desk'
+import {agentName,clearRecovery,connect,context,discover,get,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,resume,resumeKey,setLiveDrag,sheet,supportsLiveDrag,toast,transfer,useDesk,viewMain,warn,windowOp,wirelessReview} from './desk'
 import type {Sheet,StopReview} from './desk'
 
 export function Switch({on,change,children,disabled}:{on:boolean;change:()=>void;children:ReactNode;disabled?:boolean}){
@@ -383,7 +383,7 @@ const shortcuts=[
   ['移动接管条','上下拖动'],['目录传输','拖入 / 按住拖出'],
 ]
 export function Shortcuts(){
-  const features=useDesk().surface?.capabilities
+  const d=useDesk(),features=d.surface?.capabilities
   const available=shortcuts.filter(([key])=>{
     if(key.startsWith('熄屏'))return features?.power
     if(key.startsWith('全选'))return features?.shortcuts
@@ -391,6 +391,10 @@ export function Shortcuts(){
     return true
   })
   return <div className="shortcuts"><h3>快捷键与手势</h3><p>空闲时可直接操控。协作时点画面接管本设备，再点目标。仅可复制已核实的选区。</p>
+    {supportsLiveDrag(d)&&<>
+      <Switch on={d.liveDrag} change={()=>setLiveDrag(!d.liveDrag,d)}>实时拖动（试验）</Switch>
+      <p>仅本次连接有效。拖动会增加控制流量，取消时手机仍可能收到抬手动作。</p>
+    </>}
     {available.map(([what,how])=><div key={what} className="row between"><span>{what}</span><kbd>{how}</kbd></div>)}
   </div>
 }
@@ -399,36 +403,53 @@ export function Drawer(){
   const d=useDesk()
   const panel=useRef<HTMLDivElement>(null)
   const still=useStill()
-  const drag=useRef<{x:number;y:number}>()
+  const drag=useRef<{id:number;start:number}>()
   const [previous,remember]=useState<Sheet>('')
   const shown=d.sheet||previous
   useLayoutEffect(()=>{
     if(d.sheet||d.reviewing||still)remember(d.sheet)
-    if(panel.current)panel.current.inert=!d.sheet
-  },[d.sheet,d.reviewing,still])
+    const el=panel.current
+    drag.current=undefined
+    if(!el)return
+    el.inert=!d.sheet
+    delete el.dataset.dragging
+    if(d.sheet)el.style.transform=''
+  },[d.sheet,d.reviewing,d.visible,still])
+  function release(id:number,y?:number){
+    const el=panel.current,held=drag.current
+    if(!el||held?.id!==id)return
+    drag.current=undefined
+    delete el.dataset.dragging
+    if(y!==undefined&&y-held.start>42)sheet('')
+    else el.style.transform=''
+  }
   if(!shown||d.reviewing||!d.visible)return null
-  return <m.div className={'drawer-shade'+(!d.sheet?' leaving':'')} onClick={e=>{if(e.target===e.currentTarget)sheet('')}}
-    initial={still?false:{opacity:0}} animate={{opacity:d.sheet?1:0}} transition={transitionFor(still)}
-    onAnimationComplete={()=>{if(!d.sheet)remember('')}}>
+  const transition=d.sheet||still?transitionFor(still):exitTransition
+  return <m.div className={'drawer-shade'+(!d.sheet?' leaving':'')} onClick={e=>{if(d.sheet&&e.target===e.currentTarget)sheet('')}}
+    initial={still?false:{opacity:0}} animate={{opacity:d.sheet?1:0}} transition={transition}
+    onAnimationComplete={()=>{if(!get().sheet)remember('')}}>
     <m.div className={'drawer drawer-'+shown} role="dialog" aria-label="设备抽屉"
       data-testid="phone-drawer" data-sheet={shown}
       layout={still?false:'position'} layoutDependency={shown}
       initial={still?false:{transform:'translateY(56px)'}}
       animate={{transform:d.sheet?'translateY(0px)':'translateY(56px)'}}
-      transition={transitionFor(still)}>
+      transition={transition}>
       <div className="drawer-inner" ref={panel}>
       <div className="drawer-top">
       <div className="pull" onPointerDown={e=>{
-        drag.current={x:e.clientX,y:e.clientY}
+        const el=panel.current
+        if(!el||!e.isPrimary||e.button!==0)return
+        const offset=new DOMMatrixReadOnly(getComputedStyle(el).transform).m42
+        drag.current={id:e.pointerId,start:e.clientY-offset}
+        el.dataset.dragging='true'
+        el.style.transform='translateY('+offset+'px)'
         e.currentTarget.setPointerCapture(e.pointerId)
       }} onPointerMove={e=>{
-        if(!drag.current||!panel.current)return
-        panel.current.style.transform='translateY('+Math.max(0,e.clientY-drag.current.y)+'px)'
-      }} onLostPointerCapture={e=>{
-        if(drag.current&&e.clientY-drag.current.y>42)sheet('')
-        if(panel.current)panel.current.style.transform=''
-        drag.current=undefined
-      }}><i/></div>
+        if(drag.current?.id!==e.pointerId||!panel.current)return
+        panel.current.style.transform='translateY('+Math.max(0,e.clientY-drag.current.start)+'px)'
+      }} onPointerUp={e=>release(e.pointerId,e.clientY)}
+        onPointerCancel={e=>release(e.pointerId)}
+        onLostPointerCapture={e=>release(e.pointerId)}><i/></div>
       <div className="row drawer-head">
         <AppMark size={20}/><b>NaiWa Phone</b>
         <Action name="keyboard" hint="快捷键" onClick={()=>sheet('keys')} size={15}/>
@@ -436,10 +457,9 @@ export function Drawer(){
       </div>
       <Segments as="nav" aria-label="设备工具">{tabs.map(([key,title,icon])=><button key={key} aria-pressed={key===shown} onClick={()=>sheet(key)}><Icon name={icon} size={13}/>{title}</button>)}</Segments>
       </div>
-      <m.div className="drawer-content scroll" key={shown} initial={still?false:{opacity:0,transform:'translateY(5px)'}}
-        animate={{opacity:1,transform:'translateY(0px)'}} transition={transitionFor(still)}>
+      <div className="drawer-content scroll" key={shown}>
         {shown==='apps'?<Apps key={d.pane?.pane}/>:shown==='connect'?<Settings/>:shown==='files'?<Files/>:shown==='activity'?<Activity/>:<Shortcuts/>}
-      </m.div>
+      </div>
       </div>
     </m.div>
   </m.div>

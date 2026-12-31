@@ -44,6 +44,7 @@ export interface State {
   keepPets:boolean
   reduce:boolean
   poweredOff:boolean
+  liveDrag:boolean
 }
 
 function setting(name:Choice|'keepPets'){
@@ -55,7 +56,19 @@ let returnTarget:Target|undefined
 let state:State={
   host:{demo:false,pinned:false,studio:false},visible:!document.hidden,live:false,initialized:false,tutorial:false,
   devices:[],disconnected:new Set(),snapshot:empty,page:'overview',sheet:'',busy:false,moving:false,
-  presented:false,ratio:9/16,notice:'',fault:'',hidden:setting('hidden'),keepPets:setting('keepPets'),reduce:setting('reduce'),poweredOff:false,
+  presented:false,ratio:9/16,notice:'',fault:'',hidden:setting('hidden'),keepPets:setting('keepPets'),reduce:setting('reduce'),poweredOff:false,liveDrag:false,
+}
+export function supportsLiveDrag(d:State){
+  const s=d.surface
+  return !!(d.live&&d.pane&&s?.online&&s.video.stream&&s.route==='secure'&&s.capabilities?.touch)
+}
+function sameConnection(a:State,b:State){
+  return same(a.surface,b.surface)&&a.pane?.pane===b.pane?.pane&&
+    a.surface?.video.stream===b.surface?.video.stream
+}
+export function setLiveDrag(enabled:boolean,shown=state){
+  if(!supportsLiveDrag(state)||!sameConnection(shown,state))return
+  publish({liveDrag:enabled})
 }
 function publish(change:Partial<State>){
   const next={...state,...change}
@@ -110,13 +123,14 @@ function publish(change:Partial<State>){
     next.presented=frame.generation===next.surface.video.generation
   }
   if(previous?.video.stream!==next.surface?.video.stream) next.poweredOff=false
+  if(next.liveDrag&&(!supportsLiveDrag(next)||!sameConnection(state,next)))next.liveDrag=false
   if(!next.presented || next.reviewing || previous?.epoch!==next.surface?.epoch ||
       previous?.busy!==next.surface?.busy || state.pane?.pane!==next.pane?.pane ||
       previous?.display!==next.surface?.display || previous?.route!==next.surface?.route ||
       previous?.video.generation!==next.surface?.video.generation ||
       state.sheet!==next.sheet || state.tutorial!==next.tutorial ||
       state.page!==next.page || state.host.studio!==next.host.studio) invalidateInput()
-  if(state.pane?.pane!==next.pane?.pane)typingPausedUntil=0
+  if(state.pane?.pane!==next.pane?.pane){typingPausedUntil=0;truncated=false}
   state=next
   if(typing&&!sameEditor(typing))stopTyping()
   for(const update of listeners) update()
@@ -736,15 +750,24 @@ export function inputTimes(){
 let inputEpoch=0,queued=0
 let copying=false
 let tail:Promise<unknown>=Promise.resolve()
-function invalidateInput(){cancelContact();inputEpoch++;queued=0;copying=false;tail=Promise.resolve()}
+function invalidateInput(){
+  cancelContact()
+  resetWheel()
+  wheelDue=0
+  inputEpoch++
+  queued=0
+  copying=false
+  tail=Promise.resolve()
+}
 
-type Segment={phase:'down'|'move'|'up'|'cancel';point:Point}
+type Segment={phase:'down'|'move'|'up'|'cancel';point:Point;firstMove?:Point}
 interface Gesture {
   bound:Bound
   pane:string
   id:string
   stamp:string
   last:Point
+  drag:boolean
   waiting:Segment[]
   busy:boolean
   ending:boolean
@@ -769,6 +792,7 @@ interface Typing {
 }
 let typing:Typing|undefined
 let typingPausedUntil=0
+let truncated=false
 function sameEditor(k:Typing){
   return typing===k&&performance.now()<k.deadline&&document.hasFocus()&&!document.hidden&&
     k.editor.isConnected&&!k.editor.readOnly&&document.activeElement===k.editor&&
@@ -811,7 +835,7 @@ function typeAfterUp(data:EditorInput,editor:HTMLTextAreaElement){
   let k=typing
   if(!k){
     const g=contact
-    if(!g?.ending||g.released===undefined)return toast('触控尚未确认，按键未发送')
+    if(!g?.ending||g.drag||g.released===undefined)return toast('触控尚未确认，按键未发送')
     const deadline=g.released+1000
     k=typing={id:g.id,bound:g.bound,pane:g.pane,stamp:g.stamp,editor,deadline,
       pending:[],sending:false,timer:0}
@@ -831,7 +855,7 @@ function typeAfterUp(data:EditorInput,editor:HTMLTextAreaElement){
   if(!contact)void sendTyping(k)
 }
 
-// One in flight, the first and most recent pending move, then a single terminator.
+// Preserve the first move (already in a Companion DOWN), the latest move and one terminator.
 // A CANCEL is addressed to the original pane, never to whatever is selected now.
 async function pump(g:Gesture){
   if(g.busy||!g.waiting.length)return
@@ -841,8 +865,9 @@ async function pump(g:Gesture){
       const segment=g.waiting.shift()!
       const phase=segment.phase==='cancel'||g.stamp===binding()?segment.phase:'cancel'
       const start=performance.now()
+      const first=phase==='down'?segment.firstMove:undefined
       const result=await call('input',{...g.bound,action:'touch',
-        arguments:{...segment.point,id:g.id,pane:g.pane,phase}})
+        arguments:{...segment.point,id:g.id,pane:g.pane,phase,...(first&&{x2:first.x,y2:first.y})}})
       if(result.dispatched!==true)throw Error('dispatch_outcome_unknown')
       if(phase!=='cancel')measure(g.stamp,start)
       if(phase==='up'||phase==='cancel'){
@@ -860,14 +885,17 @@ async function pump(g:Gesture){
     if(contact===g){contact=undefined;stopTyping(false);inputFailure(e)}
   }finally{g.busy=false}
 }
-export function beginContact(point:Point){
+export function beginContact(point:Point,firstMove?:Point){
   const sending=typing?.sending
   stopTyping()
   const bound=context()
   if(!bound||!state.pane||contact||sending||queued||!state.surface?.capabilities?.touch)return false
+  if((state.surface.route==='secure')!==!!firstMove)return false
+  if(firstMove&&!state.liveDrag)return false
   typingPausedUntil=0
-  contact={bound,pane:state.pane.pane,id:crypto.randomUUID(),stamp:binding(),last:point,
-    waiting:[{phase:'down',point}],busy:false,ending:false,timeout:window.setTimeout(cancelContact,4800)}
+  if(!firstMove)truncated=false
+  contact={bound,pane:state.pane.pane,id:crypto.randomUUID(),stamp:binding(),last:firstMove??point,
+    drag:!!firstMove,waiting:[{phase:'down',point,firstMove}],busy:false,ending:false,timeout:window.setTimeout(cancelContact,4800)}
   void pump(contact)
   return true
 }
@@ -875,10 +903,11 @@ export function moveContact(point:Point,up=false){
   const g=contact
   if(!g||g.ending)return
   if(g.stamp!==binding())return cancelContact()
+  if(g.drag&&!up&&g.last.x===point.x&&g.last.y===point.y)return
   g.last=point
   g.ending=up
   if(up)g.released=performance.now()
-  if(!up&&g.waiting.length===2)g.waiting.pop()
+  if(!up&&g.waiting.length===(g.drag?1:2))g.waiting.pop()
   g.waiting.push({point,phase:up?'up':'move'})
   void pump(g)
 }
@@ -892,8 +921,42 @@ export function cancelContact(){
   g.waiting=[{phase:'cancel',point:g.last}]
   void pump(g)
 }
+// Accumulate only within one scroll burst. No deferred RPC can wake up after a
+// pause, click or ownership change. A slow Companion gets at most one queued swipe.
+let wheelDue=0
+let wheelRemainder:{x:number;y:number;dx:number;dy:number;ms:number;mode:number;at:number}|undefined
+export function resetWheel(){wheelRemainder=undefined}
+export function scrollAt(canvas:HTMLCanvasElement,e:WheelEvent){
+  const now=performance.now(),ms=e.altKey?55:115,mode=e.deltaMode
+  const live=state.surface?.route==='secure'&&state.surface.capabilities?.touch
+  if(!live&&now<wheelDue)return
+  const {clientX:x,clientY:y,deltaX:dx,deltaY:dy}=e
+  const prev=wheelRemainder
+  if(live&&prev&&now-prev.at<=100&&prev.ms===ms&&prev.mode===mode&&
+     prev.x===x&&prev.y===y&&Math.sign(dx)===Math.sign(prev.dx)&&Math.sign(dy)===Math.sign(prev.dy)){
+    prev.dx+=dx
+    prev.dy+=dy
+    prev.at=now
+  }else wheelRemainder={x,y,dx,dy,ms,mode,at:now}
+  if(live&&(now<wheelDue||queued>=2))return
+  const total=wheelRemainder!
+  resetWheel()
+  const p=screenPoint(canvas.getBoundingClientRect(),x,y)
+  if(!p)return
+  const scale=mode===1?40:1
+  const delta=(v:number)=>Math.sign(v)*Math.min(p.height*.4,Math.max(36,Math.abs(v)*scale*1.55))
+  const x2=Math.max(0,Math.min(p.width-1,Math.round(p.x-delta(total.dx))))
+  const y2=Math.max(0,Math.min(p.height-1,Math.round(p.y-delta(total.dy))))
+  if(x2===p.x&&y2===p.y)return
+  input({action:'swipe',arguments:{...p,x2,y2,ms}})
+  wheelDue=now+100
+}
 export function input(data:Exclude<Input,{action:'launch'}>|'copy'|'paste',editor?:HTMLTextAreaElement){
+  resetWheel()
   if(state.surface?.capabilities?.control==='blocked')return toast('请在手机上允许 Companion 操控主屏，再复查设备能力')
+  const editing=data==='paste'||typeof data!=='string'&&(data.action==='text'||data.action==='shortcut'||
+    data.action==='key'&&!['back','home','recent'].includes(data.arguments.name))
+  if(editing&&truncated)return toast('部分按键未发送，请核对后重新点按输入框')
   if(editor&&performance.now()<typingPausedUntil)return toast('按键未发送，请重新点按手机输入框')
   if(contact||typing){
     if(editor&&typeof data!=='string'&&(data.action==='text'||data.action==='key'||data.action==='shortcut'))
@@ -905,7 +968,12 @@ export function input(data:Exclude<Input,{action:'launch'}>|'copy'|'paste',edito
   if(typeof data==='string'&&copying)return warn(Error('clipboard_busy'))
   const bound=context()
   if(!bound){warn(Error(state.surface?.busy&&!state.surface.human?'takeover_required':'no_frame'));return}
-  if(queued>=12){invalidateInput();warn(Error('input_busy'));return}
+  // Drain the accepted prefix. Never let a later Enter submit a truncated edit.
+  if(queued>=12){
+    if(editing)truncated=true
+    return warn(Error('input_busy'))
+  }
+  if(typeof data!=='string'&&data.action==='tap')truncated=false
   const key=binding(),epoch=inputEpoch
   if(typeof data==='string')copying=true
   queued++

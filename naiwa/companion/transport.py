@@ -193,3 +193,41 @@ def receive(sock: ssl.SSLSocket, seq: int, deadline: float) -> dict:
 def request(sock: ssl.SSLSocket, seq: int, op: str, deadline: float, **arguments: object) -> dict:
     send(sock, {"v": PROTOCOL, "seq": seq, "op": op, **arguments}, deadline)
     return receive(sock, seq, deadline)
+
+
+def _pointer_frame(seq: int, message: dict, contact: tuple[str, int] | None) -> bytes:
+    """Encode a validated manual gesture. A negative sequence replaces the JSON length."""
+    prefix = -integer(seq, 2, 2**31 - 1)
+    args = message["args"]
+    kind = args["phase"] if message["action"] == "touch" else message["action"]
+    if kind in ("swipe", "down"):
+        lease = bytes.fromhex(message["lease"])
+        start = lease, args["x"], args["y"]
+        end = args["x2"], args["y2"]
+        if kind == "swipe":
+            return struct.pack(">iB16sHHHHH", prefix, 2, *start, *end, args["ms"])
+        key = args["id"].encode("ascii")
+        return struct.pack(">iB16sHHHHB", prefix, 3, *start, *end, len(key)) + key
+    if contact is None or contact[0] != args["id"]:
+        raise ValueError("missing companion contact")
+    if kind == "cancel":
+        return struct.pack(">iBi", prefix, 6, contact[1])
+    if kind in ("move", "up"):
+        tag = 4 if kind == "move" else 5
+        return struct.pack(">iBiHH", prefix, tag, contact[1], args["x"], args["y"])
+    raise ValueError("invalid companion pointer")
+
+
+def pointer_request(
+    sock: ssl.SSLSocket, seq: int, deadline: float, message: dict, contact: tuple[str, int] | None
+) -> dict:
+    frame = _pointer_frame(seq, message, contact)
+    sock.settimeout(remaining(deadline))
+    sock.sendall(frame)
+    echo, status = struct.unpack(">iB", read_exact(sock, 5, deadline))
+    if echo != -seq or status not in (0, 1):
+        raise ConnectionError("unexpected companion pointer response")
+    if not status:
+        raise PermissionError("companion refused the operation")
+    # The swipe acknowledgment follows the phone's completion callback.
+    return {"dispatched": True, "completed": True}

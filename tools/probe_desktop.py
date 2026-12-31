@@ -336,7 +336,7 @@ async def checkpoint(page, out, name):
         "xs=>Promise.all(xs.map(x=>x.decode()))"
     )
     assert await page.locator(".pet-figure").evaluate_all(
-        "xs=>xs.every(x=>x.naturalWidth===256 && x.naturalHeight===256)"
+        "xs=>xs.every(x=>x.naturalWidth===192 && x.naturalHeight===192)"
     )
     assert await page.locator(".app-mark").evaluate_all(
         "xs=>xs.every(x=>x.getAttribute('src')==='./pc_logo.png'&&x.naturalWidth===256)"
@@ -395,35 +395,33 @@ async def check_pets(page, *, working):
         """()=>!document.querySelector('.handset').getAnimations()
         .some(a=>a.playState==='running')""",
     )
-    await dock.locator(".pet-figure,.dragon-pearl").evaluate_all(
-        "xs=>Promise.all(xs.map(x=>x.decode()))"
+    await dock.locator(".pet-figure").evaluate_all("xs=>Promise.all(xs.map(x=>x.decode()))")
+    await wait_js(
+        page,
+        """()=>!document.querySelector('.pet-dock').getAnimations({subtree:true})
+        .some(a=>a instanceof CSSTransition)""",
     )
     result = await dock.evaluate("""el=>{
       const images = [...el.querySelectorAll('.pet-figure')];
       const figures=images.map(e=>e.closest('.naiwa').getAttribute('data-species'));
       const active=images.filter(e=>e.getAnimations().length).length;
-      const glaze=el.querySelector('.dragon .dragon-pearl');
-      // The full-size pearl is verified by check_dragon_artwork. At dock
-      // scale it must decode but stay hidden so the contour gaps are clear.
-      const pearl=glaze && glaze.naturalWidth===1254 && getComputedStyle(glaze).display==='none' &&
-        !glaze.getClientRects().length && getComputedStyle(images[0]).display!=='none' &&
-        el.querySelectorAll('.dragon-pearl').length===1;
+      const portraits=images.every(e=>e.naturalWidth===192 && e.naturalHeight===192)
+        && !el.querySelector('.dragon-pearl');
+      const video=document.querySelector('canvas').getBoundingClientRect();
       const rects=images.map(e=>e.getBoundingClientRect());
-      const space=rects.every((r,i)=>r.x>=0 && r.y>=0 && r.right<=innerWidth && r.bottom<=innerHeight
+      const space=rects.every((r,i)=>r.x>=0 && r.y>=video.bottom && r.right<=innerWidth && r.bottom<=innerHeight
           && r.width>25 && (!i || r.left>=rects[i-1].right-1));
-      return {figures,active,space,pearl,dpr:devicePixelRatio,
-        badges:el.querySelectorAll('.pet-signal').length,
+      return {figures,active,space,portraits,dpr:devicePixelRatio,
+        badges:[...el.querySelectorAll('.pet-signal')].filter(e=>e.getBoundingClientRect().width>0).length,
         animations:el.getAnimations({subtree:true}).length,
-        glass:getComputedStyle(el).backdropFilter.includes('blur')};
+        clearOfVideo:el.getBoundingClientRect().top>=video.bottom};
     }""")
     print("pets", result)
-    assert result["figures"] == ["dragon", "clawd", "whale", "cat"]
-    assert result["pearl"] and result["space"] and not result["glass"] and result["dpr"] >= 2
+    family = ["dragon", "clawd", "whale", "cat", "fox", "rabbit"]
+    assert result["figures"] == (family[:4] if working else family)
+    assert result["portraits"] and result["space"] and result["clearOfVideo"] and result["dpr"] >= 2
     assert result["badges"] == (4 if working else 0)
-    if working:
-        assert result["active"] == 4
-    else:
-        assert result["animations"] == 0
+    assert result["active"] == 0 and result["animations"] == 0
 
 
 async def pet_evidence(host, page, out):
@@ -883,8 +881,10 @@ async def complete(host, page, out, decoder):
     await checkpoint(page, out, "23-pet-settings")
     await nav("工作台").click()
     await switch_screen()
-    assert await page.locator(".pet-row").evaluate("e=>e.getAnimations({subtree:true}).length") == 0
-    assert await page.locator(".pet.working .pet-signal").count() == 4
+    perch = page.locator(".studio-pet-perch")
+    await perch.wait_for()
+    assert await perch.evaluate("e=>e.getAnimations({subtree:true}).length") == 0
+    assert await perch.locator(".pet.working .pet-signal:visible").count() == 4
     print("user reduced motion = 0 animations, 4 visible status badges")
     await button("偏好设置").click()
     await motion.click()
@@ -1557,9 +1557,7 @@ async def benchmark(host, page, decoder, out, *, steady=False, annotate=None):
           const ctx=el.getContext('2d'),draw=ctx.drawImage, draws=[], ticks=[];
           const start=el.performanceCounters, t0=performance.now(), lag=[], decode=[], gaps=[];
           const trace=window.startMirrorTrace?.(el,t0);
-          let prev=start.painted, prevTick=t0, callbacks=0, isolated=true, motion=true;
-          const pets=[...document.querySelectorAll('.pet.working .pet-figure')];
-          const animations=pets.map(p=>p.getAnimations()[0]);
+          let prev=start.painted, prevTick=t0, callbacks=0, isolated=true;
           let lastDraw, lastTick;
           ctx.drawImage=function(...args){
             const before=trace&&performance.now();
@@ -1580,7 +1578,6 @@ async def benchmark(host, page, decoder, out, *, steady=False, annotate=None):
               callbacks++;
               const layer=document.querySelector('.capsule.shown:hover')
               isolated=isolated&&!!layer&&getComputedStyle(layer).backdropFilter==='none'
-              motion=motion&&pets.length===4&&animations.every(a=>a?.playState==='running')
               if(prev!==r.painted){
                 lag.push(r.lagMs);
                 decode.push(r.decodeMs);
@@ -1603,7 +1600,9 @@ async def benchmark(host, page, decoder, out, *, steady=False, annotate=None):
             ms:+ms.toFixed(1),frames:end.painted-start.painted,decodedFps:rate('decoded'),paintedFps:rate('painted'),
             lagP95:p95(lag),decodeP95:p95(decode),drawGapP95:p95(draws),draws:draws.length+1,
             rafGapP95:p95(ticks),rafObservationP95:p95(gaps),changedTicks:gaps.length,callbacks,
-            isolated,motion,dpr:devicePixelRatio,pet:!!document.querySelector('.pet .naiwa'),activePets:document.querySelectorAll('.pet.working').length,
+            isolated,dpr:devicePixelRatio,pet:!!document.querySelector('.pet .naiwa'),
+            activePets:document.querySelectorAll('.pet.working .pet-signal').length,
+            dockAnimations:document.querySelector('.pet-dock')?.getAnimations({subtree:true}).length,
             trace:trace?.finish(),end}
         }""",
             30000 if steady else 8000,
@@ -1624,14 +1623,9 @@ async def benchmark(host, page, decoder, out, *, steady=False, annotate=None):
         assert result["paintedFps"] >= 58 and result["decodedFps"] >= 58
         assert result["frames"] == result["draws"]
         assert result["activePets"] == (0 if hidden else 4)
-        assert result["motion"] == (not hidden and not reduced) and result["pet"] != hidden
+        assert result["pet"] != hidden and result["dockAnimations"] == 0
         if reduced:
-            assert (
-                await page.locator(".pet-dock").evaluate(
-                    "e=>e.getAnimations({subtree:true}).length"
-                )
-                == 0
-            )
+            assert await page.locator("main.reduce").count() == 1
         assert result["dpr"] == 2 and result["isolated"] and end["statsReplies"] > 0
         assert not any(end[k] for k in ("transportDropped", "replaced", "resyncs", "outstanding"))
         assert end["painted"] == end["decoded"] == end["released"]

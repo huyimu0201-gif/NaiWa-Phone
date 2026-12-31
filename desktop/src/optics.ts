@@ -102,13 +102,11 @@ export function triggerPressRipple(el:HTMLElement,clientX:number,clientY:number,
   el.style.setProperty('--ripple-y',y.toFixed(1)+'px')
   const prev=rippleTimers.get(el)
   if(prev)window.clearTimeout(prev)
-  delete el.dataset.ripple
-  void el.offsetWidth
   el.dataset.ripple='1'
   const tid=window.setTimeout(()=>{
     delete el.dataset.ripple
     rippleTimers.delete(el)
-  },440)
+  },160)
   rippleTimers.set(el,tid)
 }
 
@@ -124,7 +122,7 @@ export function usePointerPrism<T extends HTMLElement=HTMLElement>(options?:Poin
   return useMemo(()=>({
     'data-prism-managed':'1' as const,
     onPointerMove:(e:ReactPointerEvent<T>)=>{
-      if(disabled||still)return
+      if(disabled||still||e.buttons||e.pointerType==='touch')return
       applyPointerOptics(e.currentTarget,e.clientX,e.clientY)
     },
     onPointerLeave:(e:ReactPointerEvent<T>)=>{
@@ -155,12 +153,14 @@ export function useDocumentOptics(still:boolean){
       return
     }
     const onMove=(e:PointerEvent)=>{
+      if(e.buttons||e.pointerType==='touch')return clearAll()
       const matched=new Set<HTMLElement>()
       let cur=e.target instanceof Element?e.target:null
       while(cur){
         if(cur instanceof HTMLElement&&cur.matches(PRISM_SURFACE_SELECTOR)){
           matched.add(cur)
           if(!cur.dataset.prismManaged)applyPointerOptics(cur,e.clientX,e.clientY)
+          break
         }
         cur=cur.parentElement
       }

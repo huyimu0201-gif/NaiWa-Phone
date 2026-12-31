@@ -3,7 +3,7 @@ import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import type {PointerEvent as ReactPointer} from 'react'
 import {call, describeQuality, display, message, operable, same, targetOf} from './api'
 import type {Key, Point} from './api'
-import {agentScreens, watchAgent, beginContact,binding, bindVideo, cancelContact, clearRecovery, connect, context, disconnected, get, input, inputTimes, keypress, moveContact, paint, screenPoint, sendText, sheet, toast, takeOnPress, useDesk, viewMain, windowOp} from './desk'
+import {agentScreens, watchAgent, beginContact,binding, bindVideo, cancelContact, clearRecovery, connect, context, disconnected, get, input, inputTimes, keypress, moveContact, paint, resetWheel, screenPoint, scrollAt, sendText, sheet, toast, takeOnPress, useDesk, viewMain, windowOp} from './desk'
 import {dropIds, sendBatch} from './Files'
 import {mirror} from './video'
 import type {Mirror, VideoMetrics} from './video'
@@ -18,15 +18,13 @@ function accepts(){
   const d=get()
   return !!context()&&operable(d.surface)&&!d.sheet&&d.page==='overview'
 }
-const measured=(canvas:HTMLCanvasElement,x:number,y:number)=>
-  screenPoint(canvas.getBoundingClientRect(),x,y)
 function sameGeometry(t:Touch,el:HTMLCanvasElement){
   const b=el.getBoundingClientRect()
   return t.dpr===devicePixelRatio&&b.left===t.box.left&&b.top===t.box.top&&
     b.width===t.box.width&&b.height===t.box.height
 }
 
-// Demo and Companion send their tap/swipe on release. A status update can
+// Release-only presses can outlive a change of ownership. A status update can
 // reveal Agent ownership while this press is still held. Never replay it.
 function interruptHeld(touch?:Touch){
   if(touch&&!touch.continuous&&performance.now()-touch.since<=5000)takeOnPress(touch)
@@ -47,6 +45,14 @@ export function Screen(){
   const real=d.presented&&!!stream
   const active=agentScreens(d)
   const shared=active.length===1?active[0]:undefined
+  const connectionLabel=real?'':d.fault||problem||(
+    d.busy?'正在连接…':
+    stream?(d.surface?.virtual?'独立屏已连接，正在等待首帧':'正在等待首帧'):
+    d.pane?(d.surface?.human?'已接管，自动重连暂停。请先检查连接，确认可交还控制后再恢复 Agent。':'镜像已断开，正在等待同一台手机恢复'):
+    shared?((shared.human?'你已接管':shared.online?'Agent 已连接':'Agent 连接已中断')+' · '+display(shared.virtual)):
+    active.length?'多个屏幕有 Agent 任务，请选择设备和屏幕':
+    disconnected(d)?'镜像已断开':d.surface?.online||d.devices.some(row=>row.device===d.target?.device&&row.state==='device')?
+      '设备在线，可连接镜像':'请连接设备')
   useLayoutEffect(()=>{
     const el=canvas.current!,s=get().surface
     if(!s||!stream)return
@@ -92,10 +98,10 @@ export function Screen(){
 
   useEffect(()=>{
     const el=canvas.current!
-    let wheelDue=0
     // A moving viewport is not a swipe. Abort the original pointer even
     // if a second resize restores the bounds before pointerup.
     function cancelPress(){
+      resetWheel()
       if(!down.current)return
       down.current=undefined
       cancelContact()
@@ -103,16 +109,8 @@ export function Screen(){
     const wheel=(e:WheelEvent)=>{
       e.preventDefault()
       if(e.ctrlKey){cancelPress();void windowOp(e.deltaY>0?'zoom_out':'zoom_in');return}
-      if(!accepts()||performance.now()<wheelDue)return
-      const p=measured(el,e.clientX,e.clientY)
-      if(!p)return
-      const scale=e.deltaMode===1?40:1
-      const delta=(v:number)=>Math.sign(v)*Math.min(p.height*.4,Math.max(36,Math.abs(v)*scale*1.55))
-      const x2=Math.max(0,Math.min(p.width-1,Math.round(p.x-delta(e.deltaX))))
-      const y2=Math.max(0,Math.min(p.height-1,Math.round(p.y-delta(e.deltaY))))
-      if(x2===p.x&&y2===p.y)return
-      input({action:'swipe',arguments:{...p,x2,y2,ms:e.altKey?55:115}})
-      wheelDue=performance.now()+100
+      if(!accepts()||down.current?.continuous)return resetWheel()
+      scrollAt(el,e)
     }
     function drop(event:Event){
       setDrag(false)
@@ -151,6 +149,7 @@ export function Screen(){
   },[interactive,d.surface?.epoch,stream,d.pane?.pane])
 
   function press(e:ReactPointer<HTMLCanvasElement>){
+    resetWheel()
     if(e.altKey){void windowOp('drag');return}
     if(!e.isPrimary||down.current||!real||d.reviewing)return
     const box=e.currentTarget.getBoundingClientRect()
@@ -175,7 +174,7 @@ export function Screen(){
     }
     if(e.button===2||e.button===1){keypress(e.button===2?'back':'home');return}
     if(e.button!==0)return
-    const continuous=!!get().surface?.capabilities?.touch
+    const continuous=!!d.surface?.capabilities?.touch&&d.surface.route!=='secure'
     if(continuous&&!beginContact(p)){toast('上次输入尚未完成');return}
     down.current={id:e.pointerId,start:p,since:performance.now(),stamp:binding(),pane:pane.pane,continuous,
       box,dpr:devicePixelRatio}
@@ -198,7 +197,11 @@ export function Screen(){
     if(time>5000)return
     const start=touch.start
     if(Math.hypot(p.x-start.x,p.y-start.y)<Math.max(4,p.width*.008)){
-      input({action:'tap',arguments:{...start,ms:time<150?35:time}})
+      // Companion reports completion before the next gesture. A short click
+      // only needs the minimum accepted stroke after the physical release.
+      const surface=get().surface
+      const short=surface?.route==='secure'&&surface.capabilities?.touch?10:35
+      input({action:'tap',arguments:{...start,ms:time<150?short:time}})
     }else input({action:'swipe',arguments:{...start,x2:p.x,y2:p.y,ms:Math.max(30,time)}})
   }
   return <>
@@ -209,10 +212,26 @@ export function Screen(){
         const gesture=down.current
         if(!gesture||gesture.id!==e.pointerId)return
         if(!sameGeometry(gesture,e.currentTarget)){down.current=undefined;cancelContact();return}
-        if(!gesture.continuous)return
+        if(!gesture.continuous&&!get().liveDrag)return
         const p=screenPoint(gesture.box,e.clientX,e.clientY)
-        if(p)moveContact(p)
-        else{down.current=undefined;cancelContact()}
+        if(!p){down.current=undefined;cancelContact();return}
+        if(gesture.continuous)return moveContact(p)
+        // A Companion stroke cannot be withdrawn like a scrcpy DOWN. Keep taps
+        // local until release, and start a real stroke only after drag intent.
+        const start=gesture.start
+        if(Math.hypot(p.x-start.x,p.y-start.y)<Math.max(4,p.width*.008))return
+        if(!accepts()||binding()!==gesture.stamp||get().pane?.pane!==gesture.pane||
+          performance.now()-gesture.since>5000){
+          down.current=undefined
+          interruptHeld(gesture)
+          return
+        }
+        if(!beginContact(start,p)){
+          down.current=undefined
+          toast('上次输入尚未完成')
+          return
+        }
+        gesture.continuous=true
       }}
       onLostPointerCapture={e=>{if(down.current?.id===e.pointerId){down.current=undefined;cancelContact()}}}
       onPointerCancel={e=>{if(down.current?.id===e.pointerId){down.current=undefined;cancelContact()}}}
@@ -305,11 +324,7 @@ export function Screen(){
         </div>
         {!d.host.child&&<button className="text-btn" onClick={()=>sheet('connect')}>连接设置</button>}
       </>:<>
-        <p>{d.fault||problem||(d.busy?'正在连接…':stream?(d.surface?.virtual?'独立屏已连接，正在等待首帧':'正在等待首帧'):d.pane?(d.surface?.human?'已接管，自动重连暂停。请先检查连接，确认可交还控制后再恢复 Agent。':'镜像已断开，正在等待同一台手机恢复'):
-          shared?((shared.human?'你已接管':shared.online?'Agent 已连接':'Agent 连接已中断')+' · '+display(shared.virtual)):
-          active.length?'多个屏幕有 Agent 任务，请选择设备和屏幕':
-          disconnected(d)?'镜像已断开':d.surface?.online||d.devices.some(row=>row.device===d.target?.device&&row.state==='device')?
-            '设备在线，可连接镜像':'请连接设备')}</p>
+        <p className="state-in" key={connectionLabel}>{connectionLabel}</p>
         {shared&&!problem&&!shared.human&&<small>按 F8 接管本设备，暂停 Agent</small>}
         {shared?.online&&!problem&&<button className="primary" disabled={d.busy} onClick={()=>watchAgent(shared)}>
           查看{display(shared.virtual)}画面</button>}
@@ -343,6 +358,7 @@ export function VideoReadout(){
   const times=inputTimes()
   const title=times?'输入往返 '+times.count+' 次 · P50 '+times.median+' ms · P95 '+times.p95+' ms':'每秒画布提交次数与相对积压'
   return <span className="readout" title={title}>
-    <Icon name="activity" size={14}/>{sample?<RollingNumber value={sample.fps} minDelta={10} suffix=" fps"/>:'– fps'} <i/> {sample?sample.stats.lagMs.toFixed(1):'–'} ms
+    <Icon name="activity" size={14}/><span>{sample?<RollingNumber value={sample.fps} minDelta={10} suffix=" fps"/>:'– fps'}</span>
+    <i/><span>{sample?sample.stats.lagMs.toFixed(1):'–'} ms</span>
   </span>
 }

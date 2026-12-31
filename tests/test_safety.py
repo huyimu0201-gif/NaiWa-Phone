@@ -50,6 +50,37 @@ def fragments(parts, window=7):
     ]
 
 
+@pytest.mark.parametrize("invalid", [None, False, 0, [], {}])
+def test_empty_metadata_must_still_be_a_string(invalid):
+    assert project(control(state_description=invalid)).protected
+
+
+def test_sparse_node_preserves_caption_precedence_and_hidden_metadata():
+    basic = control("", hint="Search", contentDescription="Other")
+    before = project(basic)
+    assert before.controls()[0]["label"] == "Search"
+    assert before.fingerprint == project({**basic, "label": "", "tooltip": ""}).fingerprint
+    assert before.fingerprint != project({**basic, "tooltip": "More"}).fingerprint
+    assert project({**basic, "tooltip": "密码"}).protected
+
+
+def test_repeated_view_class_keeps_later_payment_and_password_evidence():
+    def projection(detail):
+        rows = [
+            control("目录", **{"class": "android.widget.TextView"}),
+            control("详情", (20, 180, 300, 245), **{"class": "android.widget.TextView", **detail}),
+        ]
+        return RULES.agent_scene(snap(*rows), display=3, width=400, height=700, strict=False)
+
+    def action(scene):
+        return RULES.classify(scene, "key", {"name": "back"})
+
+    assert action(projection({})) is None
+    assert action(projection({"tooltip": "验证码"})) == "guarded"
+    assert action(projection({"state_description": "确认付款"})) == "payment"
+    assert projection({"error": "密码"}).protected
+
+
 @pytest.mark.parametrize(
     "value",
     [

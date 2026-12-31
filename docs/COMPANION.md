@@ -4,7 +4,7 @@ Companion 是可选的主屏通道。免安装的 USB、无线调试和独立显
 
 ## 安装维护者签名版
 
-USB 主屏的自定义输入需要 Companion 0.5.0。安装后由机主选择「NaiWa 电脑键盘」。先在项目的 GitHub Releases 中选择对应的桌面版本。提供签名版时，该版本会同时列出 `NaiWa-Companion-0.5.0.apk`、`NaiWa-Companion-0.5.0.signer-sha256.txt` 和 `SHA256SUMS.txt`。未配置发布签名的版本仍支持免安装 USB 投屏。源码里的 `NaiWa-Companion-unsigned.apk` 不能直接安装。
+USB 主屏的自定义输入需要 Companion 0.6.0。安装后由机主选择「NaiWa 电脑键盘」。先在项目的 GitHub Releases 中选择对应的桌面版本。提供签名版时，该版本会同时列出 `NaiWa-Companion-0.6.0.apk`、`NaiWa-Companion-0.6.0.signer-sha256.txt` 和 `SHA256SUMS.txt`。未配置发布签名的版本仍支持免安装 USB 投屏。源码里的 `NaiWa-Companion-unsigned.apk` 不能直接安装。
 
 - **电脑安装**。若 Windows 包已附带签名版，按[从 Studio 一键安装](#从-studio-一键安装)连接 USB 主屏，在电脑点一次安装。也可将单独下载并核验过的 APK 放进 `%LOCALAPPDATA%`，保留原文件名。此处的同名文件优先，请先确认其签名来源。
 - **手机安装**。在手机上下载该版 APK，或将核验后的原文件传到手机。在文件管理器中打开它，按系统提示仅为本次使用的来源允许安装，完成后可关闭该许可。
@@ -14,11 +14,11 @@ USB 主屏的自定义输入需要 Companion 0.5.0。安装后由机主选择「
 在下载目录中用 PowerShell 运行下列命令。`apksigner` 来自 [Android SDK Build Tools](https://developer.android.com/tools/apksigner)。
 
 ```powershell
-$apk = 'NaiWa-Companion-0.5.0.apk'
+$apk = 'NaiWa-Companion-0.6.0.apk'
 Get-FileHash -Algorithm SHA256 -LiteralPath $apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 apksigner verify --verbose --print-certs $apk
-Get-Content -LiteralPath .\NaiWa-Companion-0.5.0.signer-sha256.txt
+Get-Content -LiteralPath .\NaiWa-Companion-0.6.0.signer-sha256.txt
 ```
 
 文件 SHA-256 应与 `SHA256SUMS.txt` 的同名行一致。验签命令须成功，`Signer #1 certificate SHA-256 digest` 应与指纹文件和你从独立可信渠道取得的维护者指纹一致，比较时忽略大小写。首次安装前请向维护者确认指纹，单独依赖同一下载页上的两份文件无法验证发布者身份。证书指纹和 APK 文件摘要是两个不同的值。指纹不符时停止安装。
@@ -65,7 +65,7 @@ python companion/sign.py --self-test --apksig $env:APKSIG_JAR
 python -m pytest -q -W error tests/test_companion_icon.py tests/test_companion_sign.py tests/test_companion.py tests/test_studio_companion.py tests/test_studio_install.py tests/test_engine_folders.py tests/test_access_java.py
 ```
 
-- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.5.0 更新启动图标和[共享徽标](../brand/PRISM.md)后的未签名包为 530671 字节，SHA-256 为 `bbc8b4eeae004fd5b8f52abdb0bff7972d75f8379ca9508ac662ca3dbf9007e6`。
+- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.6.0 未签名包包含[共享徽标](../brand/PRISM.md)，支持连续拖动和紧凑触控协议。文件大小为 543695 字节，SHA-256 为 `761fefa33d4a8ebefabf4d5008e7cd8f9570d71b61145b68dd350681dc4fba9a`。
 - `build.py --apksig` 仅对临时副本验证 v3 签名能力，临时签名身份通过内存管道传递，验证后清理临时目录。发布版使用维护者签名，开发者也可自行签名。不要上传个人自签 APK、配对资料或签名材料。
 - 包名 `io.naiwa.companion`，最低 API 29，目标 API 35。Android 14 以上的整屏请求使用公开 API，在旧平台类库上通过运行时查找调用。实机编码能力、整屏回调、各系统设置入口和厂商兼容性仍需设备验证。编译通过不代表 Android 10–17 全部已实测。
 
@@ -93,7 +93,7 @@ python companion/release_sign.py --output-dir dist/phase3c/release
 python companion/release_sign.py --verify --output-dir dist/phase3c/release
 ```
 
-第一条命令先核验固定的未签名包。三项都为空时跳过签名，不生成 APK 或指纹文件，此时无需执行第二条命令。部分缺失、口令错误、证书指纹变化、原始包变更或同名输出已存在都会失败。签名步骤只在内存中解开密钥库，通过管道将密钥传给项目的签名检查程序。签名后核对 v3 签名、证书及包内每个条目，输出 `NaiWa-Companion-0.5.0.apk` 和 `NaiWa-Companion-0.5.0.signer-sha256.txt`。第二条命令可在清除全部签名环境变量后独立离线复核。
+第一条命令先核验固定的未签名包。三项都为空时跳过签名，不生成 APK 或指纹文件，此时无需执行第二条命令。部分缺失、口令错误、证书指纹变化、原始包变更或同名输出已存在都会失败。签名步骤只在内存中解开密钥库，通过管道将密钥传给项目的签名检查程序。签名后核对 v3 签名、证书及包内每个条目，输出 `NaiWa-Companion-0.6.0.apk` 和 `NaiWa-Companion-0.6.0.signer-sha256.txt`。第二条命令可在清除全部签名环境变量后独立离线复核。
 
 首次签名时自动从 Google Maven 下载 [apksig 8.6.1](https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.6.1/apksig-8.6.1.jar.sha256)，核对 SHA-256 `c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89` 后缓存在 `dist/phase3c/tools/apksig-8.6.1.jar`。离线签名与验签均可另加 `--apksig $env:APKSIG_JAR` 指定已下载的同版 JAR，仍会校验摘要。运行 `python -m pytest -q tests/test_release_sign.py` 时，具备该缓存或已配置此 JAR 环境变量即可用一次性身份验证完整流程，不读取维护者密钥。
 
@@ -103,7 +103,7 @@ python companion/release_sign.py --verify --output-dir dist/phase3c/release
 
 ```powershell
 $identity = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-Signer'
-$signed = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-0.5.0.apk'
+$signed = Join-Path $env:LOCALAPPDATA 'NaiWa-Companion-0.6.0.apk'
 python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output $signed --create
 ```
 
@@ -113,7 +113,7 @@ python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output 
 
 ## 从 Studio 一键安装
 
-1. 保留 Windows 包随附的维护者签名版，或把已核验的发布版或个人自签版放在 `%LOCALAPPDATA%\NaiWa-Companion-0.5.0.apk`。电脑端优先使用该路径下的文件，文件不存在时才查找随附版本。
+1. 保留 Windows 包随附的维护者签名版，或把已核验的发布版或个人自签版放在 `%LOCALAPPDATA%\NaiWa-Companion-0.6.0.apk`。电脑端优先使用该路径下的文件，文件不存在时才查找随附版本。
 2. USB 连接手机，确认调试许可。在 Studio 中连接这台手机的主屏，结束占用该设备的 Agent 任务。打开连接面板，点击安装 Companion。若手机系统另有安装确认，请在手机完成。
 3. 收到成功回执后，在手机应用列表打开「NaiWa 伴侣」。系统键盘、无障碍、证书配对和录屏仍由机主决定。若等待超时或未收到成功回执，先看手机上安装是否已完成，再检查厂商 USB 安装设置和旧版本签名。应用不会自动重试、卸载旧版或降级。
 
@@ -121,7 +121,7 @@ python companion/sign.py --apksig $env:APKSIG_JAR --identity $identity --output 
 
 ## 启动图标
 
-Companion 0.5.0（`versionCode=6`）的普通和圆形启动入口共用 `@mipmap/ic_launcher` 和名称「NaiWa 伴侣」。图源为项目所有者提供的 [phone_logo.png](../brand/phone_logo.png)。从 mdpi 到 xxxhdpi，传统图标边长分别为 48、72、96、144、192 像素。自适应图标将原图缩放至边长 74、112、148、222、296 像素，居中放入边长 108、162、216、324、432 像素的透明画布。前景目标宽度为画布的 68.75%，两侧留白按像素取整。系统应用启动器蒙版，背景色保留为 `#D0E8E8`。手机投屏通知的小图标独立保留。
+Companion 0.6.0（`versionCode=7`）的普通和圆形启动入口共用 `@mipmap/ic_launcher` 和名称「NaiWa 伴侣」。图源为项目所有者提供的 [phone_logo.png](../brand/phone_logo.png)。从 mdpi 到 xxxhdpi，传统图标边长分别为 48、72、96、144、192 像素。自适应图标将原图缩放至边长 74、112、148、222、296 像素，居中放入边长 108、162、216、324、432 像素的透明画布。前景目标宽度为画布的 68.75%，两侧留白按像素取整。系统应用启动器蒙版，背景色保留为 `#D0E8E8`。手机投屏通知的小图标独立保留。
 
 [启动图标测试](../tests/test_companion_icon.py) 核对原图摘要、透明留白及圆形安全区。构建验收从 APK 中解出全部十张 PNG，比对尺寸和每个 RGBA 像素，并核对 `android:icon`、`android:roundIcon` 和图层的编译后引用。0.3.0 已通过临时 v3 签名、签名证书和签名前后包内文件一致性校验。未安装到手机，厂商桌面实际显示效果仍待实机核对。
 
@@ -201,9 +201,17 @@ Companion 0.5.0（`versionCode=6`）的普通和圆形启动入口共用 `@mipma
 
 | `capabilities.control` | 如何处理 |
 | --- | --- |
-| `available` | 最近一次设备发现、体检、完整安全快照或应用清单已确认操控能力。仍须在普通输入框单独核实电脑键盘。 |
+| `available` | 最近一次设备发现、连接、保活、体检、机主输入、完整安全快照或应用清单已确认操控能力。仍须在普通输入框单独核实电脑键盘。 |
 | `blocked` | 手机报告当前不能操控。核对本次授权、无障碍和投影范围，再重新体检。 |
 | `unknown` | 尚未收到有效确认、遇到受保护画面或连接已变化。先在普通页面重新体检。 |
+
+## 加密投屏中的鼠标和键盘
+
+默认在松开鼠标后发送点击或直线滑动。连接支持连续手势的 Companion 后，在「快捷键与手势」（Alt + K）打开「实时拖动（试验）」，再回到投屏画面。切换投屏或断线后需要重新打开。旧版 Companion 和 USB 不显示此开关。
+
+开启后，按住左键移动超过点击容差，手机就开始沿轨迹拖动。一次只发送一个片段，手机处理期间保留最近的移动和最终抬手。轻点和原地长按仍在松开后判定。连续拖动会增加控制流量。网络停顿时，中间的移动会合并，绕圈或转弯可能缺段。请先在空白画布上试用，避免在会提交操作的目标上测试。手势最长约 5 秒。取消、失焦或断开时，手机会尝试在最后一个已发送的位置抬手，应用可能据此完成拖放。
+
+支持连续手势的手机还会报告点击和滑动是否完成。桌面在松开后派发短按。按住不足 150 毫秒时，支持完成回执的加密主屏使用 10 毫秒触屏时长，较长的按压仍按实际时长发送。滚轮在同一位置按方向合并相邻增量，Alt 加滚轮仍可快速滑动。若键盘队列已满，桌面会提醒核对已输入的内容。请重新点按输入框，再继续键入或按回车。
 
 ## 电脑键盘中文直输
 
@@ -211,6 +219,12 @@ Companion 0.5.0（`versionCode=6`）的普通和圆形启动入口共用 `@mipma
 2. 在电脑中文输入法完成选词，如 `奶蛙你好🙂`。组合候选只显示在电脑。手机通过当前可见的输入法向同一个前台应用执行一次 `commitText`。测试中间插入、选区替换、`Ctrl+A` 和 `Shift+Enter`。用手机端实际文本核对未重复写入、未拆分表情。需要退出时轻触深色输入条，切回原键盘。
 3. 在无线主屏上，手势和导航键由已授权的无障碍服务直接派发。手动键入优先使用当前可见的「NaiWa 电脑键盘」，不依赖页面层级。未切换输入法时，普通文本可使用系统当前焦点的整值写入。对 XWeb 等没有标准编辑节点的视图和需要保留既有密码的输入框，请使用电脑键盘。快捷键依赖当前输入连接，应用可能不支持全部快捷键。
 4. 机主输入成功回执表示指令已派发。手机端读回受限时，请查看实际输入结果。未收到回执时不自动改道、不重发。Agent 文本仍需单次焦点凭据和同一编辑框的读回校验，密码框和 PIN 输入始终拦截。
+
+### 微信按 Enter 发送
+
+在手机微信打开「我 → 设置 → 聊天」，关闭「使用独立的发送按钮」。如果该选项下方写着「开启后，键盘上的发送按钮会被替换成换行」，就是这个开关。设置同时影响手机键盘。要恢复原来的独立发送按钮，再打开它。
+
+使用「NaiWa 电脑键盘」时，中文选词先确认候选，再按一次 Enter。桌面只转发首次按下，长按不会连发。需要换行时按 Shift + Enter。应用决定如何处理回车，桌面不会按坐标补点发送。
 
 ## 本次投屏共享目录
 
@@ -239,13 +253,27 @@ Companion 0.5.0（`versionCode=6`）的普通和圆形启动入口共用 `@mipma
 
 | 数据 | 格式与约束 |
 | --- | --- |
-| 控制 | 4 字节无符号大端长度加 UTF-8 JSON。请求上限 64 KiB，响应上限 2 MiB。`v=1`，每连接 `seq` 从 1 递增，响应回显同一序号。 |
+| JSON 控制 | 4 字节大端正整数长度加 UTF-8 JSON。请求上限 64 KiB，响应上限 2 MiB。`v=1`，每连接 `seq` 从 1 递增，响应回显同一序号。 |
 | 连接 | `info` 不获取画面。`open` 选择 `profile`、`codec`、`fps`，返回主屏逻辑尺寸、编码尺寸及随机租约。第二条连接通过 `video` 绑定该租约，仅允许一个视频消费者。 |
 | 视频 | 每包是大端 `>BQI` 的 13 字节头和负载，依次为类型、微秒 PTS、字节数。类型 0 为依赖帧，1 为关键帧，2 为编码配置，3 为空心跳。负载上限 8 MiB。硬件编码器请求零 B 帧。拥堵时丢弃失效的整组依赖帧，等待新关键帧。 |
 | 机主操作 | `manual` 只接受机主已授权的本次完整投屏和对应的控制连接。每次操作都会作废既有 Agent 凭据。 |
+| 手势扩展 | `open` 的 `touch: true` 表示支持续接，操控授权仍独立核验。仅机主 `manual` 可使用 `touch`，同一租约只接受一个触点。首段 `down` 包含起点和首个移动点，后续 `move`、`up` 或 `cancel` 绑定同一触点 ID。独立点击和滑动可用 `finish: true` 请求 `completed`。回执不代表目标应用已完成操作。失败或超时不重放。 |
 | Agent 操作 | `snapshot` 返回主屏逻辑坐标。仅完整、安全的树可签发 5 秒单次凭据。`act` 会重读界面并核对指纹、焦点、代次与遮挡区。电脑侧仅同一工作线程可消费凭据。`wait` 通过无障碍事件唤醒。`packages` 只枚举有启动入口的应用。`applications` 由系统包管理器读取本地语言应用名，搜索留在电脑端。`idr` 请求刷新，`ping` 维持空闲控制连接。 |
+| 紧凑手势 | `open` 同时返回 `touch: true` 和整数 `pointer_v: 1` 时，桌面在原控制连接上改用下述格式发送机主滑动和连续拖动。未协商时继续使用 JSON。点击、Agent、键盘和其他命令仍走 JSON。 |
 | 文件 | `put` 和 `get` 使用单独的 TLS 连接。`put` 先获得 `ready`，再按声明长度发送原始字节，待手机回读确认。`get` 先返回长度与 SHA-256，再返回原始字节。 |
 | 目录 | `directory` 通过第三条独立双向 TLS 连接绑定当前主屏视频租约。验证通过后只接受一次 `NWF1` 请求。手机复核前台状态、当前租约和授权版本，拒绝并发传输。 |
+
+紧凑手势和 JSON 共用递增序号。4 字节有符号大端负数 `-seq` 后接 1 字节类型。下表字段按顺序发送，坐标和毫秒均为无符号大端 16 位整数。租约为原 16 字节值。续接只接受本连接当前触点成功按下时的 4 字节大端正序号，不与 JSON 触点混用。
+
+| 类型 | 类型字节之后的内容 | 请求字节数 |
+| --- | --- | ---: |
+| 1 点击（手机端兼容，当前桌面不发送） | 租约、x、y、毫秒 | 27 |
+| 2 滑动 | 租约、x、y、x2、y2、毫秒 | 31 |
+| 3 按下 | 租约、x、y、x2、y2、1 字节 ID 长度、8 到 64 字节 ASCII 触点 ID | 38 到 94 |
+| 4 移动、5 抬手 | 按下序号、x、y | 13 |
+| 6 取消 | 按下序号 | 9 |
+
+每次请求等 5 字节回执，前 4 字节回显 `-seq`，最后 1 字节为 1 表示成功，为 0 表示拒绝。点击、滑动等待系统完成回调。未知帧、断流或无法核对的回执导致连接关闭，不退回 JSON 重发。字节数不含 TLS 和网络报头。
 
 Android 14 及以上，操控会话明确请求 `MediaProjectionConfig.createConfigForDefaultDisplay()`，还须等待整屏尺寸回调。单应用录屏即使恰好与整屏同尺寸，也不会由只读升级为可控。显示器旋转、尺寸或密度变化会终止旧租约并撤销旧操作依据。重新连接时沿用用户尚未撤销的前台录屏授权，调整原虚拟显示器并绑定新编码表面。操控位置由视频像素中心换算到手机逻辑像素。
 

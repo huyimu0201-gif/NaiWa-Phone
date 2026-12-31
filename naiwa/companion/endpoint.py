@@ -18,6 +18,7 @@ from .transport import (
     Peer,
     disconnect,
     integer,
+    pointer_request,
     read_exact,
     request,
 )
@@ -58,11 +59,11 @@ class ControlHint:
         self._observed = float("-inf")
         self._state: ControlStatus = "unknown"
 
-    def info(self, started: float, data: dict) -> ControlStatus:
+    def info(self, started: float, data: dict, *, owner: object | None = None) -> ControlStatus:
         # On API 34+ the phone needs a capture-size callback before it can
         # distinguish a ready whole-display projection from a read-only one.
         with self._lock:
-            if started < self._observed:
+            if started < self._observed or (owner is not None and self._owner is not owner):
                 # Never return an obsolete positive result to a concurrent
                 # checkup, even though the endpoint cache is already newer.
                 return "unknown"
@@ -77,12 +78,14 @@ class ControlHint:
             self._observed, self._state = started, state
             return state
 
-    def bind(self, owner: object) -> None:
+    def bind(self, owner: object, *, granted_at: float | None = None) -> None:
         with self._lock:
             now = time.monotonic()
             # A fresh inventory normally precedes open. Never carry evidence
             # from an old lease or an old inventory into a reconnect.
-            if self._owner is not None or now - self._observed > 5:
+            if granted_at is not None and granted_at >= self._observed and now - granted_at <= 5:
+                self._state = "available"
+            elif self._owner is not None or now - self._observed > 5:
                 self._state = "unknown"
             self._owner, self._observed = owner, now
 
@@ -303,6 +306,7 @@ class Endpoint:
         self._reset = threading.Event()
         self._observation = threading.local()
         self._proof: str | None = None
+        self._contact: tuple[str, int] | None = None  # Pane contact ID and accepted down sequence.
         self._stream: ssl.SSLSocket | None = None
         self._seq = 1
         self._video = video
@@ -312,10 +316,13 @@ class Endpoint:
         self._hint = hint or ControlHint()
         self._owner = object()
         try:
+            started = time.monotonic()
             lease = request(
                 self._control, 1, "open", deadline, profile=profile, codec=codec, fps=fps
             )
             self.logical_width = integer(lease.get("width"), 1, 16384)
+            # A v1 peer that omits the extension still receives release-only gestures.
+            self.live_drag = lease.get("touch") is True
             self.logical_height = integer(lease.get("height"), 1, 16384)
             self.width = integer(lease.get("video_width"), 1, 8192)
             self.height = integer(lease.get("video_height"), 1, 8192)
@@ -325,7 +332,11 @@ class Endpoint:
             self._stream = peer.connect(deadline)
             self._lease = _identifier(lease.get("lease"))
             request(self._stream, 1, "video", deadline, lease=self._lease)
-            self._hint.bind(self._owner)
+            version = lease.get("pointer_v")
+            self.compact_pointer = self.live_drag and type(version) is int and version == 1
+            self._hint.bind(
+                self._owner, granted_at=started if lease.get("access") is True else None
+            )
             video.configure(codec, self.width, self.height)
             video.set_reset(self._reset.set)
             for callback in (self._pump, self._request_keys):
@@ -366,19 +377,34 @@ class Endpoint:
             if self._closed.is_set():
                 return
             try:
-                self._call("idr" if key_needed else "ping")
+                started = time.monotonic()
+                reply = self._call("idr" if key_needed else "ping")
+                if type(reply.get("access")) is bool:
+                    self._hint.info(
+                        started, {"active": True, "access": reply["access"]}, owner=self._owner
+                    )
             except (OSError, ValueError):
                 self.close()
                 return
 
-    def _call(self, op: str, **kwargs: object) -> dict:
+    def _call(self, op: str, *, timeout: float = 4, **kwargs: object) -> dict:
         with self._lock:
             if self._closed.is_set():
                 raise ConnectionError("companion disconnected")
             self._seq += 1
             started = time.monotonic()
             try:
-                return request(self._control, self._seq, op, started + 4, **kwargs)
+                if (
+                    op == "manual"
+                    and self.compact_pointer
+                    # Keep taps on the completion-aware JSON path. On-device paired
+                    # trials showed higher click latency with compact tap frames.
+                    and kwargs["action"] in ("swipe", "touch")
+                ):
+                    return pointer_request(
+                        self._control, self._seq, started + timeout, kwargs, self._contact
+                    )
+                return request(self._control, self._seq, op, started + timeout, **kwargs)
             except PermissionError:
                 if op in {"snapshot", "applications", "packages", "act"}:
                     self._hint.observe(self._owner, started, False)
@@ -487,18 +513,68 @@ class Endpoint:
                         values[key] = _pixel(values[key], source, target)
         return values
 
+    def _drag(self, args: dict) -> dict:
+        phase, key = args.get("phase"), args.get("id")
+        if (
+            not self.live_drag
+            or phase not in ("down", "move", "up")
+            or not isinstance(key, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", key)
+        ):
+            raise ValueError("invalid drag")
+        points = self._arguments("swipe" if phase == "down" else "tap", args)
+        del points["ms"]
+        if phase == "down" and (points["x"], points["y"]) == (points["x2"], points["y2"]):
+            raise ValueError("empty drag")
+        return dict(points, id=key, phase=phase)
+
+    def cancel_contact(self, key: str) -> None:
+        # An old window can only end its own drag. Do not turn cancellation into a tap.
+        with self._lock:
+            if self._contact is not None and self._contact[0] == key:
+                self._observation.proof = self._proof = None
+                if not self._closed.is_set() and self._stop == "ready":
+                    try:
+                        self._call(
+                            "manual",
+                            action="touch",
+                            lease=self._lease,
+                            args=dict(id=key, phase="cancel", x=0, y=0),
+                        )
+                    except PermissionError:
+                        # The phone may already have revoked control. Viewing remains valid.
+                        pass
+                    except (OSError, ValueError):
+                        self.close()
+                self._contact = None
+
     def manual_dispatch(self, op: str, args: dict) -> dict:
         """A local pane's live, paired projection. Never called from an Agent lease."""
         with self._lock:
             self._observation.proof = self._proof = None
-            values = self._arguments(op, args)
+            values = self._drag(args) if op == "touch" else self._arguments(op, args)
             live = args.get("_live")
             if not callable(live) or live() is not True or self._stop != "ready":
                 raise PermissionError("companion action cancelled")
             started = time.monotonic()
-            result = self._call("manual", action=op, args=values, lease=self._lease)
-            if result.get("dispatched") is not True:
+            if op == "touch":
+                if values["phase"] == "down":
+                    if self._contact is not None:
+                        raise PermissionError("drag in progress")
+                elif self._contact is None or self._contact[0] != values["id"]:
+                    raise PermissionError("stale drag")
+            finish = self.live_drag and op in ("tap", "swipe")
+            options = {"finish": True, "timeout": max(4, values["ms"] / 1000 + 2)} if finish else {}
+            result = self._call("manual", action=op, args=values, lease=self._lease, **options)
+            if result.get("dispatched") is not True or (
+                finish and result.get("completed") is not True
+            ):
                 raise PermissionError("companion refused input")
+            if op == "touch":
+                if values["phase"] == "down":
+                    self._contact = values["id"], self._seq
+                elif values["phase"] == "up":
+                    self._contact = None
             self._hint.observe(self._owner, started, True)
             return {"dispatched": True}
 

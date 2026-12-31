@@ -8,7 +8,7 @@
 .guide-dialog::backdrop{background:transparent}
 .guide-shade{position:absolute;inset:0;clip-path:inset(8px round 20px);pointer-events:none}
 .guide-dim,.guide-ring{position:absolute;pointer-events:none}
-.guide-dim{inset:0;background:var(--veil)}
+.guide-dim,.guide-shade:has(.guide-ring[hidden]){inset:0;background:var(--veil)}
 .guide-ring{
   border-radius:14px;outline:2px solid var(--accent);
   box-shadow:0 0 0 200vmax var(--veil),inset 0 0 0 2px var(--surface)
@@ -22,13 +22,13 @@
 .guide-ring i{position:absolute;width:12px;height:12px;left:-5px;transform:rotate(45deg);background:inherit;border-radius:2px}
 .guide-ring.point-left span{left:auto;right:calc(100% + 16px);transform-origin:right center}
 .guide-ring.point-left i{left:auto;right:-5px}
-.guide-ring.pin-only span{padding:0;width:12px;height:12px;font-size:0}
+.guide-ring.pin-only span{display:none}
 
 /* The dialog may cross the mirror on small displays. Its surface is always opaque. */
 .guide-note{
   position:absolute;inset-block:0;margin-block:auto;display:flex;flex-direction:column;container-type:inline-size;
   width:min(468px,100% - 48px);height:max-content;max-height:calc(100% - 64px);
-  background:var(--surface);
+  background:var(--surface);overflow:clip;
   box-shadow:inset 0 1px 0 var(--shine),0 0 0 1px var(--line),0 14px 40px -6px var(--guide-shadow)
 }
 .guide-hero{
@@ -62,7 +62,7 @@
 .guide-foot{flex:none;padding:16px 20px;border-top:1px solid var(--line-soft)}
 .guide-foot .text-btn{color:var(--muted)}
 .guide-foot .primary,.guide-foot .soft{border-radius:24px;padding:8px 14px;white-space:nowrap}
-.guide-foot small{font-size:12px;white-space:nowrap;color:var(--subtle)}
+.guide-foot small{font-size:12px;white-space:nowrap;color:var(--subtle);font-variant-numeric:tabular-nums}
 .guide-foot .jump{font-size:12px;gap:4px}
 .guide-foot .primary{min-width:88px}
 

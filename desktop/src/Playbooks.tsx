@@ -51,8 +51,8 @@ export function SavePlaybook({task}:{task?:Task}){
     }catch(error){toast(explain(error))}
     finally{saving.current=false;set(false)}
   }
-  return <button className="soft" disabled={busy} onClick={e=>save(e,task.task)}
-    title="保留可复用的动作，输入内容需重新填写"><Icon name="book" size={14}/>保存为剧本</button>
+  return <button className={busy?'soft turning':'soft'} aria-busy={busy} disabled={busy} onClick={e=>save(e,task.task)}
+    title="保留可复用的动作，输入内容需重新填写"><Icon name={busy?'refresh':'book'} size={14}/>{busy?'保存剧本中':'保存为剧本'}</button>
 }
 
 // Tool pages have no video subscriber. Bind the owner's explicit gesture to
@@ -95,13 +95,18 @@ function valuesOf(book:Book,fields:Fields){
 
 function Plan({book,apps,run}:{book:Book;apps:string[];run?:Run}){
   const active=useRef<HTMLLIElement>(null)
-  useEffect(()=>{active.current?.scrollIntoView({block:'nearest'})},[run?.index])
+  useEffect(()=>{
+    const options={block:'nearest',container:'nearest'} as const
+    active.current?.scrollIntoView(options)
+  },[run?.index])
   function app(step:Step){return apps[book.permissions.apps.indexOf(step.app)]||step.app}
   return <ol className="book-plan scroll" aria-label="操作和成功条件">
     {book.steps.map((step,index)=>{
       const current=run?.index===index,done=!!run&&index<run.index
       return <li key={step.checkpoint} ref={current?active:undefined} aria-current={current?'step':undefined}>
-        <span className={done?'verified':''}>{done?<Icon name="check" size={15}/>:index+1}</span>
+        <span className={done?'verified':''} role={done?'img':undefined} aria-label={done?'第 '+(index+1)+' 步已核验':undefined}>
+          <span aria-hidden={done}>{index+1}</span><Icon name="check" size={15}/>
+        </span>
         <div><span><b>{actions[step.action]}</b>
           {step.parameter&&<> · <bdi>{book.parameters[step.parameter].label}</bdi></>}
           {step.selector&&<> · <code>{step.selector}</code></>}</span>
@@ -165,7 +170,7 @@ function Detail({book,run,review,other,locked,perform,update}:DetailProps){
       refresh()
     })
   }
-  return <section className="panel book-detail">
+  return <section className="panel book-detail state-in">
     <div className="row between">
       <h3><bdi>{book.goal}</bdi></h3>
       <button className="text-btn" disabled={locked} onClick={e=>perform(e,async()=>{
@@ -180,14 +185,14 @@ function Detail({book,run,review,other,locked,perform,update}:DetailProps){
     </dl>
     {listApps&&<div className="book-fields">
       <div className="row between"><b>为示例选择本机应用</b>
-        <button className="text-btn" disabled={locked||!inventory&&!error} onClick={()=>reload(v=>v+1)}><Icon name="refresh" size={14}/>刷新</button></div>
+        <button className={!inventory&&!error?'text-btn turning':'text-btn'} disabled={locked||!inventory&&!error} onClick={()=>reload(v=>v+1)}><Icon name="refresh" size={14}/>刷新</button></div>
       {required.map(pkg=><label key={pkg}><span>{placeholders[pkg]}</span>
         <select disabled={locked||!inventory?.length} value={mappings[pkg]||''} onChange={e=>bind({...mappings,[pkg]:e.target.value})}>
           <option value="">{!inventory&&!error?'正在读取应用…':'请选择应用'}</option>
           {inventory?.map(a=><option value={a.package} key={a.package}>{a.name} · {a.package}</option>)}
         </select></label>)}
       {error?<p role="alert" className="amber">{error}</p>:inventory&&!inventory.length?<p>暂无可用应用，请检查手机授权。</p>:
-        !distinct?<p className="amber">请为每项选择不同的应用。</p>:
+        !distinct?<p className="amber state-in">请为每项选择不同的应用。</p>:
         <small>请核对包名。需要输入时，请先准备空白输入框。</small>}
     </div>}
     {!done&&params.length>0&&(!run||review)&&<div className="book-fields">
@@ -200,29 +205,33 @@ function Detail({book,run,review,other,locked,perform,update}:DetailProps){
       </label>)}
       {!run&&<small className={values?'':'amber'}>{values?'请勿填写口令、验证码或其他敏感信息。':'请按标注填写所有参数，文字不能全为空白。'}</small>}
     </div>}
-    <div className="row between"><b>{run?'执行进度':'步骤与成功条件'}</b><small role="status">{run&&states[run.state]+' · '}{progress}</small></div>
+    <div className="row between book-progress">
+      <b>{run?'执行进度':'步骤与成功条件'}</b>
+      <small role="status"><span key={run?.state} className="state-in">{run&&states[run.state]+' · '}{progress}</span></small>
+      {run&&<i aria-hidden="true" style={{transform:'scaleX('+run.index/steps.length+')'}}/>}
+    </div>
     <Plan book={book} apps={apps} run={run}/>
     {other?<p>已有剧本在运行。请在左侧选择当前剧本，完成或结束后再开始。</p>:done?
-      <div className="row between"><b className="book-success">所有步骤均已核验</b>
+      <div className="row between state-in"><b role="status" className="book-success">所有步骤均已核验</b>
         <button className="soft" disabled={locked} onClick={()=>update()}>再次使用</button></div>:
       <>
         {run?.error&&<p className="amber" role="alert">{explain(run.error)}</p>}
-        {issue?<p className="amber">{issue} <button className="text-btn" onClick={()=>navigate('overview')}>去工作台</button></p>:
-          run&&<p className={unknown||confirm?'callout':''}>{unknown?'此步可能已派发。请先查看手机，只重新核验结果，不重发操作。':
+        {issue?<p className="amber state-in">{issue} <button className="text-btn" onClick={()=>navigate('overview')}>去工作台</button></p>:
+          run&&<p key={working?'ready':run.state} className={unknown||confirm?'callout':'state-in'}>{unknown?'此步可能已派发。请先查看手机，只重新核验结果，不重发操作。':
             confirm?'请核对当前应用和上方剧本说明，仅在本人确认后继续。':
             run.state==='paused'?'此步尚未派发，请核对画面后从此步继续。':
             '每步核验后保留进度，本次服务退出后失效。F8 可接管设备。'}</p>}
-        {ending&&run?<div className="row between">
+        {ending&&run?<div key="end" className="row between state-in">
           <span>结束后将放弃本次进度。</span>
           <button className="soft" disabled={locked} onClick={()=>ask(false)}>返回</button>
           <button className="primary" disabled={locked} onClick={e=>perform(e,async()=>{
             await call('playbook_cancel',{id:run.id});update();refresh()
           })}>确认结束</button>
-        </div>:<div className="row book-controls">
+        </div>:<div key="continue" className="row book-controls state-in">
           {!run&&!issue&&<p>本次授权后逐步执行。F8 立即冻结新派发并作废旧租约。</p>}
           {run&&<><button className="text-btn" disabled={locked} onClick={()=>ask(true)}>结束运行</button>
             <button className="soft" onClick={()=>navigate('overview')}><Icon name="phone" size={15}/>查看手机</button></>}
-          <button className="primary" key={run?.revision} disabled={locked||!!issue||working||!run&&(!values||missing||!distinct)} onClick={execute}>
+          <button className="primary" key={run?.revision} aria-busy={working} disabled={locked||!!issue||working||!run&&(!values||missing||!distinct)} onClick={execute}>
             {!run?'确认授权并开始':working?'正在核验…':unknown?'只核验结果':confirm?'本人确认此步':
               run.state==='paused'?'从第 '+(run.index+1)+' 步继续':'执行第 '+(run.index+1)+' 步'}
           </button>
@@ -292,7 +301,7 @@ export function Playbooks(){
       if(code!=='native_cancelled')fail(explain(e))
     }finally{lock.current=false;wait(false)}
   }
-  return <article className="tool-page scroll">
+  return <article className="tool-page scroll state-in">
     <header className="tool-top">
       <button className="text-btn" onClick={()=>navigate('overview')}><Icon name="back" size={14}/>工作台</button>
       <h2>任务剧本</h2>
@@ -317,7 +326,7 @@ export function Playbooks(){
         <button className="text-btn" onClick={()=>navigate('audit')}>从审计回放保存 <Icon name="right" size={14}/></button>
       </section>
       <div className="book-content">
-        {error&&<div className="panel row between book-problem">
+        {error&&<div className="panel row between book-problem state-in">
           <p className="amber" role="alert">{error}</p>
           <button className="soft" disabled={busy} onClick={()=>read(n=>n+1)}>重新读取</button>
         </div>}

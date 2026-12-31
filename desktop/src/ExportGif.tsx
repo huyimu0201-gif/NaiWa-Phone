@@ -34,6 +34,6 @@ export function ExportGif({steps}:{steps:Step[]}){
       worker.postMessage(steps)
     }catch{fail()}
   }
-  return <button className="soft" disabled={busy||!visible} onClick={save}
-    title="只导出动作摘要与审批结果，最多 48 帧"><Icon name="download" size={16}/>{busy?'正在导出…':'导出操作复盘 GIF'}</button>
+  return <button className={busy?'soft turning':'soft'} aria-busy={busy} disabled={busy||!visible} onClick={save}
+    title="只导出动作摘要与审批结果，最多 48 帧"><Icon name={busy?'refresh':'download'} size={16}/>{busy?'正在导出复盘 GIF':'导出操作复盘 GIF'}</button>
 }

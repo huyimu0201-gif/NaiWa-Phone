@@ -375,6 +375,10 @@ pub enum Arguments {
         height: u16,
         x: u16,
         y: u16,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        x2: Option<u16>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        y2: Option<u16>,
     },
     Launch {
         package: String,
@@ -457,16 +461,29 @@ impl Arguments {
             ) => ok_point(*width, *height, *x, *y, *ms) && x2 < width && y2 < height,
             (
                 Self::Touch {
+                    phase,
                     pane,
                     id,
                     width,
                     height,
                     x,
                     y,
-                    ..
+                    x2,
+                    y2,
                 },
                 Action::Touch,
-            ) => valid_word(pane, 128) && touch_id(id) && ok_point(*width, *height, *x, *y, 35),
+            ) => {
+                valid_word(pane, 128)
+                    && touch_id(id)
+                    && ok_point(*width, *height, *x, *y, 35)
+                    && match (phase, x2, y2) {
+                        (_, None, None) => true,
+                        (TouchPhase::Down, Some(a), Some(b)) => {
+                            a < width && b < height && (a, b) != (x, y)
+                        }
+                        _ => false,
+                    }
+            }
             (Self::Launch { package }, Action::Launch) => valid_word(package, 255),
             (Self::Power { .. }, Action::Power) => true,
             _ => false,
@@ -1101,6 +1118,30 @@ mod tests {
                 .unwrap(),
             ticket
         );
+    }
+
+    #[test]
+    fn a_drag_can_only_start_with_two_distinct_in_bounds_points() {
+        let mut request = json!({"op":"input","device":"phone","virtual":false,"epoch":1,
+            "stream":"stream","generation":1,"action":"touch","arguments":{
+                "phase":"down","pane":"one","id":"contact-A","x":1,"y":2,
+                "x2":20,"y2":10,"width":32,"height":64}});
+        let parsed = Request::parse(request.clone(), false).unwrap();
+        assert_eq!(parsed.wire().unwrap(), request);
+        for (name, value) in [
+            ("phase", json!("move")),
+            ("x2", json!(32)),
+            ("y2", json!(64)),
+        ] {
+            let mut bad = request.clone();
+            bad["arguments"][name] = value;
+            assert!(Request::parse(bad, false).is_err());
+        }
+        request["arguments"]["x2"] = json!(1);
+        request["arguments"]["y2"] = json!(2);
+        assert!(Request::parse(request.clone(), false).is_err());
+        request["arguments"].as_object_mut().unwrap().remove("x2");
+        assert!(Request::parse(request, false).is_err());
     }
 
     #[test]
