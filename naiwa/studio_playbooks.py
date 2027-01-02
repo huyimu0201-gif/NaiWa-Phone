@@ -93,6 +93,8 @@ class _Run:
         self.apps = apps
         self.book = book
         self.steps = book["steps"]
+        player.trusted_intent = str(book.get("goal", ""))[:120]
+        player.trusted_intent_source = "playbook"
         # A cancelled execution is not a new task. A completed execution
         # keeps the original checkpoints and never saves bound values.
         player.audit.trace.invalid = True

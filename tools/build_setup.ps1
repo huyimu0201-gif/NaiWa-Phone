@@ -13,6 +13,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or [Path]::GetExtension($Output) -ne '.exe') { throw 'Expected a Windows EXE' }
+# Deterministic emit is specific to a Roslyn build. Use the same PowerShell
+# distribution for packaging and audit even when the caller reorders PATH.
+$compilerHost = Get-Command pwsh.exe -CommandType Application -All |
+    Sort-Object Version, Source -Descending | Select-Object -First 1
+if ($compilerHost.Source -ne [Environment]::ProcessPath) {
+    & $compilerHost.Source -NoProfile -NonInteractive -File $PSCommandPath -Archive $Archive -Output $Output
+    exit $LASTEXITCODE
+}
+Write-Output "NaiWa Setup | PowerShell $($compilerHost.Version) | Roslyn $([CSharpCompilation].Assembly.GetName().Version)"
 $Archive = [Path]::GetFullPath($Archive)
 $Output = [Path]::GetFullPath($Output)
 $archiveStream = [File]::OpenRead($Archive)
@@ -32,7 +41,7 @@ try {
         }
     } finally { $zip.Dispose() }
     $files = [Convert]::ToBase64String([Encoding]::UTF8.GetBytes($entries.ToString()))
-    $source = [File]::ReadAllText("$PSScriptRoot/setup.cs").Replace('__LENGTH__', $archiveStream.Length.ToString()).Replace('__SHA__', $hash).Replace('__FILES__', $files)
+    $source = [File]::ReadAllText("$PSScriptRoot/setup.cs").ReplaceLineEndings("`n").Replace('__LENGTH__', $archiveStream.Length.ToString([Globalization.CultureInfo]::InvariantCulture)).Replace('__SHA__', $hash).Replace('__FILES__', $files)
     $tree = [CSharpSyntaxTree]::ParseText($source)
     $framework = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319"
     [MetadataReference[]]$refs = foreach ($assembly in 'mscorlib','System','System.Core','System.IO.Compression','System.Windows.Forms','Microsoft.CSharp') {

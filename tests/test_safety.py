@@ -50,6 +50,196 @@ def fragments(parts, window=7):
     ]
 
 
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "title",
+    [
+        "FAQ: change password",
+        "How do I reset my password?",
+        "Password help",
+        "帮助：如何修改密码？",
+        "常见问题：忘记密码怎么办？",
+    ],
+)
+def test_static_password_help_is_not_a_credential_prompt(strict, title):
+    label = control(title, clickable=False, editable=False, focusable=False)
+    page = snap(label, input_context=[7, True, None, []])
+    scene = RULES.agent_scene(page, display=3, width=400, height=700, strict=strict)
+    assert not scene.protected and scene.reason == "ok"
+    assert not scene.controls()
+    with pytest.raises(SafetyError):
+        RULES.classify(scene, "text", {"text": "example"}, strict=strict)
+
+
+def test_help_rejects_malformed_nodes_and_ambiguous_auth_prompts():
+    label = control("FAQ: change password", clickable=False, editable=False, focusable=False)
+    for node in (
+        None,
+        {},
+        control("FAQ: change password", clickable=False, editable=False),
+        {**label, "text": "验证码"},
+        {**label, "text": "••••"},
+        {**label, "text": "•"},
+        {**label, "text": "●"},
+        {**label, "text": "∗"},
+        {**label, "text": "*"},
+        {**label, "focusable": None},
+        {**label, "text": "Sign in"},
+    ):
+        page = snap(node, label, input_context=[7, True, None, []])
+        scene = RULES.agent_scene(page, display=3, width=400, height=700, strict=False)
+        assert scene.protected
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"clickable": True},
+        {"editable": True},
+        {"focusable": True},
+        {"focused": True},
+        {"isFocusable": True},
+        {"interactive": True},
+        {"scrollable": True},
+        {"long_clickable": True},
+        {"actions": ["set_text"]},
+        {"inputType": 1},
+        {"class": "android.widget.EditText"},
+        {"class": "android.widget.Button"},
+        {"password": True},
+        {"hint": "Enter password"},
+        {"desc": "PIN"},
+        {"input_type": 0x81},
+        {"text": "PIN help"},
+        {"text": "FAQ: enter your password"},
+        {"text": "Current password"},
+        {"text": "修改密码"},
+        {"text": "密码"},
+        {"text": "Password help: enter code"},
+        {"text": "FAQ: change password 123456"},
+        {"text": "FAQ: change PIN"},
+        {"text": "FAQ: change password and PIN"},
+    ],
+)
+def test_help_never_exempts_credential_evidence_or_interactive_siblings(strict, extra):
+    help_row = control("FAQ: change password", clickable=False, editable=False, focusable=False)
+    other = {**help_row, "text": "", "box": (20, 200, 300, 250), **extra}
+    for page in (
+        snap({**help_row, **extra}, input_context=[7, True, None, []]),
+        snap(help_row, other, input_context=[7, True, None, []]),
+    ):
+        assert RULES.agent_scene(page, display=3, width=400, height=700, strict=strict).protected
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {"ime": True},
+        {"input_context": [7, True, 123, []]},
+        {"input_context": [7, 1, None, []]},
+        {"input_context": [7, False, None, []]},
+        {"input_context": [7, True, None, [99]]},
+        {"input_context": [True, True, None, []]},
+        {"masks": [[0, 0, 400, 15]]},
+        {"system_bars_only": False},
+        {"pin_entry": True},
+        {"window_title": "Password"},
+        {"activity": "LoginActivity"},
+        {"payment": True},
+        {"sensitive": True},
+        {"complete": False},
+        {"guarded": True},
+        {"package": "org.example.bank"},
+    ],
+)
+def test_static_help_cannot_suppress_window_or_split_credential_evidence(flags):
+    label = control("FAQ: change password", clickable=False, editable=False, focusable=False)
+    for page in (
+        snap(label, **flags),
+        snap(label, *fragments(["P", "I", "N"]), input_context=[7, True, None, []]),
+    ):
+        assert RULES.agent_scene(page, display=3, width=400, height=700, strict=False).protected
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_static_help_fails_closed_when_input_context_missing(strict):
+    label = control("FAQ: change password", clickable=False, editable=False, focusable=False)
+    scene = RULES.agent_scene(snap(label), display=3, width=400, height=700, strict=strict)
+    assert scene.protected and scene.reason == "password"
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "extra_nodes",
+    [
+        # Six passive "•" PIN boxes combined with a help caption.
+        [
+            control(
+                "•",
+                (20 + 55 * i, 220, 65 + 55 * i, 270),
+                clickable=False,
+                editable=False,
+                focusable=False,
+            )
+            for i in range(6)
+        ],
+        # Split login prompt on same row and with 1px vertical offset.
+        [
+            control("登", (40, 220, 80, 260), clickable=False, editable=False, focusable=False),
+            control("录", (82, 221, 122, 261), clickable=False, editable=False, focusable=False),
+        ],
+        # Single-character mask glyphs (bullet, black circle, asterisk operator).
+        [control("•", (40, 220, 80, 260), clickable=False, editable=False, focusable=False)],
+        [control("●", (40, 220, 80, 260), clickable=False, editable=False, focusable=False)],
+        [control("∗", (40, 220, 80, 260), clickable=False, editable=False, focusable=False)],
+    ],
+)
+def test_static_help_rejects_mask_glyphs_and_split_login_prompts(strict, extra_nodes):
+    help_row = control(
+        "FAQ: change password", (40, 75, 270, 140), clickable=False, editable=False, focusable=False
+    )
+    page = snap(help_row, *extra_nodes, input_context=[7, True, None, []])
+    scene = RULES.agent_scene(page, display=3, width=400, height=700, strict=strict)
+    assert scene.protected and scene.reason == "password"
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        # 1px-offset ["P", "I", "N"] nodes (must never downgrade to _guard="guarded").
+        [
+            control("P", (20, 185, 58, 220), clickable=False),
+            control("I", (60, 186, 98, 221), clickable=False),
+            control("N", (100, 184, 138, 219), clickable=False),
+        ],
+        # Same-row unrelated label alongside 1px-offset ["P", "I", "N"].
+        [
+            control("Settings", (10, 185, 110, 220), clickable=False),
+            control("P", (220, 185, 250, 220), clickable=False),
+            control("I", (252, 186, 282, 221), clickable=False),
+            control("N", (284, 185, 314, 220), clickable=False),
+        ],
+        # 1px-offset split Chinese password label.
+        [
+            control("密", (40, 185, 80, 220), clickable=False),
+            control("码", (82, 186, 122, 221), clickable=False),
+        ],
+        # Six passive "•" boxes even without any help caption.
+        [
+            control("•", (20 + 55 * i, 220 + (i % 2), 65 + 55 * i, 270 + (i % 2)), clickable=False)
+            for i in range(6)
+        ],
+    ],
+)
+def test_split_and_offset_credential_lines_never_downgrade_to_guarded(strict, nodes):
+    page = snap(*reversed(nodes), input_context=[7, True, None, []])
+    scene = RULES.agent_scene(page, display=3, width=400, height=700, strict=strict)
+    assert scene.protected and scene.reason == "password"
+    assert scene._guard is None
+
+
 @pytest.mark.parametrize("invalid", [None, False, 0, [], {}])
 def test_empty_metadata_must_still_be_a_string(invalid):
     assert project(control(state_description=invalid)).protected
@@ -609,3 +799,44 @@ def test_action_fingerprint_tracks_scrolled_rows_and_nested_button_captions():
     assert base == page("02:18", "Search", "第一行").action_fingerprint
     assert base != page("02:18", "Cancel", "第一行").action_fingerprint
     assert base != page("02:18", "Search", "第二行").action_fingerprint
+
+
+def test_payment_and_password_align_default_window_normalization_and_long_values():
+    from naiwa.safety.payment import password_screen, payment_screen
+
+    # Nodes omitting "window" inherit snapshot["window"] in both payment_screen and password_screen.
+    split_pay = snap(
+        {k: v for k, v in control("收", (20, 120, 60, 160), clickable=False).items() if k != "window"},
+        control("银", (62, 120, 102, 160), clickable=False, window=7),
+        {k: v for k, v in control("台", (104, 120, 144, 160), clickable=False).items() if k != "window"},
+        window=7,
+    )
+    assert payment_screen(split_pay)
+
+    split_pin_default_window = snap(
+        {k: v for k, v in control("P", (20, 185, 58, 220), clickable=False).items() if k != "window"},
+        control("I", (60, 185, 98, 220), clickable=False, window=7),
+        {k: v for k, v in control("N", (100, 185, 138, 220), clickable=False).items() if k != "window"},
+        window=7,
+    )
+    assert password_screen(split_pin_default_window)
+
+    # Whitespace/Cf-only text must not shadow desc in caption reconstruction.
+    cf_shadow = snap(
+        control("\u200b   ", (20, 185, 58, 220), clickable=False, desc="P"),
+        control("I", (60, 185, 98, 220), clickable=False),
+        control("N", (100, 185, 138, 220), clickable=False),
+    )
+    assert password_screen(cf_shadow)
+
+    # Values exceeding 256 raw chars (e.g. padded whitespace/Cf) must still reconstruct phrases.
+    padded = snap(
+        control(" " * 300 + "P", (20, 185, 58, 220), clickable=False),
+        control(" " * 300 + "I", (60, 185, 98, 220), clickable=False),
+        control(" " * 300 + "N", (100, 185, 138, 220), clickable=False),
+    )
+    assert password_screen(padded)
+
+    # _mask_entry normalizes Cf characters before stripping whitespace.
+    for masked in ("•\u200b•\u200b•\u200b•", "●\ufeff ●\u200b ● ●"):
+        assert password_screen(snap(control(masked, clickable=False)))

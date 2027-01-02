@@ -44,7 +44,7 @@ const apps:Note={title:'让两个应用并排用',tips:[
 ]}
 const companion:Note={title:'用好 Companion',tips:[
   {point:'connect',heading:'从 USB 主屏安装',body:'普通投屏无需安装。使用含签名 APK 的发布版时，连接 USB 主屏，结束该手机上的 Agent 任务，在「连接」点「一键安装 Companion」。'},
-  {point:'connect',heading:'局域网三步配对',body:'在「无线配对」选择 Companion，生成电脑证书。手机导入 desktop.crt，导出 phone.crt 给电脑。逐位核对双方指纹，再保存配置并连接主屏。'},
+  {point:'connect',heading:'局域网扫码配对',body:'在「无线配对」选择 Companion，解锁或创建电脑身份，选网卡生成邀请。用伴侣扫码并在两端核对六位数字。收到双向回执后再授权录屏。旧版可手工交换公开证书。'},
   {point:'guide',heading:'授权操控与投屏',body:'需要操控时，先开启无障碍权限并勾选本次操控。点「开始加密投屏」，确认共享后切到普通应用。需要中文直写时启用并切换到 NaiWa 电脑键盘。'},
 ]}
 const control:Note={title:'随时把手机接回来',tips:[

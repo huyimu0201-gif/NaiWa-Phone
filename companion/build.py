@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import io
 import os
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -23,6 +25,7 @@ BUILD = ROOT / "build"
 APK = BUILD / "NaiWa-Companion-unsigned.apk"
 SUM = APK.with_suffix(".apk.sha256")
 LOGO = ROOT.parent / "brand/phone_logo.png"
+ZXING = "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82"
 DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 ADAPTIVE_ICON = "res/mipmap-anydpi-v26/ic_launcher.xml"
 
@@ -68,6 +71,11 @@ def launcher_images():
 
 def prepare_resources(folder: Path) -> Path:
     files = shutil.copytree(ROOT / "res", folder / "res")
+    (files / "raw").mkdir(exist_ok=True)
+    (files / "raw/zxing_license.txt").write_bytes(
+        b"ZXing Core 3.5.3, Copyright ZXing authors, Apache-2.0\n"
+        + (ROOT.parent / "LICENSE").read_bytes()
+    )
     for density, name, image in launcher_images():
         mipmap = files / f"mipmap-{density}"
         mipmap.mkdir(exist_ok=True)
@@ -176,6 +184,12 @@ def verify(path: Path) -> None:
         for name in (b"companion/ScopedFolders", b"share/FolderProtocol", b"access/TextEdit"):
             if b"Lio/naiwa/" + name + b";" not in dex:
                 raise ValueError("missing scoped transfer or text handler")
+        if (
+            b"Lcom/google/zxing/qrcode/QRCodeReader;" not in dex
+            or b"Lio/naiwa/companion/PairProtocol;" not in dex
+            or "res/raw/zxing_license.txt" not in apk.namelist()
+        ):
+            raise ValueError("missing offline Companion QR reader or license")
         if b"Ljava/lang/ProcessBuilder;" in dex or b"Landroid/content/ClipboardManager;" in dex:
             raise ValueError("unexpected sensitive API")
 
@@ -201,7 +215,44 @@ def resource_tool(folder: Path, tool: Path) -> Path:
     return tool
 
 
-def assemble(folder: Path, platform: Path, r8: Path, tool: Path) -> Path:
+def check_decoder(folder: Path) -> None:
+    # Synthetic, expired fixture. No listener or live credentials.
+    raw = struct.pack(
+        ">16s4sHI32s32s", bytes(16), bytes([10, 1, 2, 3]), 50001, 1090, bytes(range(32)), bytes(32)
+    )
+    text = b"NWP1" + base64.b64encode(raw)
+    matrix = runpy.run_path(str(ROOT.parent / "naiwa" / "qr.py"))["matrix"]
+    rows = matrix(text.decode(), size=41, blocks=2, capacity=68, parity=18)
+    image = Image.new("L", (49, 49), 255)
+    for y, row in enumerate(rows):
+        for x, dark in enumerate(row):
+            if dark:
+                image.putpixel((x + 4, y + 4), 0)
+    pixels = image.resize((294, 294), Image.Resampling.NEAREST).tobytes()
+    jar = folder / "app.jar"
+    run(
+        "javac",
+        "-encoding",
+        "UTF-8",
+        "-proc:none",
+        "-classpath",
+        jar,
+        "-d",
+        folder,
+        "checks/ScanCheck.java",
+    )
+    run(
+        "java",
+        "-cp",
+        os.pathsep.join((str(folder), str(jar))),
+        "io.naiwa.companion.ScanCheck",
+        data=struct.pack(">H", len(text)) + text + pixels,
+    )
+
+
+def assemble(folder: Path, platform: Path, r8: Path, tool: Path, zxing: Path) -> Path:
+    if digest(zxing) != ZXING:
+        raise ValueError("expected ZXing Core 3.5.3")
     tool = resource_tool(folder, tool)
     resources, base = folder / "resources.zip", folder / "resources.apk"
     generated, classes = folder / "generated", folder / "classes"
@@ -231,9 +282,10 @@ def assemble(folder: Path, platform: Path, r8: Path, tool: Path) -> Path:
         "-g:none",
         "-Xlint:-options",
         "-classpath",
-        platform,
+        os.pathsep.join((str(platform), str(zxing))),
         "-d",
         classes,
+        ROOT.parent / "access/src/io/naiwa/access/NodeActions.java",
         ROOT.parent / "access/src/io/naiwa/access/TextEdit.java",
         *sorted((ROOT.parent / "access/src/io/naiwa/share").glob("*.java")),
         *sorted((ROOT / "src").rglob("*.java")),
@@ -242,6 +294,20 @@ def assemble(folder: Path, platform: Path, r8: Path, tool: Path) -> Path:
     with ZipFile(folder / "app.jar", "w") as jar:
         for path in sorted(classes.rglob("*.class")):
             jar.writestr(ZipInfo(path.relative_to(classes).as_posix()), path.read_bytes())
+        # Only the offline QR decoder and common primitives are distributed.
+        with ZipFile(zxing) as library:
+            for name in sorted(library.namelist()):
+                if re.fullmatch(
+                    r"com/google/zxing/(?:common/(?:detector/|reedsolomon/)?|"
+                    r"qrcode/(?:decoder/|detector/)?)?[^/]+\.class",
+                    name,
+                ):
+                    if name.endswith(
+                        ("Writer.class", "MultiFormatReader.class", "MultiFormatWriter.class")
+                    ):
+                        continue
+                    jar.writestr(ZipInfo(name), library.read(name))
+    check_decoder(folder)
     dex = folder / "dex"
     dex.mkdir()
     run(
@@ -337,7 +403,10 @@ def main() -> None:
     )
     for option in ("android-jar", "r8", "aapt2", "apksig"):
         parser.add_argument(f"--{option}", type=Path)
+    parser.add_argument("--zxing", type=Path, default=os.environ.get("ZXING_JAR"))
     args = parser.parse_args()
+    if (not args.check or args.android_jar) and not args.zxing:
+        parser.error("supply --zxing or ZXING_JAR for the offline QR reader")
     if args.check:
         verify(APK)
         if SUM.read_text(encoding="ascii").strip() != f"{digest(APK)}  {APK.name}":
@@ -351,7 +420,11 @@ def main() -> None:
         folder = Path(scratch)
         if not args.check or args.android_jar:
             package = assemble(
-                folder, args.android_jar.resolve(), args.r8.resolve(), args.aapt2.resolve()
+                folder,
+                args.android_jar.resolve(),
+                args.r8.resolve(),
+                args.aapt2.resolve(),
+                args.zxing.resolve(),
             )
             if args.check:
                 if package.read_bytes() != APK.read_bytes():

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {useEffect,useId,useRef,useState} from 'react'
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react'
 import {agents,brands,call,defaults,display,label,localTime,message,operable,phases,profiles,routes,same,screenKey,targetOf} from './api'
 import type {Layout,Theme} from './workspace'
 import * as m from 'motion/react-m'
@@ -14,7 +14,7 @@ import {usePointerPrism} from './optics'
 import {Pet,StudioPetPerch} from './Pets'
 import {ThemePopoverButton} from './ThemePicker'
 import type {Glyph} from './art'
-import {backgroundPending,compact,connect,disconnected,discover,emergencyDevice,get,keypress,navigate,openReview,select,sheet,showTutorial,useDesk,windowOp} from './desk'
+import {backgroundPending,compact,connect,disconnected,discover,discoveryLabel,emergencyDevice,get,keypress,navigate,openReview,select,sheet,showTutorial,useDesk,windowOp} from './desk'
 import type {Page,Sheet} from './desk'
 import {DemoControls,ResumeUnit} from './Drawer'
 import {AgentBar,move} from './Handset'
@@ -27,7 +27,8 @@ export function Titlebar({layout,theme}:{layout:Layout;theme:Theme}){
   const primary=page==='overview'&&presented&&!sheet&&!reviewing&&!surface?.busy&&!surface?.human
   return <header className="titlebar" onPointerDown={move}>
     <div className="titlebar-left row">
-      <Action name="window" data-guide="menu" hint={layout.rail?'展开侧栏':'折叠侧栏'} onClick={layout.toggle} aria-pressed={!layout.rail||layout.peek}/>
+      <Action name="window" data-guide="menu" hint={layout.rail?'展开侧栏':'折叠侧栏'} onClick={layout.toggle}
+        aria-pressed={!layout.rail||layout.peek} aria-expanded={layout.overlay?layout.peek:!layout.rail} aria-controls="studio-sidebar"/>
       <AppMark size={26}/><h1>NaiWa <span>Studio</span></h1>
       <span className="demo-label">{host.demo?'离线演示':'真机模式'}</span>
     </div>
@@ -54,7 +55,7 @@ function Unit({row,i,leave,hovered,hoverId,onHover}:{row:Device;i:number;leave:(
   const selected=d.target?.device===row.device
   const viewing=panes.some(p=>d.snapshot.surfaces.some(s=>same(s,p)&&s.online))
   const closed=selected?disconnected(d):[true,false].some(virtual=>disconnected(d,{device:row.device,virtual}))
-  const text=pending?'待审批':handoff?'已接管':viewing?'可观看':row.state!=='device'?'待授权':closed?'镜像已断开':surface?'在线 · 可连接':'设备在线'
+  const text=pending?'待审批':handoff?'已接管':viewing?'可观看':row.state!=='device'?discoveryLabel(d,row):closed?'镜像已断开':surface?'在线 · 可连接':'设备在线'
   function choose(){
     leave()
     if(pending){openReview(pending);return}
@@ -85,18 +86,51 @@ export function Sidebar({layout}:{layout:Layout}){
   const navId=useId()
   const navHoverId=useId()
   const devHoverId=useId()
-  const [looking,busy]=useState(false)
+  const looking=d.discovery==='scanning'
   const [hoveredNav,setHoveredNav]=useState<Page|null>(null)
   const [hoveredDev,setHoveredDev]=useState<string|null>(null)
   const rows=d.devices.slice()
   for(const s of d.snapshot.surfaces)
     if(!rows.some(r=>s.device===r.device))rows.push({device:s.device,brand:'generic',route:s.route,state:'device'})
   const held=d.snapshot.handoffs
+  const opener=useRef<HTMLElement|null>(null)
+  const restoreFocus=useRef(false)
+  const wasPeeking=useRef(false)
+  useLayoutEffect(()=>{
+    if(layout.peek&&!wasPeeking.current){
+      const active=document.activeElement
+      opener.current=active instanceof HTMLElement&&!active.classList.contains('phone-ime')
+        ? active
+        : document.querySelector<HTMLElement>('.titlebar [data-guide="menu"]')
+    }else if(!layout.peek&&wasPeeking.current&&restoreFocus.current){
+      restoreFocus.current=false
+      const target=opener.current?.isConnected&&!opener.current.closest('[inert]')
+        ? opener.current
+        : document.querySelector<HTMLElement>('.titlebar [data-guide="menu"]')
+      target?.focus({preventScroll:true})
+    }
+    wasPeeking.current=layout.peek
+  },[layout.peek])
+  useEffect(()=>{
+    if(!layout.peek)return
+    const onKey=(e:KeyboardEvent)=>{
+      if(!e.isTrusted||e.isComposing||e.key!=='Escape'||e.altKey||e.ctrlKey||e.metaKey)return
+      if(document.querySelector('.titlebar [aria-haspopup=dialog][aria-expanded=true]'))return
+      const now=get()
+      if(now.reviewing||now.tutorial||now.sheet||document.querySelector('.local-confirm[open]'))return
+      e.preventDefault()
+      e.stopPropagation()
+      restoreFocus.current=true
+      layout.show(false)
+    }
+    window.addEventListener('keydown',onKey,true)
+    return ()=>window.removeEventListener('keydown',onKey,true)
+  },[layout.peek,layout.show])
   const leave=()=>layout.show(false)
   function go(page:Page){leave();void navigate(page)}
   return <>
     {(layout.peek||layout.overlay)&&<button aria-label="收起浮动侧栏" className="side-shade" aria-hidden={!layout.peek} disabled={!layout.peek} onClick={leave}/>}
-    <m.aside className={'sidebar'+(layout.peek?' peek':layout.overlay?' absent':layout.rail?' folded':'')}
+    <m.aside id="studio-sidebar" className={'sidebar'+(layout.peek?' peek':layout.overlay?' absent':layout.rail?' folded':'')}
       {...(layout.overlay&&!layout.peek?{inert:''}:{})}
       layout={!still&&!layout.overlay} layoutDependency={layout.rail} style={{originX:0}}
       initial={still?false:{opacity:0}}
@@ -115,14 +149,14 @@ export function Sidebar({layout}:{layout:Layout}){
             style={{borderRadius:12}} transition={transitionFor(still)}/>}
           <Icon name={icon} size={18}/><span>{title}</span></button>)}
       </nav>
-      <div className="device-head row"><span>设备</span><small><RollingNumber value={rows.length}/></small><div className="spring"/>
-        <Action name="refresh" data-guide="devices" hint="刷新设备列表" size={15} disabled={looking} className={looking?'turning':''}
-          onClick={async()=>{busy(true);await discover();busy(false)}}/></div>
+      <div className="device-head row"><span>设备</span><small>{!rows.length&&d.discovery!=='complete'?discoveryLabel(d):<RollingNumber value={rows.length}/>}</small><div className="spring"/>
+        <Action name="refresh" data-guide="devices" hint="刷新设备列表" size={15} disabled={!d.live||looking} className={looking?'turning':''}
+          onClick={discover}/></div>
       <div className="devices scroll" onPointerLeave={()=>setHoveredDev(null)}
         onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setHoveredDev(null)}}>
         {rows.map((row,i)=><Unit key={row.device} row={row} i={i} leave={leave}
           hovered={hoveredDev===row.device} hoverId={devHoverId} onHover={setHoveredDev}/>)}
-        {!rows.length&&<button className="soft wide" onClick={discover} aria-label="发现本机设备"><Icon name="search"/><span>发现本机设备</span></button>}
+        {!rows.length&&<button className="soft wide" disabled={!d.live||looking} onClick={discover} aria-label="发现本机设备"><Icon name="search"/><span>发现本机设备</span></button>}
         {held.map(device=><ResumeUnit key={device} device={device}/>)}
       </div>
       <button className="add-device" aria-label="添加无线设备" onClick={()=>go('pair')}><Icon name="plus" size={16}/><span>添加无线设备</span></button>
@@ -156,7 +190,7 @@ export function WorkspaceHeader(){
   const orbState=d.presented?(s?.busy&&!s?.human?'active':s?.human?'handoff':'ready'):'idle'
   const status=d.presented?(s?.human?'已接管':s?.busy?'协作中':controls):
     d.busy?'连接中':disconnected(d)?'镜像已断开':d.pane?'等待视频':
-      device?.state==='device'?'设备在线':device?'待授权':'未连接'
+      discoveryLabel(d,device)
   return <div className="preview-heading row">
     <i className="prism-orb prism-orb--sm" data-orb-state={orbState} aria-hidden="true"/>
     <strong>{device?brands[device.brand]||'Android':'设备预览'}</strong>
@@ -171,7 +205,8 @@ export function WorkspaceHeader(){
 function StageQuickStart(){
   const d=useDesk()
   const prism=usePointerPrism<HTMLElement>()
-  const ready=!!d.target
+  const device=d.devices.find(row=>row.device===d.target?.device)
+  const ready=d.live&&device?.state==='device'
   return <div className="quickstart-wrap">
     <div className="quickstart-mascot" aria-hidden="true">
       <img src="./naiwa-hero-idle.webp" alt="" width="112" height="112" draggable={false}/>
@@ -180,7 +215,7 @@ function StageQuickStart(){
       <div className="quickstart-head">
         <span className="quickstart-icon" aria-hidden="true"><Icon name="phone" size={16}/></span>
         <div>
-          <h3>{ready?'设备已就绪':'连接一台 Android 设备'}</h3>
+          <h3>{ready?'设备已就绪':device?discoveryLabel(d,device):'连接一台 Android 设备'}</h3>
           <small>USB 或局域网无线 · 仅本机回环</small>
         </div>
       </div>

@@ -58,6 +58,11 @@ class CompanionProvider:
     def matches(self, peer: Peer) -> bool:
         return peer.device in self._peers and self._peers[peer.device].pin == peer.pin
 
+    @property
+    def companion_aliases(self) -> frozenset[str]:
+        """Configured identities are reserved even when a peer is offline."""
+        return frozenset(self._peers)
+
     def _info(self, peer: Peer) -> tuple[dict, dict, ControlStatus]:
         public = {"device": peer.device, "route": "secure", "state": "offline", "brand": "generic"}
         started = time.monotonic()

@@ -32,12 +32,23 @@ impl StdioProbe {
         }
     }
 
-    pub(crate) fn verify(&self) -> bool {
+    pub(crate) fn binding(&self, config: &str) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for path in std::iter::once(&self.executable).chain(self.entry.iter()) {
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+        }
+        hash.update(config.as_bytes());
+        hash.finalize().into()
+    }
+
+    pub(crate) fn verify(&self) -> Result<(), &'static str> {
         run(self.command())
     }
 
     #[cfg(all(test, windows, feature = "webview-test"))]
-    pub(crate) fn verify_demo(&self, directory: PathBuf) -> bool {
+    pub(crate) fn verify_demo(&self, directory: PathBuf) -> Result<(), &'static str> {
         let mut command = self.command();
         command.arg("--runtime-dir").arg(directory);
         run(command)
@@ -73,7 +84,7 @@ impl StdioProbe {
     }
 }
 
-fn exchange(mut input: impl Write, mut output: impl Read) -> Option<()> {
+fn exchange(mut input: impl Write, mut output: impl Read) -> Result<(), &'static str> {
     // EOF closes the temporary session. Never call an Android tool.
     for packet in [
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
@@ -82,63 +93,80 @@ fn exchange(mut input: impl Write, mut output: impl Read) -> Option<()> {
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
     ] {
-        writeln!(input, "{packet}").ok()?;
+        writeln!(input, "{packet}").map_err(|_| "transport")?;
     }
     drop(input);
     let mut bytes = Vec::new();
-    (&mut output).take(131073).read_to_end(&mut bytes).ok()?;
+    (&mut output)
+        .take(131073)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "transport")?;
     if bytes.len() > 131072 {
-        return None;
+        return Err("transport");
     }
-    let mut lines = std::str::from_utf8(&bytes).ok()?.lines();
-    let hello: Value = serde_json::from_str(lines.next()?).ok()?;
-    let catalog: Value = serde_json::from_str(lines.next()?).ok()?;
-    let tools = catalog["result"]["tools"].as_array()?;
-    (lines.next().is_none()
-        && hello["jsonrpc"] == "2.0"
-        && hello["id"] == 1
-        && hello.get("error").is_none()
-        && hello["result"]["serverInfo"]["name"] == "naiwa_phone"
-        && hello["result"]["protocolVersion"] == "2025-11-25"
-        && catalog["jsonrpc"] == "2.0"
-        && catalog["id"] == 2
-        && catalog.get("error").is_none()
-        && !tools.is_empty()
-        && tools.iter().all(|tool| {
+    let mut lines = std::str::from_utf8(&bytes)
+        .map_err(|_| "transport")?
+        .lines();
+    let hello: Value =
+        serde_json::from_str(lines.next().ok_or("initialize")?).map_err(|_| "initialize")?;
+    if hello["jsonrpc"] != "2.0"
+        || hello["id"] != 1
+        || hello.get("error").is_some()
+        || hello["result"]["serverInfo"]["name"] != "naiwa_phone"
+        || hello["result"]["serverInfo"]["version"] != env!("CARGO_PKG_VERSION")
+        || hello["result"]["protocolVersion"] != "2025-11-25"
+    {
+        return Err("initialize");
+    }
+    let catalog: Value =
+        serde_json::from_str(lines.next().ok_or("tools_list")?).map_err(|_| "tools_list")?;
+    let tools = catalog["result"]["tools"].as_array().ok_or("tools_list")?;
+    if lines.next().is_some()
+        || catalog["jsonrpc"] != "2.0"
+        || catalog["id"] != 2
+        || catalog.get("error").is_some()
+        || tools.is_empty()
+        || !tools.iter().all(|tool| {
             tool["name"]
                 .as_str()
                 .is_some_and(|s| s.starts_with("phone_"))
-        }))
-    .then_some(())
+        })
+    {
+        return Err("tools_list");
+    }
+    Ok(())
 }
 
-fn run(mut command: Command) -> bool {
+fn run(mut command: Command) -> Result<(), &'static str> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let Ok(mut task) = Process::spawn(&mut command) else {
-        return false;
+        return Err("launch");
     };
     let process = &mut task.child;
     let input = process.stdin.take().expect("piped stdin");
     let output = process.stdout.take().expect("piped stdout");
     let (send, receive) = mpsc::sync_channel(1);
     thread::spawn(move || {
-        let _ = send.send(exchange(input, output).is_some());
+        let _ = send.send(exchange(input, output));
     });
     let end = Instant::now() + Duration::from_secs(12);
-    if receive.recv_timeout(Duration::from_secs(12)) == Ok(true) {
+    let result = receive
+        .recv_timeout(Duration::from_secs(12))
+        .unwrap_or(Err("timeout"));
+    if result.is_ok() {
         while Instant::now() < end {
             if let Ok(Some(status)) = process.try_wait() {
-                return status.success();
+                return status.success().then_some(()).ok_or("exit");
             }
             thread::sleep(Duration::from_millis(20));
         }
     }
     let _ = process.kill();
     let _ = process.wait();
-    false
+    result.and(Err("timeout"))
 }
 
 #[cfg(test)]
@@ -193,11 +221,11 @@ mod tests {
     #[test]
     fn only_initialize_and_enumerate_no_tool_calls_or_client_commands() {
         let hello = json!({"id":1,"jsonrpc":"2.0","result":{
-            "protocolVersion":"2025-11-25","serverInfo":{"name":"naiwa_phone"}}});
+            "protocolVersion":"2025-11-25","serverInfo":{"name":"naiwa_phone","version":env!("CARGO_PKG_VERSION")}}});
         let list = json!({"id":2,"jsonrpc":"2.0","result":{"tools":[{"name":"phone_step"}]}});
         let output = format!("{hello}\n{list}\n");
         let mut writes = Vec::new();
-        assert_eq!(exchange(&mut writes, output.as_bytes()), Some(()));
+        assert_eq!(exchange(&mut writes, output.as_bytes()), Ok(()));
         let messages: Vec<Value> = std::str::from_utf8(&writes)
             .unwrap()
             .lines()
@@ -212,13 +240,14 @@ mod tests {
         );
         for bad in [
             output.replace("naiwa_phone", "other"),
+            output.replace(env!("CARGO_PKG_VERSION"), "0.0.0"),
             output.replace("phone_step", "other"),
             format!("{list}\n{hello}\n"),
             format!("{output}extra\n"),
             format!("{hello}\n{{\"id\":2,\"error\":{{}}}}\n"),
             " ".repeat(131073),
         ] {
-            assert!(exchange(Vec::new(), bad.as_bytes()).is_none());
+            assert!(exchange(Vec::new(), bad.as_bytes()).is_err());
         }
     }
 }

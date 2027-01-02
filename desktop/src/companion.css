@@ -24,3 +24,9 @@
   .companion-grid{grid-template-columns:minmax(0,1fr);gap:10px}
   .companion-pin code{font-size:12px;word-spacing:normal}
 }
+
+.companion-qr{width:min(100%,245px);aspect-ratio:1;justify-self:center;user-select:none}
+.companion-code{font:600 32px/1.2 ui-monospace,monospace;letter-spacing:.14em;color:var(--fg)}
+.companion-manual{border-top:1px solid var(--line);padding-top:12px}
+.companion-manual summary{cursor:pointer;margin-bottom:12px;color:var(--muted)}
+.companion-form select{min-width:0;max-width:100%}

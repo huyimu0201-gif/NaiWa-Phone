@@ -127,7 +127,7 @@ pub fn status(v: &Value, demo: bool) -> HostResult<Value> {
     let mut out = json!({
         "panes": rows(&v["panes"],PANE)?,
         "surfaces": surfaces,
-        "pending": rows(&v["pending"],"device display operation target package task id reason expires_in virtual current")?,
+        "pending": rows(&v["pending"],"device display operation target detail intent intent_source package task id reason expires_in virtual current")?,
         "tasks": rows(&v["tasks"],"task steps storage_failed device brand client time phase")?,
         "agents": rows(&v["agents"],"client phase task device virtual action steps")?,
         "handoffs": strings(&v["handoffs"])?,
@@ -240,6 +240,7 @@ pub fn public(req: &Request, reply: &Value, port: u16) -> HostResult<Value> {
         | Window { .. }
         | ConfigApply { .. }
         | McpScan {}
+        | McpVerify { .. }
         | McpPreview { .. }
         | McpWrite { .. }
         | McpUndo { .. }
@@ -257,7 +258,7 @@ pub fn public(req: &Request, reply: &Value, port: u16) -> HostResult<Value> {
 // Reject ambiguous formatting controls in an approval. They must never prevent a refusal.
 fn label(v: &Value, name: &str) -> HostResult<()> {
     let s = match v.get(name) {
-        None if name == "target" => "—",
+        None if matches!(name, "target" | "detail" | "intent" | "intent_source") => "—",
         Some(Value::String(s)) => s,
         Some(Value::Number(n)) if name == "display" && n.is_u64() => return Ok(()),
         _ => return Err(BAD.into()),
@@ -284,7 +285,16 @@ pub fn verify_review(snapshot: &Value, device: &str, id: &str, allow: bool) -> H
         if v["current"] != true {
             return Err("target_changed".into());
         }
-        for key in ["display", "package", "operation", "target", "reason"] {
+        for key in [
+            "display",
+            "package",
+            "operation",
+            "target",
+            "detail",
+            "intent",
+            "intent_source",
+            "reason",
+        ] {
             label(v, key)?;
         }
     }
@@ -334,7 +344,9 @@ mod tests {
     #[test]
     fn review_bound_to_exact_live_display_record() {
         let mut s = json!({"pending":[{"device":"A","id":"X","display":3,"operation":"click",
-            "package":"example","expires_in":2,"reason":"send","target":"发送","current":true}]});
+            "package":"example","expires_in":2,"reason":"send","target":"发送",
+            "detail":"位置 (120,240) · 框 80,210-160,270","intent":"发送周报","intent_source":"playbook",
+            "current":true}]});
         assert!(verify_review(&s, "A", "X", true).is_ok());
         assert!(verify_review(&s, "B", "X", true).is_err());
         assert!(verify_review(&s, "A", "Y", true).is_err());
@@ -342,6 +354,10 @@ mod tests {
         assert!(verify_review(&s, "A", "X", true).is_err());
         assert!(verify_review(&s, "A", "X", false).is_ok());
         s["pending"][0]["target"] = json!("发送");
+        s["pending"][0]["intent"] = json!("伪造\u{202E}意图");
+        assert!(verify_review(&s, "A", "X", true).is_err());
+        assert!(verify_review(&s, "A", "X", false).is_ok());
+        s["pending"][0]["intent"] = json!("发送周报");
         s["pending"][0]["current"] = json!(false);
         assert_eq!(
             verify_review(&s, "A", "X", true).unwrap_err(),

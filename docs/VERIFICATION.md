@@ -315,7 +315,7 @@ python -B tools/check_scrcpy.py (Join-Path $codeLibrary 'scrcpy')
 python -B tools/audit_release.py --github $codeLibrary --ui $uiLibrary --private $ownerReference --wheel $wheel
 ```
 
-- Android 构建选用本机的 API 31 平台类库、R8 8.6.27、AAPT2 8.6.1 和 apksig 8.6.1。`--check` 校验现有产物，不安装。APK 的完整本地构建命令和权限要求见 [Companion](COMPANION.md)。签名检查只在临时目录进行，签名身份经内存管道传入 JVM，不分发私钥。
+- Android 构建选用本机的 API 31 平台类库、R8 9.6.3、AAPT2 8.6.1 和 apksig 8.6.1。`--check` 校验现有产物，不安装。APK 的完整本地构建命令和权限要求见 [Companion](COMPANION.md)。签名检查只在临时目录进行，签名身份经内存管道传入 JVM，不分发私钥。
 - [wheel 构建器](../tools/build_wheel.py) 在临时副本中使用已安装的 setuptools 与 wheel，禁用包索引。校验包内文件、许可和入口，在隔离目录中直接加载解包内容，完成 3 个入口、15 个工具、双编码、重绘 JPEG 与关闭测试。不会在系统或虚拟环境中安装 wheel。
 - [scrcpy 核对脚本](../tools/check_scrcpy.py) 对 API 29–37、主副屏、四个档位、两种编码及三个帧率穷举 432 种组合，逐项与本地服务端源码的选项、包头、位掩码、控制消息及发布摘要核对。源码只读，不运行参考项目的脚本。
 - [扫描器](../tools/audit_release.py) 不传参数可查源码树，跳过版本库、测试缓存、字节码缓存及 `dist`。传 `--wheel` 另行逐字节比对包内模块、二进制资源和许可，扫描元数据。`--private` 可比对项目所有者提供的原图及指定只读源码中的序列号模式，不打开配对状态、私钥或客户端配置。

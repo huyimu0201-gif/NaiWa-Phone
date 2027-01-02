@@ -47,6 +47,7 @@ pub struct Host {
     pub confirmation: Confirmation,
     // Never replay a queued command behind an in-app confirmation.
     dialog: Mutex<()>,
+    invitation: Mutex<(u64, Option<String>)>,
 }
 
 /// The renderer supplies the binding of its painted frame. Verify it against
@@ -98,6 +99,25 @@ impl Host {
             closed: AtomicBool::new(false),
             confirmation: Confirmation::default(),
             dialog: Mutex::new(()),
+            invitation: Mutex::default(),
+        }
+    }
+
+    pub fn cancel_invitation(self: &Arc<Self>, window: &WebviewWindow) {
+        if window.label() != "main" {
+            return;
+        }
+        let session = self.invitation.lock().ok().and_then(|mut guard| {
+            guard.0 += 1;
+            guard.1.take()
+        });
+        if let Some(session) = session {
+            let host = self.clone();
+            let _ = window.set_content_protected(false);
+            std::thread::spawn(move || {
+                let _ = host.daemon.post(&json!({"op":"enroll_companion",
+                    "request":{"action":"cancel","session":session}}));
+            });
         }
     }
 
@@ -257,9 +277,43 @@ impl Host {
                 return Ok(info);
             }
             EnrollCompanion { request } => {
-                foreground()?;
+                use crate::files::enrollment::{self, Enrollment::*};
+                if matches!(request, Poll { .. } | Cancel { .. } | Probe { .. }) {
+                    if matches!(request, Poll { .. } | Probe { .. })
+                        && (!window.is_visible().unwrap_or(false)
+                            || window.is_minimized().unwrap_or(true))
+                    {
+                        return Err("bad_window".into());
+                    }
+                    let result = enrollment::run(window, &self.daemon, request)?;
+                    if matches!(request, Cancel { .. }) {
+                        let mut state = self.invitation.lock().map_err(|_| "bad_window")?;
+                        if state.1.as_deref() == result["session"].as_str() {
+                            state.1 = None;
+                            drop(state);
+                            let _ = window.set_content_protected(false);
+                        }
+                    }
+                    return Ok(result);
+                }
+                if !matches!(request, Networks { .. }) {
+                    foreground()?;
+                }
                 let _exclusive = self.dialog.try_lock().map_err(|_| "client_busy")?;
-                return crate::files::enrollment::run(window, &self.daemon, request);
+                let epoch = self.invitation.lock().map_err(|_| "bad_window")?.0;
+                let reply = enrollment::run(window, &self.daemon, request)?;
+                if matches!(request, Invite { .. } | Resume { .. }) {
+                    let mut state = self.invitation.lock().map_err(|_| "bad_window")?;
+                    if state.0 != epoch {
+                        drop(state);
+                        let _ = self.daemon.post(&json!({"op":"enroll_companion",
+                            "request":{"action":"cancel","session":reply["session"]}}));
+                        let _ = window.set_content_protected(false);
+                        return Err("native_cancelled".into());
+                    }
+                    state.1 = reply["session"].as_str().map(str::to_owned);
+                }
+                return Ok(reply);
             }
             PlaybookImport {} | PlaybookExport { .. } => {
                 foreground()?;
@@ -267,7 +321,8 @@ impl Host {
                 return crate::files::books::exchange(window, &self.daemon, &request);
             }
             McpScan {} => return self.selections.execute(window, &self.daemon, &request),
-            McpPreview { .. }
+            McpVerify { .. }
+            | McpPreview { .. }
             | McpWrite { .. }
             | McpUndo { .. }
             | ConfigPreview { .. }

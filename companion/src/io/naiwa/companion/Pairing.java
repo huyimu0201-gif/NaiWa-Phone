@@ -13,6 +13,11 @@ import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
 
 import java.io.IOException;
+import java.io.File;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.FileOutputStream;
+import android.util.AtomicFile;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.security.KeyFactory;
@@ -33,8 +38,11 @@ import javax.security.auth.x500.X500Principal;
 final class Pairing {
     private static final String ALIAS = "io.naiwa.companion.server";
     private final SharedPreferences state;
+    private final AtomicFile pending, receipt;
 
     Pairing(Context context) {
+        pending = new AtomicFile(new File(context.getFilesDir(), "pairing.pending"));
+        receipt = new AtomicFile(new File(context.getFilesDir(), "pairing.receipt"));
         state = context.getSharedPreferences("pairing", Context.MODE_PRIVATE);
     }
 
@@ -86,21 +94,102 @@ final class Pairing {
         return "-----BEGIN CERTIFICATE-----\n" + text + "\n-----END CERTIFICATE-----\n";
     }
 
-    X509Certificate client() throws PairingChecks.Issue {
-        try { return PairingChecks.savedClient(state.getString("client", null)); }
-        catch (RuntimeException unavailable) { throw new PairingChecks.Issue(PairingChecks.INVALID); }
+    private static boolean present(AtomicFile file) {
+        return file.getBaseFile().exists() || new File(file.getBaseFile() + ".bak").exists();
     }
 
-    void confirm(X509Certificate certificate) throws Exception {
-        if (MirrorService.running != null || !state.edit().putString("client",
-                Base64.getEncoder().encodeToString(certificate.getEncoded())).commit()) {
-            throw new IOException();
+    private static PairProtocol.Record read(AtomicFile file) throws Exception {
+        try (DataInputStream in = new DataInputStream(file.openRead())) {
+            PairProtocol.Record value = PairProtocol.Record.read(in);
+            if (!MessageDigest.isEqual(value.phone, MessageDigest.getInstance("SHA-256")
+                    .digest(identity().getEncoded()))) throw new IOException();
+            return value;
         }
     }
 
-    synchronized void forget() throws Exception {
-        if (MirrorService.running != null || !state.edit().clear().commit()) throw new IOException();
-        keys().deleteEntry(ALIAS);
+    boolean pending() { return present(pending); }
+    boolean verified() { return !pending() && present(receipt); }
+
+    PairProtocol.Record recovery() throws Exception {
+        synchronized (Pairing.class) { return read(pending() ? pending : receipt); }
+    }
+
+    private X509Certificate saved() throws Exception {
+        return present(receipt) ? read(receipt).desktop : PairingChecks.savedClient(state.getString("client", null));
+    }
+
+    X509Certificate client() throws PairingChecks.Issue {
+        synchronized (Pairing.class) {
+            if (pending()) throw new PairingChecks.Issue("配对待完成。请恢复回执或取消本次事务。");
+            try { return saved(); }
+            catch (PairingChecks.Issue e) { throw e; }
+            catch (Exception unavailable) { throw new PairingChecks.Issue(PairingChecks.INVALID); }
+        }
+    }
+
+    void requireSame(X509Certificate proposed) throws Exception {
+        synchronized (Pairing.class) {
+            if (MirrorService.running != null) throw new IOException();
+            if ((present(receipt) || state.contains("client")) && !saved().equals(proposed))
+                throw new PairingChecks.Issue(PairProtocol.CHANGED);
+            if (pending() && !read(pending).desktop.equals(proposed))
+                throw new PairingChecks.Issue(PairProtocol.CHANGED);
+        }
+    }
+
+    void persist(PairProtocol.Record value, boolean done) throws Exception {
+        synchronized (Pairing.class) {
+            requireSame(value.desktop);
+            if (pending() && !MessageDigest.isEqual(read(pending).tx, value.tx)) throw new IOException();
+            if (present(receipt) && MessageDigest.isEqual(read(receipt).tx, value.tx)) {
+                pending.delete();
+                return;
+            }
+            if (done && !pending()) throw new IOException();
+            AtomicFile file = done ? receipt : pending;
+            FileOutputStream stream = file.startWrite();
+            try {
+                DataOutputStream output = new DataOutputStream(stream);
+                value.write(output);
+                output.flush();
+                stream.getFD().sync();
+                file.finishWrite(stream);
+            } catch (Exception failure) {
+                file.failWrite(stream);
+                throw failure;
+            }
+            if (!MessageDigest.isEqual(read(file).tx, value.tx)) throw new IOException();
+            if (done) {
+                pending.delete();
+                if (pending()) throw new IOException();
+            }
+        }
+    }
+
+    void discard() throws Exception {
+        synchronized (Pairing.class) {
+            if (MirrorService.running != null) throw new IOException();
+            pending.delete();
+            if (pending()) throw new IOException();
+        }
+    }
+
+    void confirm(X509Certificate certificate) throws Exception {
+        synchronized (Pairing.class) {
+            requireSame(certificate);
+            if (pending() || !state.edit().putString("client",
+                    Base64.getEncoder().encodeToString(certificate.getEncoded())).commit()) throw new IOException();
+        }
+    }
+
+    void forget() throws Exception {
+        synchronized (Pairing.class) {
+            if (!state.edit().clear().commit()) throw new IOException();
+            pending.delete();
+            receipt.delete();
+            keys().deleteEntry(ALIAS);
+            if (pending() || present(receipt)) throw new IOException();
+        }
     }
 
     static PinnedTls serverContext(X509Certificate client) throws Exception {

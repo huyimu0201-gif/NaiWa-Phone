@@ -83,6 +83,47 @@ def _save(wizard, session, pem):
     return {**session, **pin, "confirmed": True, "host": HOST, "port": 42961}
 
 
+@pytest.mark.parametrize("update", [False, True])
+def test_failed_enroll_restores_original_files_and_registration(wizard, monkeypatch, update):
+    secret = secrets.token_urlsafe(24).encode()
+    session = _unlock(wizard, secret)
+    folder = _folder(ALIAS, False)
+    pem = _certificate()[1].public_bytes(serialization.Encoding.PEM).decode()
+    save = _save(wizard, session, pem)
+    if update:
+        _call(wizard, "save", **save)
+        save = {**_unlock(wizard, secret, create=False), "confirmed": True, "port": 42962}
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    providers = wizard._pool.providers
+    error = "companion_busy" if update else "service_closed"
+
+    def fail(*args):
+        assert (folder / "phone.crt").is_file() and (folder / "config.json").is_file()
+        raise Fault(error)
+
+    monkeypatch.setattr(wizard._pool, "enroll", fail)
+    with pytest.raises(Fault, match=error):
+        _call(wizard, "save", **save)
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+    assert wizard._pool.providers == providers
+
+
+def test_enroll_rollback_never_overwrites_a_concurrent_edit(wizard, monkeypatch):
+    session = _unlock(wizard)
+    folder = _folder(ALIAS, False)
+    pem = _certificate()[1].public_bytes(serialization.Encoding.PEM).decode()
+
+    def edit(*args):
+        (folder / "config.json").write_bytes(b"intervening edit")
+        raise Fault("service_closed")
+
+    monkeypatch.setattr(wizard._pool, "enroll", edit)
+    with pytest.raises(Fault):
+        _call(wizard, "save", **_save(wizard, session, pem))
+    assert (folder / "config.json").read_bytes() == b"intervening edit"
+    assert not (folder / "phone.crt").exists()
+
+
 def test_enroll_to_real_loopback_mtls_then_unlock(wizard, tmp_path, monkeypatch, capsys):
     secret = secrets.token_urlsafe(24).encode()
     session = _unlock(wizard, secret)

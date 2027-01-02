@@ -12,7 +12,7 @@ import {Action,AppMark,Icon} from './art'
 import {Family} from './Pets'
 import {ThemeGrid} from './ThemePicker'
 import type {Glyph} from './art'
-import {agentName,clearRecovery,connect,context,discover,get,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,resume,resumeKey,setLiveDrag,sheet,supportsLiveDrag,toast,transfer,useDesk,viewMain,warn,windowOp,wirelessReview} from './desk'
+import {agentName,clearRecovery,connect,context,discover,discoveryLabel,get,inputTimes,navigate,openApp,petMode,preference,refresh,rehearse,release,resume,resumeKey,setLiveDrag,sheet,supportsLiveDrag,toast,transfer,useDesk,viewMain,warn,windowOp,wirelessReview} from './desk'
 import type {Sheet,StopReview} from './desk'
 
 export function Switch({on,change,children,disabled}:{on:boolean;change:()=>void;children:ReactNode;disabled?:boolean}){
@@ -62,7 +62,7 @@ export function Settings(){
     ask({kind:'stop',target})
   }
   const patch=(p:Partial<Options>)=>{ask(undefined);update(o=>({...o,...p}))}
-  const [searching,search]=useState(false)
+  const searching=d.discovery==='scanning'
   const [switching,saveMode]=useState(false)
   const [installing,install]=useState(false)
   const [installStatus,showInstall]=useState('')
@@ -91,7 +91,8 @@ export function Settings(){
   const eligible=d.devices.filter(row=>route==='auto'||row.route===route)
   const picked=eligible.find(row=>row.device===device)??
     eligible.find(row=>row.physical&&row.physical===match?.physical)
-  const destination=picked?.device||(!device?eligible[0]?.device:'')||''
+  const selected=picked??(!device?eligible[0]:undefined)
+  const destination=selected?.device||''
   const mainOnly=route==='secure'||(picked??eligible[0])?.route==='secure'
   const old=d.snapshot.panes.find(p=>p.device===destination&&p.virtual===opts.virtual)
   const options={device:destination,...opts,route}
@@ -123,10 +124,8 @@ export function Settings(){
   }
   async function scan(){
     ask(undefined)
-    search(true)
     const rows=await discover()
     if(!rows.find(r=>r.device===device))setDevice(rows[0]?.device||'')
-    search(false)
   }
   function dialog(where:'close'|'change'){
     if(confirm?.kind!==where||stale)return null
@@ -150,11 +149,13 @@ export function Settings(){
   return <div className="settings-form">
     <section>
       <div className="row between"><h3>连接设备</h3>
-        <button className="text-btn" disabled={searching} onClick={scan}><Icon name="refresh" size={13}/>{searching?'正在查找':'发现设备'}</button>
+        <button className="text-btn" disabled={!d.live||searching} onClick={scan}><Icon name="refresh" size={13}/>{searching?'正在查找':'发现设备'}</button>
       </div>
       {d.devices.length?<select aria-label="连接设备" value={device} onChange={e=>{setDevice(e.target.value);setRoute('auto');ask(undefined)}}>
-        {d.devices.map(row=><option key={row.device} value={row.device}>{label(row)} · {routes[row.route]}</option>)}
-      </select>:<p>连接数据线后点击「发现设备」，或进入无线配对。</p>}
+        {d.devices.map(row=><option key={row.device} value={row.device}>{label(row)} · {routes[row.route]} · {discoveryLabel(d,row)}</option>)}
+      </select>:<p role="status">{discoveryLabel(d)}。连接数据线后点击「发现设备」，或进入无线配对。</p>}
+      {selected&&selected.state!=='device'&&<p className="amber" role="status">{discoveryLabel(d,selected)}。
+        {selected.state==='unauthorized'||selected.state==='authorizing'?'请解锁手机并允许 USB 调试，再重新查找。':'请检查设备连接后重新查找。'}</p>}
       <Choices label="连接方式" values={Object.entries(routes) as [Route,string][]} value={route} change={v=>{setRoute(v);ask(undefined)}}/>
       {!!device&&!destination?<p className="amber">未找到对应线路，请改选设备或连接方式。</p>:
         mainOnly?<p className={opts.virtual?'amber':''}>{opts.virtual?'Companion 仅支持主屏，请选择手机主屏。':'Companion 使用双向 TLS，仅支持手机主屏。'}</p>:
@@ -175,7 +176,7 @@ export function Settings(){
       <p>优先硬件解码。帧率为请求上限，实际值取决于设备与解码器。</p>
       {times&&<p>当前输入往返 · 最近 {times.count} 次<br/>P50 {times.median} ms · P95 {times.p95} ms</p>}
       </details>
-      <button className="primary wide" disabled={!destination||d.busy||searching||(opts.virtual&&mainOnly)}
+      <button className="primary wide" disabled={!d.live||selected?.state!=='device'||d.busy||searching||(opts.virtual&&mainOnly)}
         onClick={apply}>{d.busy?'连接中…':old?'应用连接设置':'连接'+display(opts.virtual)}</button>
       {dialog('change')}
       {d.reconnectRecovery&&d.reconnectRecovery.device===destination&&<div className="confirm" role="alert" data-testid="drawer-reconnect-recovery">
@@ -375,6 +376,7 @@ function Activity(){
 }
 const shortcuts=[
   ['立即接管本设备','F8 · 协作时点屏'],
+  ['手机键盘 / 桌面焦点','F6'],
   ['返回 / 主屏','Esc · 右键 / 中键'],['主屏 / 最近任务','Alt + H / R'],['熄屏 / 亮屏','Alt + O / + Shift'],
   ['复制选区 / 粘贴','Ctrl + C / V'],['全选 / 换行','Ctrl + A / Shift + Enter'],
   ['展开 / 收起 Studio','Alt + S'],['置顶 / 抽屉','Alt + P / D'],['快捷键 / 奶蛙','Alt + K / M'],

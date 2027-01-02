@@ -163,7 +163,7 @@ export function Pairing(){
     }catch(e){if(n===gen.current)fail(message(e))}
     finally{if(n===gen.current){starting.current=false;busy(false)}}
   }
-  return <Page title="无线配对" note={companion?'使用公开证书配对，仅连接 Android 主屏。':'Android 11 及以上 · 电脑和手机需连接同一个可信 Wi-Fi。'}>
+  return <Page title="无线配对" note={companion?'请用 Companion 扫码。只配对，不授予操控。':'Android 11 及以上 · 电脑和手机需连接同一个可信 Wi-Fi。'}>
     <div className="pair-track"><Choices label="连接方式" values={[[false,'无线调试'],[true,'Companion']]} value={companion}
       change={v=>{choose('qr');track(v)}}/></div>
     {companion?<CompanionWizard/>:<div className="tool-split pair-content">

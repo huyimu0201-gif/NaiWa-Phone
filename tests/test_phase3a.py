@@ -152,6 +152,7 @@ def test_default_elevated_permissions_approval_and_length_only_audit(lab):
 
 def test_verify_gate_does_not_dispatch_third_write_without_explicit_observation(lab):
     _, client, surface, page = lab
+    surface.endpoint.focused = True
     fields = {"session": page["session"], "name": "left", "wait_ms": 0}
     for _ in range(2):
         client.call("phone_step")

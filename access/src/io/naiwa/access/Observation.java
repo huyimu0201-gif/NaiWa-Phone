@@ -178,6 +178,7 @@ final class Observation {
         boolean semantic;
         boolean activeRoot;
         boolean systemWindow;
+        boolean barsOnly = true;
         JSONObject inputGuard;
         final JSONArray imeWindows = new JSONArray();
         Integer inputFocus;
@@ -284,6 +285,7 @@ final class Observation {
                         .put("selection_start", edit ? node.getTextSelectionStart() : -1)
                         .put("selection_end", edit ? node.getTextSelectionEnd() : -1)
                         .put("editable", edit).put("enabled", node.isEnabled())
+                        .put("focusable", node.isFocusable()).put("interactive", NodeActions.interactive(node))
                         .put("focused", node.isFocused()).put("password", false)
                         .put("selected", node.isSelected() || node.isChecked())
                         .put("scrollable", node.isScrollable()).put("inputType", node.getInputType()));
@@ -399,12 +401,8 @@ final class Observation {
                 } else {
                     boolean ime = window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
                     if (ime) imeWindows.put(window.getId());
-                    boolean chrome = window.getType() == AccessibilityWindowInfo.TYPE_SYSTEM
-                            && !window.isFocused() && !window.isActive()
-                            && ((area.width() < screen.width() / 6 && area.height() == screen.height()
-                            && (area.left == 0 || area.right == screen.right))
-                            || (area.height() < screen.height() / 6 && area.width() == screen.width()
-                            && (area.top == 0 || area.bottom == screen.bottom)));
+                    boolean chrome = NodeActions.systemBar(window, area, screen);
+                    barsOnly &= chrome;
                     onlyBars &= chrome;
                     // Huawei gesture navigation, floating docks and cutouts need
                     // not span a full edge. An inactive decoration is not a PIN pad.
@@ -639,6 +637,7 @@ final class Observation {
                     .put("width", tree.screen.width()).put("height", tree.screen.height())
                     .put("nodes", safe && !visual ? tree.nodes : new JSONArray())
                     .put("masks", tree.empty ? new JSONArray() : tree.masks)
+                    .put("system_bars_only", tree.barsOnly)
                     .put("window_titles", safe ? tree.titles : new JSONArray())
                     .put("revision", tree.revision)
                     .put("empty_virtual", safe && tree.empty);
@@ -654,17 +653,21 @@ final class Observation {
             }
             if (safe && tree.focus != null) {
                 if (inputGuard == null) {
-                    grant = new Grant(tree.focus, tree.revision, focusOnly);
-                    response.put("editor", grant.ticket);
-                    snapshot.put("editor_session", grant.session);
+                    if (focusOnly || (tree.activeRoot && !tree.ambiguousFocus && !tree.inputObscured)) {
+                        grant = new Grant(tree.focus, tree.revision, focusOnly);
+                        response.put("editor", grant.ticket);
+                        snapshot.put("editor_session", grant.session);
+                    }
                 } else {
                     snapshot.put("editor_session", events.focusSession(tree.focus.window)
                             + ":" + tree.focus.node.hashCode());
                 }
             }
             if (inputGuard != null) {
-                if (!safe || !tree.activeRoot || tree.empty || visual
-                        || tree.revision != events.version()) throw new SecurityException();
+                if (!safe || !tree.activeRoot || tree.ambiguousFocus || tree.inputObscured
+                        || tree.empty || visual || tree.revision != events.version()) {
+                    throw new SecurityException();
+                }
                 response.put("verified", true);
             }
             response.put("snapshot", snapshot);
@@ -707,7 +710,10 @@ final class Observation {
         if (token == null || token.imeOnly || token.display != display
                 || !token.ticket.equals(request.getString("editor"))) throw new SecurityException();
         try (Tree fresh = capture(display, token.focusOnly)) {
-            if (!fresh.complete || fresh.sensitive) throw new SecurityException();
+            if (!fresh.complete || fresh.sensitive
+                    || (!token.focusOnly && (!fresh.activeRoot || fresh.ambiguousFocus || fresh.inputObscured))) {
+                throw new SecurityException();
+            }
             Focus prior = fresh.focus;
             token.check(prior, fresh.revision);
             String text = request.getString("text");

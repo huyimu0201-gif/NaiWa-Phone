@@ -5,6 +5,7 @@ mod format;
 use super::*;
 use crate::daemon::StdioProbe;
 use format::{inspect, Plan};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const CLIENTS: [Client; 7] = [
     Client::Codex,
@@ -19,13 +20,26 @@ const CLIENTS: [Client; 7] = [
 struct Profiles {
     home: Option<PathBuf>,
     roaming: Option<PathBuf>,
+    local: Option<PathBuf>,
 }
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Check {
+    binding: [u8; 32],
+    modified: SystemTime,
+    version: String,
+    checked_at: u64,
+    stage: String,
+}
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl Profiles {
     fn local() -> Self {
         Self {
             home: std::env::var_os("USERPROFILE").map(PathBuf::from),
             roaming: std::env::var_os("APPDATA").map(PathBuf::from),
+            local: std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
         }
     }
 
@@ -44,7 +58,13 @@ impl Profiles {
         } else {
             (&self.home, "%USERPROFILE%")
         };
-        let folder = base.as_ref().ok_or("invalid_file")?;
+        let path = Self::fixed(base)?.join(rel);
+        check_path(&path, false)?;
+        Ok((path, format!("{prefix}\\{}", rel.replace('/', "\\"))))
+    }
+
+    fn fixed(base: &Option<PathBuf>) -> HostResult<&Path> {
+        let folder = base.as_deref().ok_or("invalid_file")?;
         #[cfg(windows)]
         {
             use std::path::Prefix;
@@ -61,24 +81,128 @@ impl Profiles {
                 return Err("invalid_file".into());
             }
         }
-        let path = folder.join(rel);
-        check_path(&path, false)?;
-        Ok((path, format!("{prefix}\\{}", rel.replace('/', "\\"))))
+        Ok(folder)
+    }
+
+    fn receipt(&self, client: Client) -> HostResult<PathBuf> {
+        let folder = Self::fixed(&self.local)?.join("NaiWaPhone");
+        let name = json!(client);
+        Ok(folder.join(format!("mcp-{}.json", name.as_str().unwrap())))
+    }
+
+    fn save(&self, client: Client, check: &Check) -> HostResult<()> {
+        let path = self.receipt(client)?;
+        let dir = path.parent().ok_or("invalid_file")?;
+        let fail = "verification_storage";
+        if check_path(dir, true).is_ok() {
+            fs::create_dir(dir).map_err(|_| fail)?;
+        }
+        if check_path(&path, true).is_err() {
+            check_path(&path, false)?;
+        }
+        let mut temp = NamedTempFile::new_in(dir).map_err(|_| fail)?;
+        serde_json::to_writer(&mut temp, check).map_err(|_| fail)?;
+        temp.as_file().sync_all().map_err(|_| fail)?;
+        temp.persist(path).map_err(|_| fail)?;
+        Ok(())
+    }
+
+    fn verify(
+        &self,
+        client: Client,
+        probe: &StdioProbe,
+        run: impl FnOnce() -> Result<(), &'static str>,
+    ) -> HostResult<bool> {
+        let (path, _) = self.target(client)?;
+        let text = config::read_local(&path)?;
+        if !matches!(
+            inspect(client, &text, probe)?,
+            Plan::Registered { current: true }
+        ) {
+            return Err("source_changed".into());
+        }
+        let mut check = Check {
+            binding: probe.binding(&text),
+            modified: path
+                .symlink_metadata()
+                .and_then(|m| m.modified())
+                .map_err(|_| "source_changed")?,
+            version: VERSION.into(),
+            checked_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| "invalid_clock")?
+                .as_secs(),
+            stage: "pending".into(),
+        };
+        // A failed or interrupted recheck must invalidate the last success.
+        self.save(client, &check)?;
+        let result = run();
+        if config::read_local(&path)? != text {
+            return Err("source_changed".into());
+        }
+        check.stage = result.err().unwrap_or("ok").into();
+        self.save(client, &check)?;
+        Ok(result.is_ok())
+    }
+
+    fn registered(
+        &self,
+        client: Client,
+        current: bool,
+        path: &Path,
+        text: &str,
+        probe: &StdioProbe,
+    ) -> Value {
+        let mut row = json!({"client":client,"status":"registered","blocked":false,
+            "current":current,"bridge_verified":false});
+        if !current {
+            return row;
+        }
+        let record = self
+            .receipt(client)
+            .and_then(|path| config::read_local(&path));
+        if let Some(check) = record
+            .ok()
+            .and_then(|s| serde_json::from_str::<Check>(&s).ok())
+        {
+            if check.version == VERSION
+                && check.binding == probe.binding(text)
+                && path.symlink_metadata().and_then(|m| m.modified()).ok() == Some(check.modified)
+                && matches!(
+                    check.stage.as_str(),
+                    "ok" | "pending"
+                        | "launch"
+                        | "initialize"
+                        | "tools_list"
+                        | "transport"
+                        | "exit"
+                        | "timeout"
+                )
+            {
+                row["bridge_verified"] = json!(check.stage == "ok");
+                row["verification"] =
+                    json!({"version":VERSION,"checked_at":check.checked_at,"stage":check.stage});
+            }
+        }
+        row
     }
 
     fn scan(&self, probe: &StdioProbe) -> Value {
         let rows = CLIENTS.map(|client| {
-            let (status, blocked) = match self.target(client) {
-                Err(_) => ("missing", false),
-                Ok((path, _)) => {
-                    match config::read_local(&path).and_then(|text| inspect(client, &text, probe)) {
-                        Ok(Plan::Registered { .. }) => ("connected", false),
-                        Ok(_) => ("detected", false),
-                        Err(_) => ("detected", true),
-                    }
-                }
+            let Ok((path, _)) = self.target(client) else {
+                return json!({"client":client,"status":"missing","blocked":false});
             };
-            json!({"client":client,"status":status,"blocked":blocked})
+            let text = config::read_local(&path);
+            let blocked = match text
+                .and_then(|text| inspect(client, &text, probe).map(|plan| (text, plan)))
+            {
+                Ok((text, Plan::Registered { current })) => {
+                    return self.registered(client, current, &path, &text, probe)
+                }
+                Ok(_) => false,
+                Err(_) => true,
+            };
+            json!({"client":client,"status":"detected","blocked":blocked})
         });
         json!({"clients":rows})
     }
@@ -151,8 +275,13 @@ impl Connections {
         Ok(reply)
     }
 
-    fn write(&self, id: &str, verify: impl FnOnce() -> bool) -> HostResult<Value> {
+    fn write(
+        &self,
+        id: &str,
+        verify: impl FnOnce(Client) -> HostResult<bool>,
+    ) -> HostResult<Value> {
         let preview = redeem(&self.preview, id)?;
+        let client = preview.client;
         let mut grants = self.undo.lock().map_err(|_| "client_busy")?;
         let backup = nonce()?;
         let value = config::write(preview)?;
@@ -164,7 +293,7 @@ impl Connections {
         });
         drop(grants);
         // Verification failure must never hide a successful write or its undo.
-        Ok(json!({"backup":backup,"verified":verify()}))
+        Ok(json!({"backup":backup,"verified":verify(client).unwrap_or(false)}))
     }
 
     fn undo(&self, backup: &str) -> HostResult<Value> {
@@ -200,7 +329,14 @@ impl Connections {
                     "name":"naiwa_phone","source":daemon.stdio.source()}))?;
                 self.preview(&Profiles::local(), &daemon.stdio, *client, template)
             }
-            Request::McpWrite { id, confirm: true } => self.write(id, || daemon.stdio.verify()),
+            Request::McpVerify { client } => {
+                let verified =
+                    Profiles::local().verify(*client, &daemon.stdio, || daemon.stdio.verify())?;
+                Ok(json!({"verified":verified}))
+            }
+            Request::McpWrite { id, confirm: true } => self.write(id, |client| {
+                Profiles::local().verify(client, &daemon.stdio, || daemon.stdio.verify())
+            }),
             Request::McpUndo {
                 backup,
                 confirm: true,

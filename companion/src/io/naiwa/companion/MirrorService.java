@@ -74,12 +74,14 @@ public final class MirrorService extends Service {
         public void onCapturedContentResize(int width, int height) {
             scope.resize(width, height);
             if (!ownerControl()) releaseDrag();
+            streamChanged();
             SafeAccess.changed();
         }
 
         public void onCapturedContentVisibilityChanged(boolean visible) {
             scope.visibility(visible);
             if (!visible) releaseDrag();
+            streamChanged();
             SafeAccess.changed();
         }
     };
@@ -146,7 +148,7 @@ public final class MirrorService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         Notification notice = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.mark).setContentTitle("NaiWa Companion")
-                .setContentText(control ? "投屏和操控已开启 · 点击管理" : "正在加密投屏 · 点击管理")
+                .setContentText("录屏授权已开启 · 点击管理或停止")
                 .setContentIntent(show).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
                 .addAction(new Notification.Action.Builder(
                         android.graphics.drawable.Icon.createWithResource(this, R.drawable.mark),
@@ -220,8 +222,7 @@ public final class MirrorService extends Service {
             server = endpoint;
             if (running != this || stoppedMessage != null) { endpoint.close(); return; }
             main.post(() -> {
-                if (running == this && stoppedMessage == null) update((control ? "允许本次操控" : "只读投屏")
-                        + "\n请在电脑连接主屏。此页受保护，切到普通应用后才能看到画面。");
+                if (running == this && stoppedMessage == null) update("录屏已授权，等待电脑连接。");
             });
             endpoint.serve();
         } catch (PairingChecks.Issue issue) {
@@ -285,6 +286,27 @@ public final class MirrorService extends Service {
 
     boolean usable() {
         return running == this && stoppedMessage == null && !getSystemService(KeyguardManager.class).isDeviceLocked();
+    }
+
+    void streamChanged() {
+        main.post(() -> { if (usable()) refreshPanel(); });
+    }
+
+    boolean receivedFrame() {
+        CompanionServer current = server;
+        return current != null && current.receivedFrame();
+    }
+
+    String waitState() {
+        CompanionServer current = server;
+        return current != null && current.connected() ? "等待首帧" : "等待电脑连接";
+    }
+
+    String streamStatus() {
+        if (endpoint().isEmpty()) return status;
+        if (!receivedFrame()) return "录屏已授权，" + waitState() + "。请在电脑连接主屏。";
+        return "电脑已收到首帧 · " + (canControl() ? "可操控" : "仅观看")
+                + "。此页受保护，切到普通应用后才能看到画面。";
     }
 
     String endpoint() {

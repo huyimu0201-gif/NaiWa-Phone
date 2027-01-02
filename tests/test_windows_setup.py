@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tools import windows_release
+
 if sys.platform == "win32":
     import winreg
 
@@ -25,6 +27,24 @@ PAYLOAD = {APP: b"desktop 0.5", "runtime/last.dll": b"library 0.5", "notes.txt":
 PREFIX = "Software\\NaiWaSetupTest-"
 ADB = "usb/adb.exe"
 SERVER = "usb/adb-fixture.exe"
+
+
+def test_release_setup_rebuild_is_independent_of_powershell_path_order(tmp_path, monkeypatch):
+    paths = os.environ["PATH"].split(os.pathsep)
+    hosts = [p for p in paths if (Path(p) / "pwsh.exe").is_file()]
+    payload = windows_release.zip_bytes(PAYLOAD)
+    builds = []
+    for i, order in enumerate((hosts, hosts[::-1])):
+        monkeypatch.setenv("PATH", os.pathsep.join(order + paths))
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        archive = folder / windows_release.PORTABLE
+        archive.write_bytes(payload)
+        output = folder / windows_release.SETUP
+        windows_release.installer(archive, output)
+        builds.append(output.read_bytes())
+    assert builds[0].endswith(payload)
+    assert builds[0] == builds[1]
 
 
 def compile_setup(root: Path, archive: Path, *, server_fixture=False) -> Path:

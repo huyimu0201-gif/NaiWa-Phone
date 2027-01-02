@@ -20,7 +20,7 @@ from .pool import Surface
 APK_NAME = "NaiWa-Companion-0.6.0.apk"
 MAX_APK = 4 * 1024 * 1024
 # Pin the exact release contents, independent of the owner's v2/v3 signing block.
-PAYLOAD_SHA256 = "c4240707e699998dfb207b7d50abbc8b746c84c5bfff11bb33a088c99783a5fe"
+PAYLOAD_SHA256 = "b39ee6d55037bf988ca2c96cd99888200c885647c90ec4008a24df443ccc1b00"
 
 
 def _payload_digest(archive: ZipFile) -> str:

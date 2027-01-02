@@ -19,6 +19,7 @@ import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import io.naiwa.access.NodeActions;
 import io.naiwa.access.TextEdit;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -178,10 +179,16 @@ public final class SafeAccess extends AccessibilityService {
         final List<Rect> hidden = new ArrayList<>();
         final JSONArray nodes = new JSONArray();
         final JSONArray titles = new JSONArray();
+        final JSONArray imeWindows = new JSONArray();
         final SafeAccess access = active;
         String pkg, editorPackage;
         int window, visited;
         boolean systemWindow;
+        boolean barsOnly = true;
+        boolean activeRoot;
+        Integer inputFocus;
+        boolean ambiguousFocus;
+        boolean inputObscured;
         AccessibilityNodeInfo editor;
 
         Tree(DisplayMetrics metrics) {
@@ -191,7 +198,9 @@ public final class SafeAccess extends AccessibilityService {
         void load(MirrorService owner) throws Exception {
             if (!owner.canControl() || access == null || DesktopKeyboard.privateEditor()) throw new IOException();
             List<AccessibilityWindowInfo> windows = access.getWindows();
+            if (windows == null || windows.size() > 64) throw new IOException();
             AccessibilityWindowInfo top = null;
+            Rect topBounds = new Rect();
             try {
                 for (AccessibilityWindowInfo item : windows) {
                     if (Build.VERSION.SDK_INT >= 30 && item.getDisplayId() != Display.DEFAULT_DISPLAY) continue;
@@ -204,14 +213,26 @@ public final class SafeAccess extends AccessibilityService {
                 if (top == null || !top.isActive()) throw new IOException();
                 systemWindow = top.getType() == AccessibilityWindowInfo.TYPE_SYSTEM;
                 window = top.getId();
+                if (window < 0) throw new IOException();
+                top.getBoundsInScreen(topBounds);
                 titles.put(value(top.getTitle()));
                 for (AccessibilityWindowInfo item : windows) {
                     if (Build.VERSION.SDK_INT >= 30 && item.getDisplayId() != Display.DEFAULT_DISPLAY) continue;
-                    if (item == top || item.getLayer() <= top.getLayer()) continue;
+                    if (item == top) continue;
+                    int type = item.getType();
                     Rect area = new Rect();
                     item.getBoundsInScreen(area);
-                    if (!area.intersect(screen)) continue;
-                    int type = item.getType();
+                    boolean onScreen = area.intersect(screen);
+                    if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                        if (item.getId() >= 0) imeWindows.put(item.getId());
+                        else inputObscured = true;
+                    }
+                    if (onScreen && Rect.intersects(area, topBounds)) {
+                        boolean appWindow = type == AccessibilityWindowInfo.TYPE_APPLICATION;
+                        inputObscured |= item.isFocused() || item.isActive()
+                                || (appWindow ? item.getLayer() >= top.getLayer() : area.equals(screen));
+                    }
+                    if (item.getLayer() <= top.getLayer() || !onScreen) continue;
                     if (type != AccessibilityWindowInfo.TYPE_SYSTEM
                             && type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) throw new IOException();
                     if ((area.width() * (long) area.height() > screen.width() * (long) screen.height() / 3
@@ -219,19 +240,49 @@ public final class SafeAccess extends AccessibilityService {
                         throw new IOException();
                     }
                     titles.put(value(item.getTitle()));
+                    barsOnly &= NodeActions.systemBar(item, area, screen);
                     hidden.add(area);
                 }
                 AccessibilityNodeInfo root = top.getRoot();
                 if (root == null) throw new IOException();
                 try {
+                    activeRoot = top.isFocused() && top.isActive() && root.isVisibleToUser();
                     pkg = value(root.getPackageName());
                     if (!allowed(pkg) && !"android".equals(pkg)) throw new IOException();
                     visit(root, 0);
+                    checkFocus(root);
                 } finally { root.recycle(); }
             } finally {
                 for (AccessibilityWindowInfo item : windows) item.recycle();
             }
             if (!valid(owner)) throw new IOException();
+        }
+
+        private void checkFocus(AccessibilityNodeInfo root) throws Exception {
+            if (DesktopKeyboard.available() && imeWindows.length() == 0) imeWindows.put(0);
+            for (AccessibilityNodeInfo candidate : new AccessibilityNodeInfo[]{
+                    root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT),
+                    access.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)}) {
+                if (candidate == null) continue;
+                try {
+                    if (candidate.isPassword() || DesktopKeyboard.secret(candidate.getInputType())) {
+                        throw new IOException();
+                    }
+                    if (candidate.getWindowId() != window) {
+                        ambiguousFocus = true;
+                    } else {
+                        int focusId = candidate.hashCode();
+                        if (inputFocus == null) {
+                            inputFocus = focusId;
+                            ambiguousFocus = true;
+                        } else if (inputFocus != focusId) {
+                            ambiguousFocus = true;
+                        }
+                    }
+                } finally {
+                    if (candidate != root) candidate.recycle();
+                }
+            }
         }
 
         boolean sameDisplay(MirrorService owner) {
@@ -247,35 +298,42 @@ public final class SafeAccess extends AccessibilityService {
         void visit(AccessibilityNodeInfo item, int depth) throws Exception {
             if (depth > 40 || ++visited > 512 || item.getWindowId() != window) throw new IOException();
             if (item.isPassword() || DesktopKeyboard.secret(item.getInputType())) throw new IOException();
-            if (item.isVisibleToUser()) {
-                Rect area = new Rect();
+            boolean visible = item.isVisibleToUser();
+            Rect area = new Rect();
+            if (visible) {
                 item.getBoundsInScreen(area);
-                if (area.intersect(screen)) {
-                    String provider = value(item.getPackageName());
-                    if (item.isEditable() && item.isFocused()) {
-                        if (editor != null) throw new IOException();
-                        editorPackage = provider;
-                        editor = AccessibilityNodeInfo.obtain(item);
-                    }
-                    JSONObject row = new JSONObject().put("box", box(area)).put("window", window)
-                            .put("text", item.isShowingHintText() ? "" : value(item.getText()))
-                            .put("id", value(item.getViewIdResourceName()))
-                            .put("desc", value(item.getContentDescription())).put("hint", value(item.getHintText()))
-                            .put("error", value(item.getError())).put("tooltip", value(item.getTooltipText()))
-                            .put("input_type", item.getInputType()).put("checked", item.isChecked())
-                            .put("long_clickable", item.isLongClickable())
-                            .put("class", value(item.getClassName())).put("password", false)
-                            .put("clickable", item.isClickable()).put("editable", item.isEditable())
-                            .put("scrollable", item.isScrollable()).put("enabled", item.isEnabled())
-                            .put("focused", item.isFocused()).put("selected", item.isSelected());
-                    if (!provider.isEmpty() && !pkg.equals(provider)) row.put("package", provider);
-                    if (Build.VERSION.SDK_INT >= 30) row.put("state_description", value(item.getStateDescription()));
-                    if (item.isEditable() && item.isFocused()) {
-                        row.put("selection_start", item.isShowingHintText() ? 0 : item.getTextSelectionStart())
-                                .put("selection_end", item.isShowingHintText() ? 0 : item.getTextSelectionEnd());
-                    }
-                    nodes.put(row);
+                visible = area.intersect(screen);
+            }
+            if (item.isFocused()) {
+                ambiguousFocus |= inputFocus != null || !visible;
+                inputFocus = item.hashCode();
+            }
+            if (visible) {
+                String provider = value(item.getPackageName());
+                if (item.isEditable() && item.isFocused()) {
+                    if (editor != null) throw new IOException();
+                    editorPackage = provider;
+                    editor = AccessibilityNodeInfo.obtain(item);
                 }
+                JSONObject row = new JSONObject().put("box", box(area)).put("window", window)
+                        .put("text", item.isShowingHintText() ? "" : value(item.getText()))
+                        .put("id", value(item.getViewIdResourceName()))
+                        .put("desc", value(item.getContentDescription())).put("hint", value(item.getHintText()))
+                        .put("error", value(item.getError())).put("tooltip", value(item.getTooltipText()))
+                        .put("input_type", item.getInputType()).put("checked", item.isChecked())
+                        .put("long_clickable", item.isLongClickable())
+                        .put("class", value(item.getClassName())).put("password", false)
+                        .put("clickable", item.isClickable()).put("editable", item.isEditable())
+                        .put("scrollable", item.isScrollable()).put("enabled", item.isEnabled())
+                        .put("focusable", item.isFocusable()).put("interactive", NodeActions.interactive(item))
+                        .put("focused", item.isFocused()).put("selected", item.isSelected());
+                if (!provider.isEmpty() && !pkg.equals(provider)) row.put("package", provider);
+                if (Build.VERSION.SDK_INT >= 30) row.put("state_description", value(item.getStateDescription()));
+                if (item.isEditable() && item.isFocused()) {
+                    row.put("selection_start", item.isShowingHintText() ? 0 : item.getTextSelectionStart())
+                            .put("selection_end", item.isShowingHintText() ? 0 : item.getTextSelectionEnd());
+                }
+                nodes.put(row);
             }
             int count = item.getChildCount();
             if (count > 512) throw new IOException();
@@ -289,8 +347,13 @@ public final class SafeAccess extends AccessibilityService {
         JSONObject describe(JSONObject response) throws Exception {
             JSONArray masks = new JSONArray();
             for (Rect area : hidden) masks.put(box(area));
+            JSONArray context = new JSONArray().put(window)
+                    .put(activeRoot && !ambiguousFocus && !inputObscured)
+                    .put(inputFocus == null ? JSONObject.NULL : inputFocus)
+                    .put(imeWindows);
             return response.put("display", 0).put("width", screen.width()).put("height", screen.height())
                     .put("package", pkg).put("revision", version).put("complete", true).put("guarded", systemWindow)
+                    .put("system_bars_only", barsOnly).put("input_context", context)
                     .put("sensitive", false).put("nodes", nodes).put("masks", masks).put("window_titles", titles);
         }
 
@@ -709,11 +772,16 @@ public final class SafeAccess extends AccessibilityService {
             try (Tree tree = new Tree(owner.physical())) {
                 tree.load(owner);
                 if (!MessageDigest.isEqual(model, tree.fingerprint())) throw new IOException();
+                String action = request.getString("action");
+                if (!"launch".equals(action)
+                        && (!tree.activeRoot || tree.ambiguousFocus || tree.inputObscured)) {
+                    throw new IOException();
+                }
                 BooleanSupplier valid = () -> connected.getAsBoolean() && tree.valid(owner)
                         && SystemClock.elapsedRealtime() < expiry;
                 JSONObject args = request.getJSONObject("args");
                 reply.put("input_route", "accessibility");
-                switch (request.getString("action")) {
+                switch (action) {
                     case "tap": tree.gesture(args, false, valid, false); break;
                     case "swipe": tree.gesture(args, true, valid, false); break;
                     case "key": tree.key(args.getString("name"), valid, reply); break;

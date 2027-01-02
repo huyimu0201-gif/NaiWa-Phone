@@ -73,6 +73,20 @@ fn recognised(probe: &StdioProbe, command: &str, args: &[String], name: &str) ->
     {
         return Ok(false);
     }
+    // A moved portable installation is still registered. Never execute its path.
+    if Path::new(command)
+        .file_name()
+        .is_some_and(|s| s == "python.exe")
+        && args.len() >= 6
+        && args[..4] == ["-I", "-B", "-X", "utf8"]
+        && Path::new(&args[4])
+            .file_name()
+            .is_some_and(|s| s == "run.py")
+        && (args[5..] == ["stdio", "--name", name]
+            || name == "naiwa_phone" && args[5..] == ["stdio"])
+    {
+        return Ok(false);
+    }
     Err(CONFLICT.into())
 }
 
@@ -243,8 +257,8 @@ fn cordis(source: &str, probe: &StdioProbe) -> HostResult<Plan> {
         if text.is_empty() || text.starts_with('#') {
             continue;
         }
-        if text.starts_with('[') {
-            let Some((inner, rest)) = text[1..].split_once(']') else {
+        if let Some(body) = text.strip_prefix('[') {
+            let Some((inner, rest)) = body.split_once(']') else {
                 return Err(INVALID.into());
             };
             if !inner.trim_matches([' ', '\t']).is_empty()

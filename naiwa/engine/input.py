@@ -80,8 +80,18 @@ def agent_target(scene: Scene, op: str, args: dict) -> bool:
     if op == "key":
         if args["name"] in WINDOW_KEYS:
             return any(n["text"] or n["scrollable"] or identified(n) for n in scene.nodes)
-        focused = [n for n in scene.nodes if n["enabled"] and n["focused"]]
-        return len(focused) == 1 and identified(focused[0])
+        focused = [n for n in scene.nodes if n["focused"]]
+        return len(focused) == 1 and focused[0]["enabled"] and identified(focused[0])
+    if op == "text":
+        focused = [n for n in scene.nodes if n["focused"]]
+        return (
+            scene._editor is not None
+            and len(focused) == 1
+            and focused[0]["enabled"]
+            and focused[0]["editable"]
+        )
+    if op not in ("click", "tap", "swipe"):
+        return False
     for node in scene.nodes:
         if op == "click" and node != args["node"]:
             continue

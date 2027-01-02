@@ -19,7 +19,14 @@ from ..safety import Policy, SafetyError
 from .adb import SERVER_SHA256, Adb, Device, EngineError, artifact_digest
 from .apps import launcher_rows, scrcpy_rows
 from .checkup import checkup
-from .input import PACKAGE, WINDOW_KEYS, Controls, agent_target, require_live
+from .input import (
+    PACKAGE,
+    WINDOW_KEYS,
+    Controls,
+    InputGuardRejected,
+    agent_target,
+    require_live,
+)
 from .pairing import Wireless
 from .registry import DeviceRegistry, Record
 from .scrcpy import Settings, Stream, VideoSink, server_command
@@ -461,6 +468,8 @@ class Endpoint:
                 access = self._shared.access(create=False)
                 if not access:
                     raise PermissionError("unicode_input_unavailable")
+                if not manual and (not proof or proof[0] is not access):
+                    raise InputGuardRejected("screen_protected")
                 try:
                     require_live(live)
                     text, mode = args.get("text"), args.get("mode", "insert")

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from typing import Literal, Protocol
 
 from ..engine.apps import launcher_rows
+from ..engine.input import InputGuardRejected, agent_target
 from .transport import (
     MAX_CHUNK,
     PACKET,
@@ -143,6 +144,22 @@ def _window_package(name: object) -> str:
     return "android" if name == "android" else _package(name)
 
 
+def _input_context(value: object) -> list:
+    if type(value) is not list or len(value) != 4:
+        raise ValueError("invalid companion input_context")
+    window, active, focus, imes = value
+    integer(window, 0, 2**31 - 1)
+    if type(active) is not bool:
+        raise ValueError("invalid companion input_context")
+    if focus is not None:
+        integer(focus, -(2**31), 2**31 - 1)
+    if type(imes) is not list or len(imes) > 64:
+        raise ValueError("invalid companion input_context")
+    for ime in imes:
+        integer(ime, 0, 2**31 - 1)
+    return [window, active, focus, list(imes)]
+
+
 def _tree(data: dict, width: int, height: int) -> tuple[dict, str | None]:
     if (
         integer(data.get("display"), 0, 0) != 0
@@ -214,6 +231,12 @@ def _tree(data: dict, width: int, height: int) -> tuple[dict, str | None]:
             if type(row.get(flag, False)) is not bool:
                 raise ValueError("invalid node state")
             node[flag] = row.get(flag, False)
+        # Older peers don't report these. Missing evidence cannot prove a passive page.
+        for flag in ("focusable", "interactive"):
+            if flag in row:
+                if type(row[flag]) is not bool:
+                    raise ValueError("invalid node state")
+                node[flag] = row[flag]
         node["input_type"] = integer(row.get("input_type", 0), 0, 2**31 - 1)
         if node["input_type"] & 0xFFF in (0x81, 0x91, 0xE1, 0x12):
             return out, None
@@ -242,10 +265,13 @@ def _tree(data: dict, width: int, height: int) -> tuple[dict, str | None]:
         guarded=data.get("guarded", False) is not False,
         complete=True,
         sensitive=False,
+        system_bars_only=data.get("system_bars_only", not masks) is True,
         masks=[_box(box, width, height) for box in masks],
         window_titles=titles,
         nodes=nodes,
     )
+    if "input_context" in data:
+        out["input_context"] = _input_context(data["input_context"])
     return out, _identifier(data.get("proof"))
 
 
@@ -332,6 +358,7 @@ class Endpoint:
             self._stream = peer.connect(deadline)
             self._lease = _identifier(lease.get("lease"))
             request(self._stream, 1, "video", deadline, lease=self._lease)
+            self._receipt_due = lease.get("frame_receipt") is True
             version = lease.get("pointer_v")
             self.compact_pointer = self.live_drag and type(version) is int and version == 1
             self._hint.bind(
@@ -358,7 +385,19 @@ class Endpoint:
                     raise ConnectionError("invalid companion packet")
                 data = read_exact(sock, size, deadline)
                 if not self._closed.is_set():
-                    self._video.publish(data, pts, config=kind == 2, key=kind == 1)
+                    accepted = self._video.publish(data, pts, config=kind == 2, key=kind == 1)
+                    if accepted and self._receipt_due:
+                        self._receipt_due = False
+                        started = time.monotonic()
+                        reply = self._call("first_frame", lease=self._lease)
+                        if (
+                            reply.get("lease") != self._lease
+                            or type(reply.get("access")) is not bool
+                        ):
+                            raise ConnectionError("invalid frame receipt")
+                        self._hint.info(
+                            started, {"active": True, "access": reply["access"]}, owner=self._owner
+                        )
         except (OSError, ValueError, RuntimeError):
             pass
         finally:
@@ -447,17 +486,34 @@ class Endpoint:
     def snapshot(self) -> dict:
         with self._lock:
             self._proof = None
+            self._observation.input_context = None
             self._observation.generation = getattr(self._video, "generation", 0)
             started = time.monotonic()
             data = self._call("snapshot")
             try:
                 tree, self._proof = _tree(data, self.logical_width, self.logical_height)
                 self._observation.proof = self._proof
+                self._observation.input_context = tree.get("input_context")
                 self._hint.observe(self._owner, started, self._proof is not None)
             except ValueError:
                 self.close()
                 raise ConnectionError("invalid companion snapshot") from None
             return tree
+
+    def can_guard_input(self, scene, op: str, args: dict) -> bool:
+        """Fail closed on unverified targets, obscured windows, or hidden focus."""
+        if not agent_target(scene, op, args):
+            return False
+        context = getattr(self._observation, "input_context", None)
+        if context is None:
+            return False
+        window, active, focus, imes = context
+        if active is not True or any(node["window"] != window for node in scene.nodes):
+            return False
+        focused = [node for node in scene.nodes if node["focused"]]
+        if any(not node["enabled"] for node in focused):
+            return False
+        return len(focused) == 1 if focus is not None else not focused and not imes
 
     def wait_change(self, since: int, timeout: float) -> bool:
         integer(since, 0, 2**63 - 1)
@@ -581,10 +637,16 @@ class Endpoint:
     def dispatch(self, op: str, args: dict) -> dict:
         with self._lock:
             proof = getattr(self._observation, "proof", None)
+            context = getattr(self._observation, "input_context", None)
             self._observation.proof = None
+            self._observation.input_context = None
             if proof is None or proof != self._proof:
                 raise PermissionError("a fresh safe observation is required")
             self._proof = None
+            if op in ("tap", "swipe", "key", "text") and (
+                context is None or context[1] is not True
+            ):
+                raise InputGuardRejected("screen_protected")
             values = self._arguments(op, args)
             live = args.get("_live")
             try:

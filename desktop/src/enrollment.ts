@@ -4,10 +4,21 @@ import {call,message} from './api'
 export type EnrollmentRequest=
   |{action:'challenge';alias:string;create:boolean}
   |{action:'unlock';id:string;sealed:string}
-  |{action:'export'|'inspect';id:string}
+  |{action:'export'|'inspect'|'networks'|'reconnect'|'discard';id:string}
+  |{action:'invite'|'resume';id:string;network:string}
+  |{action:'probe';alias:string}
+  |{action:'forget';id:string;confirmed:true}
+  |{action:'approve';session:string;code:string}
+  |{action:'poll'|'cancel';session:string}
   |{action:'save';id:string;desktop:string;phone:string;confirmed:true;host:string;port:number}
-export type Identity={id:string;desktop:string;phone?:string;host?:string;port?:number}
-export type EnrollmentReply=Identity|{id:string;spki:string}|{phone:string}|{exported:true}|{saved:true;device:string}
+export type Identity={id:string;desktop:string;phone?:string;host?:string;port?:number;pending?:true;verified?:true;renew?:true}
+export type Lan={name:string;host:string;key:string;virtual:boolean}
+export type PairReceipt={session:string;seconds:number;error?:string}&(
+  |{phase:'waiting';matrix?:string[]}
+  |{phase:'compare';code:string;phone:string;approved:boolean}
+  |{phase:'claimed'|'verifying'|'committing'|'pending'|'cancelled'|'expired'|'failed'|'paired'}
+)
+export type EnrollmentReply=Identity|PairReceipt|{forgotten:true}|{networks:Lan[]}|{discarded:true}|{listening:boolean}|{id:string;spki:string}|{phone:string}|{exported:true}|{saved:true;device:string}
 
 export const enroll=(request:EnrollmentRequest)=>call('enroll_companion',{request})
 export const isPin=(value?:string):value is string=>!!value&&/^[a-f0-9]{64}$/.test(value)
@@ -37,6 +48,14 @@ export async function unlock(alias:string,create:boolean,secret:Uint8Array<Array
 export function enrollmentMessage(error:unknown){
   const code=String(error instanceof Error?error.message:error)
   const messages:Record<string,string>={
+    companion_screen_unprotected:'无法开启窗口截图保护。请检查系统支持或使用手工证书。',
+    companion_network_changed:'网卡或地址已改变。请重新选择局域网并生成新码。',
+    companion_route_conflict:'当前回程走虚拟网卡或另一接口。请检查 VPN、TUN 并切换网卡。',
+    companion_expired:'二维码已过期或向导已关闭。请重新生成。',
+    companion_cancelled:'本次扫码已取消。请重新生成。',
+    companion_recovery_required:'回执待完成。请解锁原身份，恢复这笔配对。',
+    companion_scan_failed:'手机到电脑的连接已中断。请检查网络隔离和防火墙，再生成新码。',
+    companion_reverse_failed:'电脑无法回连手机。请检查网卡、防火墙和手机的验证页面。',
     invalid_companion_alias:'请使用中性别名，例如 phone-1 或 tablet-2，编号为 1 至 999。',
     invalid_companion_address:'请填写手机显示的私网 IPv4 地址，端口为 1024 至 65535。',
     companion_password_length:'请使用 16 至 128 个 UTF-8 字节的专用口令。',

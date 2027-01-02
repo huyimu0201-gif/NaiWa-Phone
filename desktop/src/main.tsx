@@ -6,7 +6,7 @@ import {Approval} from './Review'
 import {Inspector,Sidebar,StageIdleHeatmap,Titlebar,WorkspaceFooter,WorkspaceHeader,StudioTools} from './Studio'
 import {Guide} from './Guide'
 import {Tools} from './Tools'
-import {showTutorial,start,useDesk} from './desk'
+import {refresh,showTutorial,start,useDesk} from './desk'
 import {MotionRoot,Notifications,useStill} from './transition'
 import {layoutStyle,ThemeContext,useLayout,useTheme} from './workspace'
 import './base.css'
@@ -22,8 +22,8 @@ function App(){
   const overview=!studio||d.page==='overview'
   useEffect(()=>{void start()},[])
   useEffect(()=>{
-    if(studio&&overview&&d.initialized&&!d.moving&&d.visible&&!d.busy)void showTutorial(true)
-  },[studio,overview,d.initialized,d.moving,d.visible,d.busy])
+    if(studio&&overview&&d.live&&!d.moving&&d.visible&&!d.busy)void showTutorial(true)
+  },[studio,overview,d.live,d.moving,d.visible,d.busy])
   return <ThemeContext.Provider value={theme}><main className={(studio?'studio':'compact')+(still?' reduce':'')+(d.moving?' moving':'')+(d.host.child?' child':'')}
     style={studio?layoutStyle(layout):undefined} data-rail={layout.rail} data-page={d.page}
     data-engine={d.host.demo?'demo':'local'} data-live={d.live} data-playing={d.presented}>
@@ -31,7 +31,11 @@ function App(){
     <div className="stage" hidden={!overview} data-idle={studio&&!d.pane&&!d.presented?'true':undefined}>
       {studio&&<WorkspaceHeader/>}
       <div className="stage-body">
-        <Handset/>
+        {!d.initialized&&d.fault?<section className="panel connection-status" role="alert">
+          <h3>本机服务未就绪</h3>
+          <p>{d.fault}</p>
+          <button className="primary" onClick={refresh}>重试连接</button>
+        </section>:<Handset/>}
         {studio&&<StageIdleHeatmap/>}
       </div>
       {studio&&<><StudioTools/><WorkspaceFooter/></>}

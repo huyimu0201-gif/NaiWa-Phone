@@ -316,10 +316,10 @@ html[data-resize=studio] :is(.studio,.stage){transition:none}
 /* Idle landing stage: handset + quick-start card (or session task card) side-by-side when no mirror is open;
    instantly yields 100% stage real estate whenever a live phone mirror opens. */
 .studio .stage[data-idle=true] .stage-body{
-  display:flex;align-items:center;justify-content:center;gap:26px;padding:12px 84px 14px 24px
+  display:flex;align-items:center;justify-content:center;gap:22px;padding:12px 78px 14px 20px
 }
 .studio .stage[data-idle=true] .handset-space{
-  width:clamp(180px,38%,282px);height:min(100%,492px);flex:none
+  width:clamp(164px,34%,276px);height:min(100%,492px);flex:none
 }
 .studio .stage[data-idle=true] .drawer-content{
   padding:8px 9px 12px;font-size:11px;line-height:1.4
@@ -332,8 +332,8 @@ html[data-resize=studio] :is(.studio,.stage){transition:none}
 .studio .stage[data-idle=true] .drawer-content .settings-form section{gap:5px}
 .studio .stage[data-idle=true] .drawer-content .settings-form section+section{padding-top:8px;margin-top:8px}
 .stage-idle-card{
-  width:min(350px,60%);min-width:0;max-height:100%;overflow:visible;border-radius:20px;
-  box-shadow:var(--float)
+  flex:1 1 310px;width:min(350px,62%);max-width:360px;min-width:0;max-height:100%;overflow:visible;border-radius:20px;
+  container:idle-card / inline-size;box-shadow:var(--float)
 }
 .stage-idle-card .heatmap-card{padding:14px;gap:10px;box-shadow:inset 0 0 0 1px var(--line)}
 .stage-idle-card .heatmap-metrics{gap:4px}
@@ -384,6 +384,15 @@ html[data-resize=studio] :is(.studio,.stage){transition:none}
 .quickstart-actions{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,1fr);gap:8px}
 .quickstart-actions button{min-height:34px;padding:7px 8px;font-size:12.5px;gap:5px;white-space:nowrap}
 .quickstart-note{font-size:11px;color:var(--subtle);text-align:center}
+@container idle-card (max-width:318px){
+  .quickstart-card{padding:16px 14px 14px;gap:12px}
+  .quickstart-head{padding-right:76px}
+  .quickstart-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .quickstart-actions button:first-child{grid-column:1/-1}
+}
+@container idle-card (max-width:220px){
+  .quickstart-actions button{padding:6px 6px;font-size:12px;gap:4px}
+}
 @container (max-width:200px){
   .studio .offline{padding:0 8px;gap:8px}
   .studio .offline .app-mark{width:58px;height:58px}

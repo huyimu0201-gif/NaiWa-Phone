@@ -15,7 +15,7 @@ export type Scenario = 'team' | 'review' | 'handoff' | 'stop'
 export type Agent = Target & {task:string; client:AgentName; phase:Phase; action:string; steps:number}
 export type Task = {task:string; steps:number; storage_failed:boolean; device:string; brand?:string; time:string; client:AgentName; phase:Phase}
 export type Prompt = Target & {id:string; task:string; current:boolean; display:number; operation:string;
-  package:string; target?:string; reason:string; expires_in:number}
+  package:string; target?:string; detail?:string; intent?:string; intent_source?:string; reason:string; expires_in:number}
 export type Device = {device:string;physical?:string;route:Route;state:string;api?:number;brand:string}
 export type Target = {device:string;virtual:boolean}
 export type Quality = {profile:Profile;codec:Codec;fps:60|90|120}
@@ -74,9 +74,15 @@ export type Input =
   | {action:'shortcut';arguments:{name:'select_all'|'newline'}}
   | {action:'power';arguments:{on:boolean}}
 
+type McpCheck={stage:'ok'|'pending'|'launch'|'initialize'|'tools_list'|'transport'|'exit'|'timeout';version:string;checked_at:number}
+export type McpClient={client:Client;blocked:boolean}&(
+  {status:'missing'|'detected'}|
+  {status:'registered';current:boolean;bridge_verified:boolean;verification?:McpCheck}
+)
 type Ops = {
   enroll_companion:[{request:import('./enrollment').EnrollmentRequest},import('./enrollment').EnrollmentReply]
-  mcp_scan:[{},{clients:{client:Client;status:'connected'|'detected'|'missing';blocked:boolean}[]}]
+  mcp_scan:[{},{clients:McpClient[]}]
+  mcp_verify:[{client:Client},{verified:boolean}]
   mcp_preview:[{client:Client},{client:Client;id:string;diff:string;path:string;addition:string}]
   mcp_write:[{id:string;confirm:true},{backup:string;verified:boolean}]
   mcp_undo:[{backup:string;confirm:true},{restored:true}]

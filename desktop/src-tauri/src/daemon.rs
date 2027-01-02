@@ -236,7 +236,7 @@ fn shutdown(mut task: Process) {
 fn review_signals(mut pipe: impl Read, mut wake: impl FnMut()) {
     let mut signal = [0];
     while pipe.read_exact(&mut signal).is_ok() {
-        if signal == [b'R'] {
+        if signal == *b"R" {
             wake();
         }
     }

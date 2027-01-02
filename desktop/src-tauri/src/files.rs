@@ -338,9 +338,11 @@ impl Selections {
     ) -> HostResult<Value> {
         use Request::*;
         match req {
-            McpScan {} | McpPreview { .. } | McpWrite { .. } | McpUndo { .. } => {
-                self.mcp.execute(window, daemon, req)
-            }
+            McpScan {}
+            | McpVerify { .. }
+            | McpPreview { .. }
+            | McpWrite { .. }
+            | McpUndo { .. } => self.mcp.execute(window, daemon, req),
             ConfigPreview { client, pick, .. } => {
                 self.preview.lock().map_err(|_| "client_busy")?.take();
                 let mut body = req.wire()?;

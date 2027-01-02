@@ -65,6 +65,11 @@ fn build_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
             "--disable-background-networking --disable-features=msWebOOUI,msPdfOOUI",
         )
         .devtools(false)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                window.state::<Arc<Host>>().cancel_invitation(&window);
+            }
+        })
         .on_navigation(host::trusted_url)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
@@ -112,6 +117,7 @@ impl Visibility {
             platform::memory_target(frame, true);
             let _ = frame.eval(notify);
         } else {
+            frame.state::<Arc<Host>>().cancel_invitation(frame);
             // Let the renderer release video surfaces before suspending. A
             // rapid restore must cancel the pending suspend, including from tray.
             let target = frame.clone();

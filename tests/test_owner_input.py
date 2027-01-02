@@ -29,6 +29,7 @@ VIEW = dict(
     revision=17,
     nodes=[],
     masks=[[0, 2080, 1080, 2160]],
+    input_context=[1, True, None, []],
 )
 NODE = dict(
     box=[4, 100, 160, 200],
@@ -241,6 +242,7 @@ def missing_action(custom):
     m.full = m.focus = {
         **VIEW,
         "nodes": [dict(NODE, editable=True, selection_start=-1, selection_end=-1)],
+        "input_context": [1, True, 12, []],
         "editor_session": "view-1",
     }
     m.edit_result = dict(dispatched=False, status="missing_set_text", fallback=m.token)

@@ -238,7 +238,8 @@ class Policy:
         )
 
     def agent_scene(self, snapshot, *, strict, display, width, height):
-        if password_screen(snapshot):
+        allow_help = isinstance(snapshot, dict) and not self.is_blocked(snapshot.get("package"))
+        if password_screen(snapshot, allow_help=allow_help):
             return Scene(
                 display, width, height, "payment" if payment_screen(snapshot) else "password"
             )

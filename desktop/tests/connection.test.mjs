@@ -8,7 +8,7 @@ import {build,transform} from 'esbuild'
 const {code}=await transform(await readFile(new URL('../src/Drawer.tsx',import.meta.url),'utf8'),
   {loader:'tsx',jsx:'automatic',format:'cjs',target:'es2022'})
 const {outputFiles}=await build({
-  stdin:{contents:"export {singleFileFailure} from './src/desk';export * from './src/api'",resolveDir:process.cwd()},
+  stdin:{contents:"export {singleFileFailure,discoveryLabel} from './src/desk';export * from './src/api'",resolveDir:process.cwd()},
   write:false,bundle:true,platform:'browser',format:'esm'
 })
 globalThis.window=new EventTarget()
@@ -22,7 +22,7 @@ function fixture(virtual=false,route='secure'){
   const pane={...target,pane:'old'}
   const surface={...target,route,...api.defaults,online:true,owners:1,epoch:1,takeover_seq:0,
     display:virtual?2:0,video:{stream:'s1',generation:1},busy:false,human:false}
-  const d={pane,surface,target,host:{},page:'overview',devices:[surface],
+  const d={pane,surface,target,host:{},live:true,page:'overview',devices:[{...surface,state:'device'}],
     snapshot:{panes:[pane],surfaces:[surface]}}
   let i=0,effects=[]
   const slots=[],calls=[],scrolls=[]
@@ -36,7 +36,7 @@ function fixture(virtual=false,route='secure'){
       useRef:()=>({current:null})
     },
     './api':api,'./workspace':{useAppearance:()=>({})},
-    './desk':{useDesk:()=>d,get:()=>d,inputTimes:()=>null,wirelessReview:()=>({...pane,route}),
+    './desk':{discoveryLabel:api.discoveryLabel,useDesk:()=>d,get:()=>d,inputTimes:()=>null,wirelessReview:()=>({...pane,route}),
       release:(p,stop)=>calls.push([stop?'stop':'close',p.pane]),
       connect:options=>calls.push(['change',options.device,options.virtual,options.profile]),warn:()=>{}}
   }
@@ -61,6 +61,23 @@ function fixture(virtual=false,route='secure'){
   }
   return {calls,scrolls,d,render,button}
 }
+
+test('settings distinguish empty scans from offline and pending USB authorization',()=>{
+  const {d,render,button}=fixture(false,'usb')
+  const [device]=d.devices
+  d.devices=[]
+  d.discovery='idle'
+  assert.match(JSON.stringify(render()),/尚未扫描/)
+  d.discovery='complete'
+  assert.match(JSON.stringify(render()),/未发现设备/)
+  for(const [state,label] of [['offline',/设备离线/],['unauthorized',/等待手机授权/]]){
+    d.devices=[{...device,state}]
+    assert.match(JSON.stringify(render()),label)
+    assert.ok(button('应用连接设置').disabled)
+  }
+  d.devices=[device]
+  assert.ok(!button('应用连接设置').disabled)
+})
 
 test('close, reconnect and stop scroll their confirmation into view without dispatch',()=>{
   for(const [start,end,action] of [['断开镜像','确认断开','close'],['应用连接设置','确认重连','change'],['停止无线','确认停止','stop']]){

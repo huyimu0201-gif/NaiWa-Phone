@@ -158,8 +158,8 @@ SCENES = {
 # The index may still hold the last reviewed assets during a refresh.
 # The publication tree must match the current pins below.
 PREVIOUS_REVIEWED = {
-    HELPER: "120b6e7874526230f044bd447d2a5675d894d95534fc137deea981e862614e68",
-    APK: "bbc8b4eeae004fd5b8f52abdb0bff7972d75f8379ca9508ac662ca3dbf9007e6",
+    HELPER: "05b76b32e6f13b322a2544378e3d8528592358f2144c0389921efcfed1692678",
+    APK: "761fefa33d4a8ebefabf4d5008e7cd8f9570d71b61145b68dd350681dc4fba9a",
     "docs/media/hero.png": "c9e50ebdbe8e85814be97684b379afe77ea05037995111d715752ba8ba162ffc",
     "docs/media/mirroring.gif": "1825f05af1ee40bd91bd8f07b81cf4c07b0cd5f11240bcf686e2d358ac4313d6",
     "docs/media/handoff.gif": "032af8ecb5e875e6e4de4848f540fb0f66ba152874b97f9f448b12b03b5b4fea",
@@ -176,8 +176,8 @@ DIGESTS = {
     **desktop_icons.ORIGINAL,
     "LICENSE": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
     ART: "8fd27dee30f846795cb106d807aaf25eb220414daf0ac3df26293f6f9df6dbf9",
-    HELPER: "05b76b32e6f13b322a2544378e3d8528592358f2144c0389921efcfed1692678",
-    APK: "761fefa33d4a8ebefabf4d5008e7cd8f9570d71b61145b68dd350681dc4fba9a",
+    HELPER: "f88bf648ec97adcd2188efaccfd0a49e8b482ca28dbcc6777e0dae9c276105ab",
+    APK: "455900147cf38827d403ac93e13633a328deaf515f7d7554c5e1286043fe7a6b",
     "naiwa/data/studio-0.h264": "452588f25ce2cc18d7bca38f42b58b28abce06fcb32182b9e26f54274bb13d93",
     "naiwa/data/studio-0.h265": "95256c4b02616716f881b48c5fe7b952aa596950f2c76e9d0448ec3f0360862a",
     "naiwa/data/studio-1.h264": "000276fd97f05fa04f1329801c73537a6b7baea8e24a366e067f7c892754657d",
@@ -644,6 +644,7 @@ def desktop_contract(files):
         "host",
         "window",
         "mcp_scan",
+        "mcp_verify",
         "mcp_preview",
         "mcp_write",
         "mcp_undo",

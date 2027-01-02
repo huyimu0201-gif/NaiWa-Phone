@@ -24,6 +24,7 @@ export interface State {
   initialized:boolean
   tutorial:boolean
   devices:Device[]
+  discovery:'idle'|'scanning'|'complete'|'error'
   disconnected:ReadonlySet<string>
   target?:Target
   snapshot:Status
@@ -55,7 +56,7 @@ let explicitReviewId:string|undefined
 let returnTarget:Target|undefined
 let state:State={
   host:{demo:false,pinned:false,studio:false},visible:!document.hidden,live:false,initialized:false,tutorial:false,
-  devices:[],disconnected:new Set(),snapshot:empty,page:'overview',sheet:'',busy:false,moving:false,
+  devices:[],discovery:'idle',disconnected:new Set(),snapshot:empty,page:'overview',sheet:'',busy:false,moving:false,
   presented:false,ratio:9/16,notice:'',fault:'',hidden:setting('hidden'),keepPets:setting('keepPets'),reduce:setting('reduce'),poweredOff:false,liveDrag:false,
 }
 export function supportsLiveDrag(d:State){
@@ -288,30 +289,51 @@ async function poll(){
   }
 }
 export function refresh(){
+  if(!state.initialized){
+    startupFailures=0
+    void start()
+    return
+  }
   latest++
   void poll()
 }
 
+export function discoveryLabel(d:State,row?:Device){
+  if(!d.live)return '本机服务未就绪'
+  if(row){
+    if(row.state==='device')return '设备在线'
+    if(row.state==='offline')return '设备离线'
+    if(row.state==='unauthorized'||row.state==='authorizing')return '等待手机授权'
+    return '设备暂不可用'
+  }
+  return {idle:'尚未扫描',scanning:'正在查找',complete:'未发现设备',error:'扫描失败'}[d.discovery]
+}
+
 export async function discover(){
+  if(!state.live||state.discovery==='scanning')return state.devices
+  publish({discovery:'scanning'})
   try{
     const {devices}=await call('devices')
     const current=state.target
     const target=current&&(state.pane||devices.some(d=>d.device===current.device))?current:
       devices[0]?{device:devices[0].device,virtual:false}:undefined
-    publish({devices,target})
+    publish({devices,target,discovery:'complete'})
     return devices
-  }catch(e){warn(e);return []}
+  }catch(e){publish({discovery:'error'});warn(e);return state.devices}
 }
 
-let first=true
+let starting=false, startupFailures=0
 export async function start(){
-  if(!first)return
-  first=false
+  if(starting||retiring||!state.visible||state.initialized)return
+  starting=true
+  window.clearTimeout(timer)
   try{
     const host=await call('host')
+    if(retiring||!state.visible)return
     const snapshot=await call('status')
+    if(retiring||!state.visible)return
     const firstPane=host.child??snapshot.panes[0]
-    publish({host,initialized:true,snapshot,live:true,target:firstPane&&targetOf(firstPane)})
+    publish({host,initialized:true,snapshot,live:true,fault:'',target:firstPane&&targetOf(firstPane)})
     // A production startup must not enumerate ADB devices or open a display implicitly.
     if(host.demo&&!host.child){
       const devices=await discover()
@@ -323,7 +345,11 @@ export async function start(){
       }
     }
     refresh()
-  }catch(e){publish({fault:message(e),live:false});first=true}
+  }catch(e){
+    if(retiring||!state.visible)return
+    publish({fault:message(e),live:false})
+    if(startupFailures<3)timer=window.setTimeout(start,500*2**startupFailures++)
+  }finally{starting=false}
 }
 
 let hostVisible=true

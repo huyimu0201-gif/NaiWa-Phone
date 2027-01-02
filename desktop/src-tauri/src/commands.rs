@@ -631,6 +631,9 @@ pub enum Request {
         request: crate::files::enrollment::Enrollment,
     },
     McpScan {},
+    McpVerify {
+        client: Client,
+    },
     McpPreview {
         client: Client,
     },
@@ -932,6 +935,7 @@ impl Request {
                 | Self::FileDrag { .. }
                 | Self::FileStage(_)
                 | Self::McpScan {}
+                | Self::McpVerify { .. }
                 | Self::McpPreview { .. }
                 | Self::McpWrite { .. }
                 | Self::McpUndo { .. }

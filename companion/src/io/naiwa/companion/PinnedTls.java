@@ -46,6 +46,13 @@ final class PinnedTls {
         }
     }
 
+    SSLSocket wrap(java.net.Socket connection) throws IOException {
+        SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(connection,
+                connection.getInetAddress().getHostAddress(), connection.getPort(), true);
+        socket.setUseClientMode(false);
+        return socket;
+    }
+
     void verify(SSLSocket socket) throws Exception {
         socket.setSoTimeout(4000);
         socket.setTcpNoDelay(true);

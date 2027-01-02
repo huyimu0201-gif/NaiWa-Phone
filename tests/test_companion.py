@@ -131,6 +131,80 @@ def _node():
     }
 
 
+@pytest.mark.parametrize(
+    ("signals", "bars", "context", "protected"),
+    [
+        ({}, True, [10, True, None, []], True),
+        ({"focusable": True, "interactive": False}, True, [10, True, None, []], True),
+        ({"focusable": False, "interactive": True}, True, [10, True, None, []], True),
+        ({"focusable": False, "interactive": False}, False, [10, True, None, []], True),
+        ({"focusable": False, "interactive": False}, True, None, True),
+        ({"focusable": False, "interactive": False}, True, [10, False, None, []], True),
+        ({"focusable": False, "interactive": False}, True, [10, True, 42, []], True),
+        ({"focusable": False, "interactive": False}, True, [10, True, None, [77]], True),
+        ({"focusable": False, "interactive": False}, True, [10, True, None, []], False),
+    ],
+)
+def test_static_help_requires_passive_companion_evidence(signals, bars, context, protected):
+    row = {
+        **_node(),
+        "class": "android.widget.TextView",
+        "text": "FAQ: change password",
+        "editable": False,
+        "focused": False,
+        "clickable": False,
+        **signals,
+    }
+    data = {
+        "display": 0,
+        "width": 1080,
+        "height": 2400,
+        "revision": 5,
+        "sensitive": False,
+        "complete": True,
+        "package": "io.example.app",
+        "nodes": [row],
+        "masks": [[0, 0, 1080, 30]],
+        "system_bars_only": bars,
+        "proof": "a" * 32,
+    }
+    if context is not None:
+        data["input_context"] = context
+    snapshot, _ = companion_endpoint._tree(data, 1080, 2400)
+    scene = Policy().agent_scene(snapshot, display=0, width=1080, height=2400, strict=True)
+    assert scene.protected is protected
+
+
+@pytest.mark.parametrize(
+    "bad_context",
+    [
+        "not-a-list",
+        [10, True, None],
+        [True, True, None, []],
+        [10, 1, None, []],
+        [10, True, "focus", []],
+        [10, True, None, "ime"],
+        [10, True, None, [-1]],
+    ],
+)
+def test_companion_tree_rejects_malformed_input_context(bad_context):
+    data = {
+        "display": 0,
+        "width": 1080,
+        "height": 2400,
+        "revision": 5,
+        "sensitive": False,
+        "complete": True,
+        "package": "io.example.app",
+        "nodes": [_node()],
+        "masks": [],
+        "input_context": bad_context,
+        "proof": "a" * 32,
+    }
+    with pytest.raises(ValueError):
+        companion_endpoint._tree(data, 1080, 2400)
+
+
 def _ime_insert(node, text):
     existing = node["text"].encode("utf-16-le")
     start, end = sorted((node["selection_start"], node["selection_end"]))
@@ -176,9 +250,11 @@ class Phone(socketserver.ThreadingTCPServer):
         self.video_socket = None
         self.brand = "Samsung"
         self.node = _node()
+        self.input_context = [10, True, 1, []]
         self.titles = []
         self.codec = "h264"
         self.live_drag = False
+        self.frame_receipt = False
         self.pointer_v = None
         self.pointer_frames = []
         self.bad_pointer_reply = None
@@ -266,6 +342,7 @@ class Phone(socketserver.ThreadingTCPServer):
                     video_height=1920,
                     display=0,
                     **({"touch": True, "access": self.access} if self.live_drag else {}),
+                    **({"frame_receipt": True} if self.frame_receipt else {}),
                     **({"pointer_v": self.pointer_v} if self.pointer_v is not None else {}),
                 )
             elif op == "video":
@@ -282,6 +359,10 @@ class Phone(socketserver.ThreadingTCPServer):
                     sock.sendall(payload)
                 sock.recv(1)
                 return
+            elif op == "first_frame":
+                assert self.frame_receipt and self.video_socket and data["lease"] == control_lease
+                reply = secrets.token_hex(16) if self.problem == "wrong-frame-lease" else self.lease
+                _reply(sock, seq, lease=reply, access=self.access)
             elif op == "stop_wireless":
                 assert set(data) == {"v", "seq", "op", "lease"}
                 if (
@@ -341,6 +422,11 @@ class Phone(socketserver.ThreadingTCPServer):
                     masks=[[0, 0, 1080, 30]],
                     proof=self.proof,
                     debug="untrusted detail",
+                    **(
+                        {"input_context": self.input_context}
+                        if self.input_context is not None
+                        else {}
+                    ),
                 )
             elif op == "wait":
                 assert 1 <= data["ms"] <= 150
@@ -1094,6 +1180,143 @@ def test_companion_apk_has_search_resize_receipt_for_verified_text_only():
         < access.index("EditorCommit.resizedSearch(")
         < access.index('result.put("resized_search", box(after))')
     )
+    assert 'put("input_context", context)' in access
+    assert access.index("if (item.isFocused())") < access.index("nodes.put(row);")
+    assert "!tree.activeRoot || tree.ambiguousFocus || tree.inputObscured" in access
+    assert access.index("!tree.activeRoot || tree.ambiguousFocus || tree.inputObscured") < access.index(
+        "tree.edit("
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("node_patch", "context", "tool_name", "tool_args"),
+    [
+        # Missing input_context fails closed on Companion (matching USB provider.py).
+        (
+            {"text": "搜索", "class": "android.widget.Button", "editable": False, "focused": False},
+            None,
+            "phone_tap",
+            {"x": 200, "y": 400, "width": 864, "height": 1920},
+        ),
+        # Missing input_context fails closed for op == "text" as well.
+        (
+            {},
+            None,
+            "phone_text",
+            {"text": "草稿", "mode": "insert"},
+        ),
+        # Obscured window fails closed for op == "text".
+        (
+            {},
+            [10, False, 1, []],
+            "phone_text",
+            {"text": "草稿", "mode": "insert"},
+        ),
+        # Unlabelled canvas View must be rejected by agent_target on Companion.
+        (
+            {"text": "", "class": "android.view.View", "editable": False, "focused": False},
+            [10, True, None, []],
+            "phone_tap",
+            {"x": 200, "y": 400, "width": 864, "height": 1920},
+        ),
+        # Non-scrollable node must reject swipe on Companion.
+        (
+            {"text": "详情", "class": "android.widget.Button", "editable": False, "focused": False},
+            [10, True, None, []],
+            "phone_swipe",
+            {"x": 200, "y": 500, "x2": 200, "y2": 360, "width": 864, "height": 1920},
+        ),
+        # Hidden/0x0/off-screen focused proxy (input_context reports focus, no visible focused node).
+        (
+            {"text": "搜索", "class": "android.widget.Button", "editable": False, "focused": False},
+            [10, True, 9999, []],
+            "phone_tap",
+            {"x": 200, "y": 400, "width": 864, "height": 1920},
+        ),
+        # Obscured window reported by input_context.
+        (
+            {"text": "搜索", "class": "android.widget.Button", "editable": False, "focused": False},
+            [10, False, None, []],
+            "phone_tap",
+            {"x": 200, "y": 400, "width": 864, "height": 1920},
+        ),
+        # Active IME window with no focused visible node.
+        (
+            {"text": "搜索", "class": "android.widget.Button", "editable": False, "focused": False},
+            [10, True, None, [88]],
+            "phone_tap",
+            {"x": 200, "y": 400, "width": 864, "height": 1920},
+        ),
+    ],
+)
+def test_companion_gateway_enforces_agent_target_and_input_context(
+    phone, node_patch, context, tool_name, tool_args
+):
+    phone.node.update(node_patch)
+    phone.input_context = context
+    prompts = []
+    pool = Pool([phone.load()], notify=prompts.append, approval_seconds=1)
+    client = Gateway(pool, approval_mode="strict").client()
+    try:
+        page = client.call("phone_connect", {"device": ALIAS, "virtual": False, "route": "secure"})
+        assert not page["protected"]
+        with pytest.raises(Fault, match="screen_protected"):
+            client.call(tool_name, {"session": page["session"], **tool_args})
+        assert not any(prompts)
+        assert not any(item["op"] == "act" for item in phone.received)
+    finally:
+        client.disconnect()
+        pool.close()
+
+
+@pytest.mark.integration
+def test_companion_post_approval_verify_rejects_lost_input_context_on_text(phone):
+    prompts = []
+    pool = Pool([phone.load()], notify=None, approval_seconds=2)
+
+    def approve(event):
+        if event:
+            prompts.append(event)
+            # Drop input_context before post-approval _verify re-inspects.
+            phone.input_context = None
+            assert pool.device(ALIAS).gate.decide(event["id"], True)
+
+    pool.notify = approve
+    client = Gateway(pool, approval_mode="strict").client()
+    try:
+        page = client.call("phone_connect", {"device": ALIAS, "virtual": False, "route": "secure"})
+        assert not page["protected"]
+        # replace on non-empty text triggers overwrite approval in strict mode.
+        with pytest.raises(Fault, match="target_changed"):
+            client.call(
+                "phone_text",
+                {"session": page["session"], "text": "替换草稿", "mode": "replace"},
+            )
+        assert len(prompts) == 1
+        assert "替换草稿" not in repr(prompts[0])
+        assert "替换文字" in prompts[0].get("detail", "")
+        assert not any(item["op"] == "act" for item in phone.received)
+    finally:
+        client.disconnect()
+        pool.close()
+
+
+@pytest.mark.parametrize("context", [None, [10, False, 1, []]])
+def test_companion_endpoint_dispatch_fails_closed_without_active_input_context(phone, context):
+    from naiwa.engine.input import InputGuardRejected
+
+    phone.input_context = context
+    hub = VideoHub()
+    endpoint = phone.connect_app(hub)
+    try:
+        endpoint.snapshot()
+        with pytest.raises(InputGuardRejected, match="screen_protected"):
+            endpoint.dispatch("text", {"text": "abc", "mode": "insert", "_live": lambda: True})
+        assert not any(item["op"] == "act" for item in phone.received)
+    finally:
+        endpoint.close()
+        hub.close()
 
 
 def test_companion_manifest_contains_only_user_controlled_entry_points():
@@ -1113,6 +1336,7 @@ def test_companion_manifest_contains_only_user_controlled_entry_points():
         "android.permission." + permission
         for permission in (
             "INTERNET",
+            "CAMERA",
             "ACCESS_NETWORK_STATE",
             "FOREGROUND_SERVICE",
             "FOREGROUND_SERVICE_MEDIA_PROJECTION",
@@ -1407,3 +1631,52 @@ def test_companion_projects_ancillary_secret_metadata_as_protected(phone, field)
         assert scene.protected and not scene.controls()
     finally:
         endpoint.close()
+
+
+@pytest.mark.parametrize("access,wrong", [(True, False), (False, False), (True, True)])
+def test_authenticated_first_frame_receipt_and_control_are_separate(phone, access, wrong):
+    phone.frame_receipt = True
+    phone.access = access
+    if wrong:
+        phone.problem = "wrong-frame-lease"
+    with _pointer_lease(phone) as endpoint:
+        end = time.monotonic() + 3
+        while (
+            time.monotonic() < end
+            and endpoint.alive()
+            and (
+                not any(m["op"] == "first_frame" for m in phone.received)
+                or wrong
+                or endpoint.control_status == "unknown"
+            )
+        ):
+            time.sleep(0.01)
+        assert sum(m["op"] == "first_frame" for m in phone.received) == 1
+        assert endpoint.alive() is not wrong
+        assert endpoint.control_status == (
+            "unknown" if wrong else "available" if access else "blocked"
+        )
+
+
+@pytest.mark.integration
+def test_revoke_closes_existing_lease_and_allows_other_routes(phone):
+    from naiwa.demo import DemoProvider
+
+    provider = phone.load()
+    pool = Pool([provider, DemoProvider()])
+    try:
+        target = dict(device=ALIAS, route="secure", virtual=False)
+        surface = pool.acquire("owner", target, human=True)
+        assert surface.online()
+        with pytest.raises(Fault, match="companion_busy"):
+            with pool.reserve_enrollment(ALIAS, provider):
+                pytest.fail("reserved an active companion")
+        pool.revoke_companion(ALIAS, provider)
+        assert not surface.online() and not surface.owners
+        with pytest.raises(Fault, match="companion_identity_changed"):
+            pool._attach("stale", surface.target, True)
+        usb = pool.acquire("owner", dict(device="demo-1", route="usb", virtual=False), human=True)
+        assert usb.online()
+        pool.release("owner", usb)
+    finally:
+        pool.close()

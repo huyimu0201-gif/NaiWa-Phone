@@ -4,6 +4,7 @@ import {defaults} from './api'
 import {connect,discover,get,useDesk} from './desk'
 import {enroll,enrollmentMessage,isPin,showPin,unlock} from './enrollment'
 import type {Identity} from './enrollment'
+import {LanPair,Paired} from './LanPair'
 import './companion.css'
 
 function Fingerprint({name,pin,checked,change}:{
@@ -29,6 +30,7 @@ export function CompanionWizard(){
   const [configure,setConfigure]=useState(false)
   const [host,setHost]=useState('')
   const [port,setPort]=useState('42961')
+  const [scanning,setScanning]=useState(false)
   const [saved,setSaved]=useState(false)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
@@ -47,14 +49,14 @@ export function CompanionWizard(){
 
   if(d.host.demo)return <section className="panel companion state-in">
     <h3>Companion · 加密主屏</h3>
-    <p>在真机模式中生成电脑证书、交换公开证书并核对指纹，最后保存配置。离线演示不创建密钥，也不连接手机。</p>
+    <p>在真机模式生成 Companion 码，扫码后在两端确认。离线演示不创建密钥，也不连接手机。</p>
   </section>
 
-  const step=configure?3:identity?2:1
+  const step=configure||saved?3:identity?2:1
   const verified=computer&&phone&&isPin(identity?.phone)&&identity.phone!==identity.desktop
   function reset(){
     setIdentity(undefined);checkComputer(false);checkPhone(false);setConfigure(false)
-    setSaved(false);setCreate(false);setExported(false);setError('')
+    setScanning(false);setSaved(false);setCreate(false);setExported(false);setError('')
   }
   async function run(event:{isTrusted:boolean},work:()=>Promise<void>){
     if(!event.isTrusted||!available||lock.current)return
@@ -90,7 +92,7 @@ export function CompanionWizard(){
   }
   return <section className="panel companion" aria-label="Companion 配对向导" aria-busy={busy}>
     <ol className="companion-progress" data-step={step} aria-label="配对进度">
-      {['电脑证书','核对双方指纹','连接主屏'].map((title,i)=>
+      {['电脑身份','扫码与核对','连接主屏'].map((title,i)=>
         <li key={title} aria-current={step===i+1?'step':undefined}>{i+1}　{title}</li>)}
     </ol>
     {step===1?<div className="companion-grid" key={step}>
@@ -112,7 +114,23 @@ export function CompanionWizard(){
         <p>口令仅在内存中使用。请妥善保管，重启后需要用它解锁。加密私钥始终留在电脑上。</p>
         <p>请由机主在手机上手动确认录屏。若要操控，还需开启无障碍并允许本次操控。</p>
       </div>
+    </div>:identity&&!configure&&saved?<div className="companion-form state-in" key={step}>
+      <Paired alias={alias} visible={available}
+        surface={d.snapshot.surfaces.find(s=>s.device===alias&&s.route==='secure'&&!s.virtual)}/>
+      <button className="primary" disabled={!available||busy||d.busy||!!d.reviewing}
+        onClick={e=>void run(e,open)}>{busy?'正在连接…':'连接加密主屏'}</button>
     </div>:identity&&!configure?<div className="companion-form state-in" key={step}>
+      {identity.renew&&<p className="amber">证书将在 30 天内到期。请提前在两端解除旧配对，再用新别名生成证书。</p>}
+      <LanPair identity={identity} alias={alias} visible={available} active={setScanning} complete={()=>setSaved(true)}
+        discarded={()=>{reset();setError('已恢复本机原配置，请在手机同步取消本次事务。')}}/>
+      {!scanning&&identity.phone&&<button className="text-btn" disabled={busy||!available}
+        onClick={e=>void run(e,async()=>{
+          const result=await enroll({action:'forget',id:identity.id,confirmed:true})
+          if(!('forgotten' in result))throw Error('invalid_daemon_response')
+          reset();setError('已在本机解除配对，请在手机端另行解除。')
+        })}>解除本机配对 · {alias}</button>}
+      {!scanning&&!identity.pending&&<details className="companion-manual"><summary>相机不可用或旧版 APK · 手工交换证书</summary>
+      <div className="companion-form">
       <h3>只交换公开证书 · {alias}</h3>
       <p>将 desktop.crt 传到手机，在 Companion 点「选择电脑公开证书」。核对电脑指纹后再在手机上确认。将手机导出的 phone.crt 传回本机。若已配对，可直接核对保存的指纹。</p>
       <div className="companion-grid">
@@ -135,6 +153,7 @@ export function CompanionWizard(){
       <button className="primary" disabled={busy||!verified} onClick={e=>{
         if(e.isTrusted&&verified){setError('');setConfigure(true)}
       }}>两组指纹均已核对，继续</button>
+      </div></details>}
     </div>:<div className="companion-grid state-in" key={step}>
       <div className="companion-form">
         <h3>{alias} · 双向 TLS</h3>
@@ -156,6 +175,6 @@ export function CompanionWizard(){
       </div>
     </div>}
     {error&&<p role="alert" className="amber">{error}</p>}
-    {identity&&<button className="text-btn" disabled={busy} onClick={reset}>返回第一步</button>}
+    {identity&&!scanning&&<button className="text-btn" disabled={busy} onClick={reset}>返回第一步</button>}
   </section>
 }

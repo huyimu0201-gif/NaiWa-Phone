@@ -15,8 +15,7 @@ from pathlib import Path
 from .audit import Journal
 from .contract import CATALOG, Fault, action_of, validated
 from .demo import DemoProvider
-from .engine.input import InputGuardRejected, LaunchConflict, LaunchUnverified
-from .engine.provider import Endpoint
+from .engine.input import InputGuardRejected, LaunchConflict, LaunchUnverified, agent_target
 from .lease import Lease, View
 from .playbooks import Trace
 from .pool import LocalReview, Pool
@@ -223,6 +222,8 @@ class Client:
         self._kind = "agent"
         self.rehearsal_review = False
         self.local_playbook = False
+        self.trusted_intent = ""
+        self.trusted_intent_source = ""
 
     def identify(self, name: object):
         self._kind = client_kind(name)
@@ -518,13 +519,58 @@ class Client:
             task=self.audit.task,
         )
         if op == "click":
-            review["target"] = payload["node"]["text"][:64]
+            node = payload["node"]
+            review["target"] = (node["text"] or node.get("id") or "")[:64]
+            box = node["box"]
+            review["detail"] = (
+                f"位置 ({payload['x']},{payload['y']}) · 框 {box[0]},{box[1]}-{box[2]},{box[3]}"
+            )
         elif op == "launch":
             review["target"] = payload["package"]
+            review["detail"] = f"启动 {payload['package']}"
         elif op == "key":
             review["target"] = payload["name"]
-        elif op in ("tap", "swipe"):
+            review["detail"] = f"按键 {payload['name']}"
+        elif op == "tap":
             review["target"] = f"{payload['x']},{payload['y']}"
+            review["detail"] = f"坐标 ({payload['x']},{payload['y']}) · {payload.get('ms', 35)} ms"
+        elif op == "swipe":
+            review["target"] = f"{payload['x']},{payload['y']}"
+            dx = payload["x2"] - payload["x"]
+            dy = payload["y2"] - payload["y"]
+            direction = (
+                ("向右" if dx > 0 else "向左")
+                if abs(dx) >= abs(dy)
+                else ("向下" if dy > 0 else "向上")
+            )
+            review["detail"] = (
+                f"{direction}滑动 · ({payload['x']},{payload['y']}) → "
+                f"({payload['x2']},{payload['y2']}) · {payload.get('ms', 300)} ms"
+            )
+        elif op == "text":
+            # Never disclose typed text or secrets in approval metadata.
+            mode = payload.get("mode", "insert")
+            mode_label = {"insert": "插入文字", "replace": "替换文字", "clear": "清空内容"}.get(
+                mode, mode
+            )
+            review["detail"] = (
+                "清空输入框"
+                if mode == "clear"
+                else f"{mode_label} · {len(payload.get('text', ''))} 字符（内容不展示）"
+            )
+        if self.trusted_intent:
+            clean_intent = re.sub(
+                r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]",
+                " ",
+                self.trusted_intent,
+            ).strip()[:120]
+            if clean_intent:
+                review["intent"] = clean_intent
+                review["intent_source"] = (
+                    self.trusted_intent_source
+                    if self.trusted_intent_source in ("playbook", "local")
+                    else "local"
+                )
 
         stale = False
 
@@ -567,12 +613,23 @@ class Client:
                 state.review = None
 
     @staticmethod
+    def _input_allowed(endpoint, scene, op: str, args: dict) -> bool:
+        if op not in ("click", "tap", "swipe", "key", "text"):
+            return True
+        if not agent_target(scene, op, args):
+            return False
+        guard = getattr(endpoint, "can_guard_input", None)
+        return not callable(guard) or bool(guard(scene, op, args))
+
+    @staticmethod
     def _verify(lease: Lease, before: View, op: str, args: dict, risk: str) -> View:
         current = lease.inspect()
+        endpoint = lease.surface.require()
         if (
             current.stamp != before.stamp
             or current.scene.protected
             or current.scene.fingerprint != before.scene.fingerprint
+            or not Client._input_allowed(endpoint, current.scene, op, args)
             or lease.policy.classify(
                 current.scene, op, args, strict=lease.strict(), history=lease.surface.device.history
             )
@@ -596,11 +653,7 @@ class Client:
             if op == "click":
                 args = lease.target(args, before)
             endpoint = surface.require()
-            if (
-                op in ("click", "tap", "swipe", "key")
-                and isinstance(endpoint, Endpoint)
-                and not endpoint.can_guard_input(before.scene, op, args)
-            ):
+            if not self._input_allowed(endpoint, before.scene, op, args):
                 lease.latest = None
                 lease.refs.clear()
                 raise Fault("screen_protected")

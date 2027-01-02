@@ -41,6 +41,7 @@ export function Screen(){
   const [retry,restart]=useState(0)
   const [dismissed,dismiss]=useState('')
   const [drag,setDrag]=useState(false)
+  const [imeActive,setImeActive]=useState(false)
   const stream=d.live&&d.visible&&d.pane&&d.surface?.online&&d.page==='overview'?d.surface.video.stream:''
   const real=d.presented&&!!stream
   const active=agentScreens(d)
@@ -144,8 +145,13 @@ export function Screen(){
     draft.current=undefined
     compose('')
     if(ime.current)ime.current.value=''
-    if(interactive)ime.current?.focus({preventScroll:true})
-    else ime.current?.blur()
+    if(interactive){
+      ime.current?.focus({preventScroll:true})
+      setImeActive(document.activeElement===ime.current)
+    }else{
+      ime.current?.blur()
+      setImeActive(false)
+    }
   },[interactive,d.surface?.epoch,stream,d.pane?.pane])
 
   function press(e:ReactPointer<HTMLCanvasElement>){
@@ -255,7 +261,9 @@ export function Screen(){
     </>}
     <textarea aria-label="手机输入法" autoCorrect="off" autoCapitalize="off" autoComplete="off"
       readOnly={!interactive} spellCheck="false" tabIndex={-1} ref={ime} rows={1} className="phone-ime"
+      onFocus={()=>{if(interactive)setImeActive(true)}}
       onKeyDown={e=>{
+        if(e.key==='F6'||e.key==='F8')return
         if(!accepts()||!e.isTrusted||e.nativeEvent.isComposing||e.keyCode===229||e.altKey||e.metaKey||draft.current)return
         if(e.ctrlKey){
           const k=e.key.toLowerCase()
@@ -274,7 +282,7 @@ export function Screen(){
           else keypress(keys[e.key],e.currentTarget)
         }
       }}
-      onBlur={e=>{draft.current=undefined;compose('');e.currentTarget.value=''}}
+      onBlur={e=>{setImeActive(false);draft.current=undefined;compose('');e.currentTarget.value=''}}
       onCompositionStart={e=>{if(e.isTrusted&&accepts())draft.current={key:binding(),trustedValue:''}}}
       onCompositionUpdate={e=>{if(e.isTrusted&&draft.current?.key===binding())compose(e.data)}}
       onCompositionEnd={e=>{
@@ -303,6 +311,9 @@ export function Screen(){
       }}
       onPaste={e=>e.preventDefault()} onDrop={e=>e.preventDefault()} onContextMenu={e=>e.preventDefault()}/>
     {composing&&interactive&&<div className="preedit">{composing}</div>}
+    {interactive&&imeActive&&<div className="ime-cue" role="status" data-testid="ime-active-cue">
+      <Icon name="keyboard" size={12}/><span>键盘正发往手机</span><kbd>F6</kbd><span>返回桌面</span>
+    </div>}
     {!real&&<div className="offline">
       <AppMark size={86}/>
       <h2>NaiWa Phone</h2>

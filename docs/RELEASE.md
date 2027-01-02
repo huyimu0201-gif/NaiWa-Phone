@@ -17,6 +17,8 @@ Use a current Windows x64 system with [Microsoft Edge WebView2 Evergreen](https:
 
 Use PowerShell 7.2 or newer, Windows x64, CPython 3.13, Node 24.15.0, JDK 21 and Rust 1.100.0 with its Windows linker and resource compiler. CI uses MSVC. The GNU toolchain needs its matching MinGW utilities. The installer uses Roslyn from PowerShell and framework reference assemblies already present on Windows. No global installer SDK is required.
 
+For a byte-for-byte setup rebuild, retain the PowerShell and Roslyn versions printed by `tools/build_setup.ps1` and the same framework references. The script selects the highest `pwsh.exe` version on `PATH` and breaks ties by absolute path. Reordering the same installations leaves the compiler selection unchanged. Upgrading the compiler can change the installer even when the ZIP is identical.
+
 In an isolated build environment, start at the repository root. The test requirements lock targets CPython 3.13 on Windows x64. Keep the build environment outside the source tree or under `dist/`.
 
 ```powershell

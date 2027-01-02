@@ -91,6 +91,7 @@ final class CompanionServer implements AutoCloseable {
                         if (!stopped && owner.usable()) session.serve(in, out);
                     } finally {
                         active = null;
+                        owner.streamChanged();
                         available.release();
                     }
                     break;
@@ -132,6 +133,7 @@ final class CompanionServer implements AutoCloseable {
         final String token = Wire.hex(lease);
         final AtomicBoolean closed = new AtomicBoolean();
         volatile SSLSocket video;
+        volatile boolean received;
 
         Session(SSLSocket channel, Capture current) {
             control = channel;
@@ -157,10 +159,11 @@ final class CompanionServer implements AutoCloseable {
 
         void serve(DataInputStream channel, DataOutputStream output) throws Exception {
             JSONObject opening = capture.describe(answer(1)).put("lease", token)
-                    .put("touch", true).put("pointer_v", 1);
+                    .put("touch", true).put("pointer_v", 1).put("frame_receipt", true);
             // A full-display resize callback can arrive after open on API 34+.
             if (owner.ownerControl()) opening.put("access", true);
             Wire.write(output, opening.toString());
+            owner.streamChanged();
             control.setSoTimeout(65_000);
             // Even the largest pointer frame (94 bytes) fits in a single buffered TLS read.
             DataInputStream input = new DataInputStream(new BufferedInputStream(channel, 128));
@@ -201,6 +204,13 @@ final class CompanionServer implements AutoCloseable {
                 }
                 try {
                     switch (body.getString("op")) {
+                        case "first_frame":
+                            if (received || body.length() != 4 || !token.equals(body.opt("lease")))
+                                throw new IOException();
+                            received = true;
+                            reply.put("lease", token).put("access", owner.canControl());
+                            owner.streamChanged();
+                            break;
                         case "snapshot": access.snapshot(owner, reply); break;
                         case "wait": reply.put("revision", SafeAccess.await(
                                 body.getLong("since"), body.getInt("ms"))); break;
@@ -213,7 +223,7 @@ final class CompanionServer implements AutoCloseable {
                             break;
                         case "act": access.act(owner, body, reply, this::valid); break;
                         case "idr": capture.reset(); break;
-                        case "ping": reply.put("access", owner.ownerControl()); break;
+                        case "ping": reply.put("access", owner.canControl()); break;
                         default: throw new IOException();
                     }
                 } catch (Exception refused) {
@@ -232,6 +242,16 @@ final class CompanionServer implements AutoCloseable {
             if (video != null) drop(video);
             capture.close();
         }
+    }
+
+    boolean connected() {
+        Session current = active;
+        return current != null && !current.closed.get();
+    }
+
+    boolean receivedFrame() {
+        Session current = active;
+        return current != null && current.received && current.valid();
     }
 
     void geometry(DisplayMetrics metrics) {

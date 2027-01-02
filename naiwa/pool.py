@@ -7,7 +7,8 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
-from contextlib import suppress
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
@@ -257,6 +258,9 @@ class Surface:
 class Pool:
     """Inventory discovery is demand-driven. No device is touched on MCP initialization."""
 
+    # Two waves of eight 1.5 s Companion probes, plus scheduling overhead.
+    DISCOVERY_TIMEOUT = 3.25
+
     def __init__(
         self,
         providers: Iterable[Provider],
@@ -271,39 +275,106 @@ class Pool:
         self._aliases: dict[str, str] = {}
         # Different transports can represent the same handset without sharing
         # an identifier. Don't let an independent trust path bypass a handoff.
+        self._enrolling: dict[str, int] = {}
         self._tracks: dict[str, tuple[str, int]] = {}
         self._active: dict[tuple[str, bool, str], Target] = {}
         self._lock = threading.RLock()
         self._stopped = False
+        self._discovery = ThreadPoolExecutor(max_workers=8, thread_name_prefix="discovery")
+
+    def _check_enrollment(self, alias: str, prior: Provider | None):
+        if self._stopped:
+            raise Fault("service_closed")
+        if prior is None:
+            if alias in self._aliases or alias in self._devices:
+                raise Fault("ambiguous_device")
+        elif prior not in self.providers or self._tracks.get(alias, ("", 0))[1]:
+            raise Fault("companion_busy")
+
+    @contextmanager
+    def reserve_enrollment(self, alias: str, prior: Provider | None):
+        """Block stale discoveries and new leases without holding the pool lock over I/O."""
+        with self._lock:
+            if alias in self._enrolling:
+                raise Fault("companion_busy")
+            self._check_enrollment(alias, prior)
+            self._enrolling[alias] = threading.get_ident()
+        try:
+            yield
+        finally:
+            with self._lock:
+                del self._enrolling[alias]
 
     def enroll(self, alias: str, provider: Provider, prior: Provider | None) -> None:
-        """Publish a verified Companion identity without disturbing leases or handoffs."""
         with self._lock:
-            if self._stopped:
-                raise Fault("service_closed")
+            if self._enrolling.get(alias, threading.get_ident()) != threading.get_ident():
+                raise Fault("companion_busy")
+            self._check_enrollment(alias, prior)
             if prior is None:
-                if alias in self._aliases or alias in self._devices:
-                    raise Fault("ambiguous_device")
                 self.providers = (*self.providers, provider)
             else:
-                if prior not in self.providers or self._tracks.get(alias, ("", 0))[1]:
-                    raise Fault("companion_busy")
                 self.providers = tuple(provider if p is prior else p for p in self.providers)
 
-    def inventory(self) -> list[tuple[dict, Provider]]:
+    def revoke_companion(self, alias: str, provider: Provider):
+        """Detach the Studio-owned pin and retire every lease for that provider."""
+        with self._lock:
+            if provider not in self.providers or alias in self._enrolling:
+                raise Fault("companion_busy")
+            self.providers = tuple(p for p in self.providers if p is not provider)
+            state = self._devices.get(alias)
+        if state is not None:
+            with state.ownership:
+                state.gate.disconnect()
+            with state.io:
+                for surface in list(state.surfaces.values()):
+                    if surface.target.provider is provider:
+                        surface.stop(lost=True)
+                        for owner in list(surface.owners):
+                            self.release(owner, surface)
+            with self._lock:
+                if not self._tracks.get(alias, ("", 0))[1] and not state.surfaces:
+                    self._tracks.pop(alias, None)
+                    self._devices.pop(alias, None)
+                    self._aliases.pop(alias, None)
+
+    def inventory(self, route="auto", requested="") -> list[tuple[dict, Provider]]:
         found = []
         aliases = set()
         failed = 0
-        providers = self.providers
-        for provider in providers:
+        reserved = {}
+        providers = []
+        for provider in self.providers:
+            configured = getattr(provider, "companion_aliases", None)
+            if configured is not None:
+                for alias in configured:
+                    if alias in reserved:
+                        raise Fault("ambiguous_device")
+                    reserved[alias] = provider
+                if route in ("usb", "wifi") or (requested and requested not in configured):
+                    continue
+            providers.append(provider)
+
+        # Keep local-only selection independent of a saturated network queue.
+        local = len(providers) == 1 and not hasattr(providers[0], "companion_aliases")
+        with self._lock:
+            if self._stopped:
+                raise Fault("service_closed")
+            probes = [] if local else [self._discovery.submit(p.list_devices) for p in providers]
+        done, late = wait(probes, timeout=self.DISCOVERY_TIMEOUT)
+        for future in late:
+            future.cancel()
+        for i, provider in enumerate(providers):
+            if not local and probes[i] not in done:
+                failed += 1
+                continue
             try:
-                rows = provider.list_devices()
+                rows = provider.list_devices() if local else probes[i].result()
             except (OSError, RuntimeError, ValueError):
                 failed += 1
                 continue
             for row in rows:
                 alias = row["device"]
-                if alias in aliases:
+                if alias in aliases or reserved.get(alias, provider) is not provider:
                     raise Fault("ambiguous_device")
                 aliases.add(alias)
                 found.append((row, provider))
@@ -325,7 +396,7 @@ class Pool:
         requested = fields["device"]
         route = fields["route"]
         choices = {}
-        for row, provider in self.inventory():
+        for row, provider in self.inventory(route, requested):
             if requested and requested != row["device"]:
                 continue
             if route != "auto" and row["route"] != route:
@@ -384,6 +455,10 @@ class Pool:
         with self._lock:
             if self._stopped:
                 raise Fault("service_closed")
+            if t.route == "secure" and t.provider not in self.providers:
+                raise Fault("companion_identity_changed")
+            if t.device in self._enrolling or t.physical in self._enrolling:
+                raise Fault("companion_busy")
             if self._aliases.setdefault(t.device, t.physical) != t.physical:
                 raise Fault("identity_changed")
             if t.physical not in self._devices:
@@ -408,6 +483,10 @@ class Pool:
         with self._lock:
             if self._stopped:
                 raise Fault("service_closed")
+            if target.device in self._enrolling or target.physical in self._enrolling:
+                raise Fault("companion_busy")
+            if target.route == "secure" and target.provider not in self.providers:
+                raise Fault("companion_identity_changed")
             for key, (kind, count) in self._tracks.items():
                 if kind != track and (count or self._devices[key].gate.taken_over):
                     raise Fault("close_other_track_first")
@@ -587,6 +666,8 @@ class Pool:
                     if device.gate.taken_over or time.monotonic() < surface.next_attempt:
                         continue
                     target = surface.target
+                    if target.route == "secure" and target.provider not in self.providers:
+                        continue
                     try:
                         rows = target.provider.list_devices()
                         reconnect = getattr(target.provider, "reconnect", None)
@@ -621,6 +702,7 @@ class Pool:
         with self._lock:
             self._stopped = True
             self._active.clear()
+        self._discovery.shutdown(wait=False, cancel_futures=True)
         for state in self.states():
             with state.ownership:
                 state.gate.disconnect()

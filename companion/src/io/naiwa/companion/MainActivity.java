@@ -35,6 +35,8 @@ import java.util.List;
 /** Every new projection, pairing and file grant originates in a visible user action. */
 public final class MainActivity extends Activity {
     private static final int EXPORT = 1, IMPORT = 2, CAPTURE = 3, SEND_FILE = 4, NOTIFY = 5, TREE = 6;
+    private static final int CAMERA = 7;
+    private static final String FALLBACK = "相机不可用或未获授权。可在下方手工交换公开证书，或改用 USB。";
     private static final String POST = "android.permission.POST_NOTIFICATIONS";
     private static final String PENDING = "pendingCapture";
     private static final String EXPIRED = "投屏确认已失效，请核对本次操控选择后重新点「开始加密投屏」。";
@@ -47,6 +49,10 @@ public final class MainActivity extends Activity {
     private TextView castBadge, keyboardBadge, accessBadge;
     private Button cast, paired, fileSharing, keyboard, access, notifications;
     private boolean pairedComputer;
+    private ScanDialog scanner;
+    private PairTask task;
+    private Button recover, discard;
+    private TextView pairHint;
     private CheckBox control;
     private Pairing pair;
     private MirrorService fileOwner;
@@ -125,7 +131,24 @@ public final class MainActivity extends Activity {
         access = button("", null, v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 .putExtra(Intent.EXTRA_COMPONENT_NAME, new ComponentName(this, SafeAccess.class))));
 
-        pairing = console.section("配对证书");
+        pairing = console.section("配对电脑");
+        console.label("在电脑「无线配对 → Companion」生成 90 秒邀请。只配对，不授予操控。", 14, false);
+        button("扫电脑上的 Companion 码", inactive, v -> {
+            if (pair.pending()) {
+                notice("请先恢复或取消待完成的配对。");
+            } else if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                scan();
+            } else requestPermissions(new String[]{android.Manifest.permission.CAMERA}, CAMERA);
+        });
+        pairHint = console.label("请勿使用系统无线调试码。相机仅在扫码时使用。", 14, false);
+        console.label("离线扫码 · ZXing Core 3.5.3 · Apache-2.0", 12, false);
+        recover = button("恢复双向回执", inactive, v -> beginPair(null));
+        discard = button("取消待完成的配对", inactive, v -> confirm("取消本次事务？",
+                "只清除本机暂存，请在电脑也取消待完成的配对。旧证书仍保留。", () -> {
+                    pair.discard();
+                    refresh();
+                }));
+        console.label("手工交换公开证书", 15, true);
         console.label("1. 从电脑传来 desktop.crt，选择后逐位核对电脑显示的 SHA-256 指纹。只传公开证书，私钥留在电脑。", 14, false);
         button("选择电脑公开证书", inactive, v -> choose(IMPORT));
         console.label("2. 把导出的 phone.crt 传回电脑，核对下方手机指纹。两端证书都核对后再开始投屏。", 14, false);
@@ -134,9 +157,15 @@ public final class MainActivity extends Activity {
                         .setType("application/x-x509-ca-cert").putExtra(Intent.EXTRA_TITLE, "phone.crt"), EXPORT));
         identity = console.label("", 13, false);
         identity.setTypeface(Typeface.MONOSPACE);
-        button("解除配对并轮换手机证书", inactive, v -> confirm("解除配对？",
-                "现有电脑证书会失效，重新使用须再次核对证书。", () -> {
+        button("解除配对并轮换手机证书", null, v -> confirm("解除本机配对？",
+                "立即停止投屏和输入。电脑离线时仅解除手机端，请另行移除电脑上的配对。", () -> {
+                    MirrorService old = MirrorService.running;
+                    if (old != null) old.stopSharing();
+                    capture.cancel();
+                    if (task != null) task.stop(PairProtocol.CANCEL);
                     pair.forget();
+                    control.setChecked(false);
+                    console.caption(pairHint, "已在本机解除配对。");
                     refresh();
                 }));
         console.label("只读投屏也可由配对电脑结束。停止后保留配对，目录与单次文件授权随即失效。", 14, false);
@@ -233,6 +262,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("确认", (d, which) -> {
                     try { change.run(); }
+                    catch (PairingChecks.Issue issue) { notice(issue.getMessage()); }
                     catch (Exception error) { notice("操作未完成，请检查当前投屏状态。"); }
                 }).create();
         dialog.show();
@@ -330,6 +360,34 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    private void scan() {
+        if (task != null || MirrorService.running != null || capture.pending() || pair.pending()) return;
+        scanner = new ScanDialog(this, text -> {
+            scanner = null;
+            if (text == null) console.caption(pairHint, FALLBACK);
+            else beginPair(text);
+        });
+    }
+
+    private void beginPair(String text) {
+        if (task != null || MirrorService.running != null || capture.pending()) return;
+        control.setChecked(false);
+        try {
+            task = new PairTask(this, pair, text, message -> {
+                task = null;
+                if (!isDestroyed() && !isFinishing()) {
+                    console.caption(pairHint, message);
+                    refresh();
+                    console.reveal(pair.verified() && pairedComputer ? cast : pairing);
+                    notice(message);
+                }
+            });
+            task.start();
+            refreshButtons();
+        } catch (PairingChecks.Issue issue) { console.caption(pairHint, issue.getMessage()); }
+        catch (Exception invalid) { console.caption(pairHint, PairProtocol.BAD_CODE); }
+    }
+
     private void startCapture() {
         if (capture.pending() || MirrorService.running != null) return;
         boolean withControl = control.isChecked();
@@ -347,6 +405,12 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
+        if (request == CAMERA) {
+            if (permissions.length == 1 && android.Manifest.permission.CAMERA.equals(permissions[0])
+                    && grants.length == 1 && grants[0] == PackageManager.PERMISSION_GRANTED) scan();
+            else console.caption(pairHint, FALLBACK);
+            return;
+        }
         if (request != NOTIFY) return;
         if (!capture.awaitingNotifications()) {
             stopRequest(EXPIRED);
@@ -427,7 +491,7 @@ public final class MainActivity extends Activity {
                             control.setChecked(false);
                             captureMessage("");
                             refresh();
-                            notice("已信任这台电脑。请导出 phone.crt，传回电脑核对手机指纹。");
+                            notice("已导入电脑证书。请导出 phone.crt，传回电脑核对手机指纹。");
                         });
             } else if (request == SEND_FILE && fileOwner != null && fileOwner == MirrorService.running) {
                 fileOwner.files.offer(uri);
@@ -461,6 +525,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onPause() {
+        if (scanner != null) { scanner.close(); scanner = null; }
+        if (task != null) task.stop(PairProtocol.CANCEL);
         if (MirrorService.listener == invalidate) MirrorService.listener = null;
         super.onPause();
     }
@@ -471,21 +537,26 @@ public final class MainActivity extends Activity {
         boolean pending = capture.pending();
         String endpoint = running ? current.endpoint() : "";
         boolean listening = !endpoint.isEmpty();
-        String state = running ? (listening ? "投屏中" : "启动中")
-                : pending ? "待授权" : pairedComputer ? "已配对" : "待配对";
-        boolean ready = running ? listening : pairedComputer && !pending;
-        console.connection(listening ? "加密投屏" : state, endpoint, ready);
+        boolean streaming = listening && current.receivedFrame();
+        boolean verified = pairedComputer && pair.verified();
+        String state = running ? (streaming ? "投屏中" : listening ? current.waitState() : "启动中")
+                : pending ? "待授权" : pair.pending() ? "待完成" : verified ? "已配对"
+                : pairedComputer ? "证书已导入" : "待配对";
+        boolean ready = running ? streaming : verified && !pending;
+        console.connection(state, endpoint, ready);
+        recover.setVisibility(verified || pair.pending() ? View.VISIBLE : View.GONE);
+        discard.setVisibility(pair.pending() ? View.VISIBLE : View.GONE);
         console.updateBadge(castBadge, state, ready);
-        for (View view : inactive) view.setEnabled(!running && !pending);
+        for (View view : inactive) view.setEnabled(!running && !pending && task == null);
         for (View view : active) view.setEnabled(running);
         control.setVisibility(running || !pairedComputer ? View.GONE : View.VISIBLE);
         if (!pairedComputer) control.setChecked(false);
         paired.setVisibility(running || !pairedComputer ? View.GONE : View.VISIBLE);
-        pairing.setVisibility(running ? View.GONE : View.VISIBLE);
+        pairing.setVisibility(View.VISIBLE);
         fileSharing.setVisibility(running ? View.VISIBLE : View.GONE);
         folders.setVisibility(running ? View.VISIBLE : View.GONE);
         single.setVisibility(running ? View.VISIBLE : View.GONE);
-        cast.setEnabled(running || !pending);
+        cast.setEnabled(running || (!pending && task == null));
         console.caption(cast, running ? "停止投屏与操控" : pending ? "等待系统授权…"
                 : pairedComputer ? "开始加密投屏" : "先配对电脑");
         console.projection(cast, running);
@@ -495,13 +566,29 @@ public final class MainActivity extends Activity {
         MirrorService current = MirrorService.running;
         console.caption(shared, current == null ? "尚未共享目录" : current.files.folders.summary());
         String phone, desktop;
-        try { phone = Pairing.fingerprint(Pairing.identity()); }
+        long renewal = System.currentTimeMillis() + 30L * 86_400_000L;
+        boolean renew = false;
+        try {
+            X509Certificate certificate = Pairing.identity();
+            phone = Pairing.fingerprint(certificate);
+            renew = certificate.getNotAfter().getTime() < renewal;
+        }
         catch (Exception error) { phone = "不可用，请解除配对后重新生成"; }
-        try { desktop = Pairing.fingerprint(pair.client()); pairedComputer = true; }
+        try {
+            X509Certificate certificate = pair.client();
+            desktop = Pairing.fingerprint(certificate);
+            pairedComputer = true;
+            renew |= certificate.getNotAfter().getTime() < renewal;
+        }
         catch (PairingChecks.Issue issue) { desktop = issue.getMessage(); pairedComputer = false; }
         catch (Exception error) { desktop = PairingChecks.INVALID; pairedComputer = false; }
-        console.caption(status, current == null && !pairedComputer ? desktop : MirrorService.status);
-        console.caption(identity, "手机 · " + phone + "\n\n电脑 · " + desktop);
+        if (phone.startsWith("不可用")) pairedComputer = false;
+        String guidance = pair.verified() ? "等待手机录屏授权。默认仅观看，操控还需无障碍和整屏共享。"
+                : "仅导入电脑证书。请在电脑核对手机证书并保存，再由本人授权录屏。";
+        console.caption(status, current != null ? current.streamStatus() : !pairedComputer ? desktop
+                : MirrorService.status.equals("未投屏") ? guidance : MirrorService.status);
+        console.caption(identity, "手机 · " + phone + "\n\n电脑 · " + desktop
+                + (renew ? "\n证书将在 30 天内到期。请在两端解除后用新编号重新配对。" : ""));
         refreshButtons();
         refreshShortcuts();
     }

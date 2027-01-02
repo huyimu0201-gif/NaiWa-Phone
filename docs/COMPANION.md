@@ -33,7 +33,7 @@ USB 主屏手动键入短 ASCII 文本时，桌面直接通过 scrcpy 发送按�
 
 | 入口 | 点按后的操作 |
 | --- | --- |
-| 局域网投屏 | 首次点「先配对电脑」核对证书。配对后点「开始加密投屏」，按 Android 提示确认通知和录屏。投屏期间同一位置切为「停止投屏与操控」，通知栏也能直接停止。 |
+| 局域网投屏 | 首次点「先配对电脑」，用伴侣扫码并在两端确认。配对后点「开始加密投屏」，按 Android 提示确认通知和录屏。投屏期间同一位置切为「停止投屏与操控」，通知栏也能直接停止。 |
 | 文件互传与授权 | 开始投屏后，点顶部「局域网投屏」卡片里的这个按钮，跳到「本次投屏共享目录」。继续下滑可见「单次文件共享」。跳转本身不会授权任何文件。 |
 | 电脑键盘 | 未启用时点「启用 NaiWa 电脑键盘」进入系统键盘设置。启用后此按钮改为「切换输入法」，从系统列表选择 NaiWa。返回面板即可查看是否选中。 |
 | 无障碍操控 | 点「开启无障碍权限」，在系统设置中选择「NaiWa · 已配对电脑操控」并确认。服务连接后按钮改为「管理无障碍权限」。 |
@@ -44,17 +44,19 @@ USB 主屏手动键入短 ASCII 文本时，桌面直接通过 scrcpy 发送按�
 
 | 手机上看到的状态 | 下一步 |
 | --- | --- |
-| 尚未导入电脑证书 | 点「先配对电脑」，选择从电脑传来的 `desktop.crt`。电脑还没生成证书时，请先看[配对和启动](#配对和启动)。私钥始终留在电脑。 |
+| 尚未导入电脑证书 | 点「先配对电脑」，用 Companion 扫电脑上的邀请。相机不可用时可以手工交换证书，详见[配对和启动](#配对和启动)。私钥始终留在电脑。 |
 | 电脑证书无效或已过期 | 检查是否误选了 `phone.crt`，并核对两端日期和时间。确认过期后再生成新电脑证书，导入并逐位核对指纹。 |
 | 已导入电脑证书 | 还要把手机导出的 `phone.crt` 传回电脑，核对手机指纹并配置电脑端。手机无法替电脑确认这一步。 |
 | 手机正在使用 VPN | 使用 USB，或在允许时断开手机 VPN，再按需重新勾选操控并确认投屏。 |
 | 仅有移动数据或未获得局域网 IPv4 地址 | 手机和电脑都接入同一可信 Wi-Fi 或有线局域网。仅支持私网 IPv4，访客网络的设备隔离也可能阻止互连。 |
-| 投屏停止，配对已保留 | 手机的默认网络切换、断开或监听地址改变时，会结束本次投屏并撤销共享。重新连好网络，由本人重新确认投屏，再用手机显示的地址核对电脑配置。 |
+| 投屏停止，配对已保留 | 手机的默认网络切换、断开或监听地址改变时，会结束本次投屏并撤销共享。重新连好网络，地址变化时用原身份重新扫码，再由本人确认投屏。 |
 | 已显示地址，但电脑画面黑屏 | Companion 控制台本身受保护。请切换到普通应用，确认电脑连接的是对应手机的主屏。 |
 
 ## 从源码构建
 
-需要本机已有的 JDK、Android 平台 `android.jar`、R8/D8、AAPT2 和项目依赖 Pillow。构建工具不随项目分发。`companion/build.py` 只使用指定的本地文件。临时验签和本地签名需要 `apksig`。签名和签发电脑证书均需要 Python 的 `cryptography>=44`，版本要求见 [项目依赖](../pyproject.toml) 的 `companion` 选项。验证环境使用 JDK 21、API 31 平台类库、R8 8.6.27、AAPT2 8.6.1-11315950、apksig 8.6.1 和 Pillow 13.0.0。
+扫码版的离线构建还需要 [ZXing Core 3.5.3](https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar)。将环境变量 `ZXING_JAR` 指向已有 JAR，或传入 `--zxing`。构建会核验[来源和固定摘要](../THIRD-PARTY-NOTICES.md#companion-qr-reader)，用打包选中的类识别合成二维码。相机画面只在本机解码。
+
+需要本机已有的 JDK、Android 平台 `android.jar`、R8/D8、AAPT2 和项目依赖 Pillow。构建工具不随项目分发。`companion/build.py` 只使用指定的本地文件。临时验签和本地签名需要 `apksig`。签名和签发电脑证书均需要 Python 的 `cryptography>=44`，版本要求见 [项目依赖](../pyproject.toml) 的 `companion` 选项。验证环境使用 JDK 21、API 31 平台类库、R8 9.6.3、AAPT2 8.6.1-11315950、apksig 8.6.1 和 Pillow 13.0.0。
 
 在项目根目录使用 Python 3.11 或更高版本，将下列环境变量指向已有工具。`AAPT2` 可以指向可执行文件，或包含对应平台可执行文件的 Maven JAR。省去 `--apksig` 可以只构建和校验未签名包。
 
@@ -62,10 +64,10 @@ USB 主屏手动键入短 ASCII 文本时，桌面直接通过 scrcpy 发送按�
 python companion/build.py --android-jar $env:ANDROID_JAR --r8 $env:R8_JAR --aapt2 $env:AAPT2 --apksig $env:APKSIG_JAR
 python companion/build.py --check --android-jar $env:ANDROID_JAR --r8 $env:R8_JAR --aapt2 $env:AAPT2 --apksig $env:APKSIG_JAR
 python companion/sign.py --self-test --apksig $env:APKSIG_JAR
-python -m pytest -q -W error tests/test_companion_icon.py tests/test_companion_sign.py tests/test_companion.py tests/test_studio_companion.py tests/test_studio_install.py tests/test_engine_folders.py tests/test_access_java.py
+python -m pytest -q -W error tests/test_companion_qr.py tests/test_companion_icon.py tests/test_companion_sign.py tests/test_companion.py tests/test_studio_companion.py tests/test_studio_install.py tests/test_engine_folders.py tests/test_access_java.py
 ```
 
-- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.6.0 未签名包包含[共享徽标](../brand/PRISM.md)，支持连续拖动和紧凑触控协议。文件大小为 543695 字节，SHA-256 为 `761fefa33d4a8ebefabf4d5008e7cd8f9570d71b61145b68dd350681dc4fba9a`。
+- 输出为 `companion/build/NaiWa-Companion-unsigned.apk` 及旁边的 `.sha256`。`--check` 验证摘要、ZIP 条目、资源对齐、DEX、主要组件和图标像素。复验时同时指定 `--android-jar`、`--r8`、`--aapt2` 会在临时目录重新构建包，解析二进制清单和自适应图层，并逐字节比较成品。0.6.0 未签名包包含[共享徽标](../brand/PRISM.md)，支持连续拖动和紧凑触控协议。文件大小为 685443 字节，SHA-256 为 `455900147cf38827d403ac93e13633a328deaf515f7d7554c5e1286043fe7a6b`。
 - `build.py --apksig` 仅对临时副本验证 v3 签名能力，临时签名身份通过内存管道传递，验证后清理临时目录。发布版使用维护者签名，开发者也可自行签名。不要上传个人自签 APK、配对资料或签名材料。
 - 包名 `io.naiwa.companion`，最低 API 29，目标 API 35。Android 14 以上的整屏请求使用公开 API，在旧平台类库上通过运行时查找调用。实机编码能力、整屏回调、各系统设置入口和厂商兼容性仍需设备验证。编译通过不代表 Android 10–17 全部已实测。
 
@@ -132,10 +134,13 @@ Companion 0.6.0（`versionCode=7`）的普通和圆形启动入口共用 `@mipma
 在真机模式打开「无线配对 → Companion」。电脑和手机需连到同一可信局域网。普通 USB 与无线调试镜像请先断开。
 
 1. **生成电脑证书**。给设备起一个中性别名，如 `phone-1` 或 `tablet-2`，编号为 1 至 999。输入并确认专用口令，长度为 16 至 128 个 UTF-8 字节。电脑只保存加密的 PKCS#8 私钥。口令通过一次性公钥加密后送入本机服务，向导不会写入口令文件或环境变量。
-2. **交换公开证书**。在本机另存 `desktop.crt`，用可信的本地通道传到手机。手机打开 Companion，点「选择电脑公开证书」，核对完整的电脑指纹后确认。再点「导出手机公开证书」，把 `phone.crt` 传回电脑，在向导中导入。并排显示的是两份不同证书的 SHA-256，各自与手机上的对应指纹逐位比对，每份 64 位。任何一位不符都请停止。两端私钥都留在原设备上。
-3. **连接主屏**。如需操控，机主先在手机系统中开启无障碍并勾选本次操控。点「开始加密投屏」，在 Android 上手动确认通知与录屏，操控需共享整个屏幕。在电脑填写手机投屏页显示的私网 IPv4 地址与端口，默认端口为 `42961`。核对提示后保存，向导自动生成并校验 `config.json`。切换到普通应用，再点「连接加密主屏」。
+2. **生成 Companion 码**。选择手机可达的 Wi-Fi 或以太网。虚拟接口需要手动选择。邀请只在当前网卡监听 90 秒，直接连接，不依赖组播或 HTTP 代理。在手机「配对电脑」点「扫电脑上的 Companion 码」，此时才需要相机权限。请勿使用 Android 系统的无线调试扫码器。
+3. **核对并确认**。两端应显示同一个六位核对码和本次身份标识。双方都点确认后，电脑用长期证书回连手机临时验证端口。核对码不同、他人先扫、换网、超时或回程走错接口时，取消并重新生成。请勿保存或分享二维码。
+4. **授权录屏**。收到双方提交回执后，手机点「开始加密投屏」，按系统提示授权。默认仅观看，操控另需本次勾选、无障碍和共享整个屏幕。电脑点「连接加密主屏」。手机收到电脑对首帧的确认后才显示投屏中。
 
-身份资料位于 `%LOCALAPPDATA%\NaiWaPhone\Companion\<别名>\`。再次启动、换 IP 或中途离开向导，可点「已有证书，继续配对或重连」，输入原别名与口令，重新核对双指纹后保存。配对草稿在 15 分钟后过期。若手机已轮换证书，请用新编号重新配对。保存配置只登记通道，能否看到画面取决于手机实际授权和 TLS 握手。已授权的 Agent 可发现该设备别名，仍须明确请求主屏。
+**重新连接与恢复**。电脑配对草稿保留 15 分钟。下次使用原别名和口令解锁，选择「使用已核验的配对」。若 DHCP 改变地址，使用原身份重新扫码，不能仅靠地址更换证书。出现「待完成」时，在同一网络先点手机「恢复双向回执」，再点电脑的恢复按钮。重试仅使用上次固定的证书和事务，不会恢复录屏、操作或重用旧码。无法恢复时，两端各自取消暂存，再重新核对。旧连接被占用时请先断开旧镜像。更换电脑或手机时，需明确解除旧配对并用新编号重新配对。离线解除只影响本端。
+
+**手工证书**。拒绝相机或没有扫码入口时，可使用 USB，或展开手工交换证书。只传公开的 desktop.crt 和 phone.crt，分别核对完整 SHA-256，在电脑填写手机投屏页显示的私网地址和端口并保存。手工导入仅表示证书已导入。网络隔离、仅 IPv6 或防火墙拦截时，手工交换无法建立连接。
 
 ### 命令行方式
 

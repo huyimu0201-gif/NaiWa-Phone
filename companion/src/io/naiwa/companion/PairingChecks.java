@@ -15,7 +15,7 @@ import java.util.List;
 /** Only these local descriptions may reach the pairing panel, never provider exception text. */
 final class PairingChecks {
     private PairingChecks() {}
-    static final String MISSING = "尚未导入电脑证书。请点「选择电脑公开证书」，选择电脑生成的 desktop.crt。";
+    static final String MISSING = "请在「配对电脑」扫 Companion 码，或点「选择电脑公开证书」导入 desktop.crt。";
     static final String INVALID = "电脑证书无效。请重新选择 desktop.crt，不要选择 phone.crt 或私钥。";
     static final String DATES = "电脑证书已过期或尚未生效。请核对两端时间，必要时重新生成并导入 desktop.crt。";
     static final String NETWORK = "请将手机与电脑接入同一可信 Wi-Fi 或有线局域网。仅用移动数据无法投屏。";

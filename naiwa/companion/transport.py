@@ -91,6 +91,8 @@ class Peer:
 
     @classmethod
     def load(cls, root: Path, config: dict) -> Peer:
+        if os.path.lexists(root / "pairing.pending"):
+            raise ValueError("Companion enrollment pending")
         required = {"device", "host", "port", "client_cert", "client_key", "key_env", "phone_cert"}
         if not isinstance(config, dict) or set(config) != required:
             raise ValueError("invalid companion configuration")

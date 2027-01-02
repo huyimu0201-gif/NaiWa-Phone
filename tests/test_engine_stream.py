@@ -1277,3 +1277,62 @@ def test_guard_detects_pin_pad_during_swipe_and_sends_cancel_without_move_or_up(
     assert checks == ["input_guard", "input_guard"]
     assert [receive(control, 32)[:2] for _ in range(2)] == [b"\x02\x00", b"\x02\x03"]
     assert not select.select([control], [], [], 0)[0]
+
+
+@pytest.mark.parametrize("change", ["missing_guard", "occluded", "no_input_type", "ambiguous"])
+def test_agent_text_fails_closed_for_unverifiable_window_or_focus(lab, change):
+    from naiwa.contract import Fault
+    from naiwa.gateway import Gateway
+    from naiwa.pool import Pool
+
+    owner, _, bus = lab
+
+    def unavailable(req, reply):
+        snap = reply["snapshot"]
+        if change == "missing_guard":
+            snap.pop("input_context")
+        elif change == "occluded":
+            snap["input_context"][1] = False
+        elif change == "no_input_type":
+            snap["nodes"][0]["inputType"] = 0
+        else:
+            snap["nodes"].append({**bus.node, "id": "second", "box": [0, 300, 300, 400]})
+
+    bus.read_hook = unavailable
+    reviews = []
+    pool = Pool([owner], notify=reviews.append, approval_seconds=1)
+    client = Gateway(pool, approval_mode="strict").client()
+    try:
+        page = client.call("phone_step")
+        with pytest.raises(Fault, match="screen_protected"):
+            client.call(
+                "phone_text", dict(text="hello", mode="insert", session=page["session"])
+            )
+        assert not any(reviews)
+        assert all(r["op"] == "observe" for r in bus.received)
+    finally:
+        client.disconnect()
+        pool.close()
+
+
+def test_provider_text_dispatch_fails_closed_without_confirmed_input_proof(lab):
+    from naiwa.engine.input import InputGuardRejected
+
+    owner, alias, bus = lab
+    ep = owner.open(alias, False, "balanced", "h264", 60, VideoHub())
+    bus.read_hook = lambda req, reply: reply["snapshot"].pop("input_context")
+    ep.snapshot()
+    with pytest.raises(InputGuardRejected, match="screen_protected"):
+        ep.dispatch("text", {"text": "hello", "mode": "insert"})
+    assert all(r["op"] == "observe" for r in bus.received)
+
+
+def test_observation_edit_boundary_rejects_obscured_or_ambiguous_focus():
+    source = (
+        Path(__file__).resolve().parents[1] / "access/src/io/naiwa/access/Observation.java"
+    ).read_text(encoding="utf-8")
+    edit_body = source.split("void edit(", 1)[1]
+    assert "!fresh.activeRoot || fresh.ambiguousFocus || fresh.inputObscured" in edit_body
+    assert edit_body.index("!fresh.activeRoot || fresh.ambiguousFocus || fresh.inputObscured") < edit_body.index(
+        "TextEdit.plan("
+    )

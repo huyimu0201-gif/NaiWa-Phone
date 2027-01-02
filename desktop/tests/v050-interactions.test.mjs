@@ -15,6 +15,8 @@ const {outputFiles}=await build({
     contents:[
       "export * from './optics'",
       "export {Approval,Review} from './Review'",
+      "export {Sidebar,Titlebar} from './Studio'",
+      "export {cycleDesktopFocus} from './Handset'",
       "export {ActivityHeatmap,tooltipPlacement} from './ActivityHeatmap'",
       "export {Dock,Pet,StudioPetPerch,computePetProximity,members} from './Pets'",
       "export {Drawer} from './Drawer'",
@@ -370,4 +372,65 @@ test('embedded idle phone-frame connect drawer renders compact controls and tigh
   assert.match(phoneCss,/\.drawer-content \.choices button\{[^}]*font-size:11px/)
   assert.match(phoneCss,/@container drawer \(max-width:256px\)/)
   assert.match(studioCss,/\.studio \.stage\[data-idle=true\] \.drawer-content\{[^}]*font-size:11px;line-height:1\.4/)
+})
+
+test('P1-04, P2-02, ZERO-01: side-by-side approval cues, F6/Esc/IME focus controls, and responsive quickstart card',()=>{
+  const {exports}=fixture()
+  const {Approval,Review,Sidebar,Titlebar,get}=exports
+
+  // P1-04: explicit "未提供任务意图" when absent, trusted intent + source when present, safe text-mode cue, lockable preview.
+  const noIntentReq={
+    id:'req-p104-a',task:'task-12345678',device:'pixel-9',virtual:false,current:true,display:0,
+    operation:'text',detail:'插入文字 · 6 字符（内容不展示）',package:'com.chat.app',reason:'overwrite',expires_in:28,
+  }
+  const store=Object.assign(get(),baseState({reviewing:noIntentReq}))
+  store.snapshot.pending=[noIntentReq]
+  store.snapshot.agents=[{task:noIntentReq.task,client:'codex',phase:'approval_pending',action:'text',steps:3,device:'pixel-9',virtual:false}]
+  const noIntentHtml=renderToStaticMarkup(createElement(Approval,{request:noIntentReq}))
+  assert.match(noIntentHtml,/data-testid="review-intent"/)
+  assert.match(noIntentHtml,/未提供任务意图/)
+  assert.match(noIntentHtml,/输入文字/)
+  assert.match(noIntentHtml,/插入文字 · 6 字符（内容不展示）/)
+  assert.doesNotMatch(noIntentHtml,/批量允许|全部允许/)
+
+  const intentReq={
+    ...noIntentReq,id:'req-p104-b',operation:'swipe',target:'180,500',
+    detail:'向上滑动 · (180,500) → (180,200) · 300 ms',intent:'下滑查看日程列表',intent_source:'playbook',reason:'unverified_swipe',
+  }
+  store.reviewing=intentReq
+  store.snapshot.pending=[intentReq]
+  const intentHtml=renderToStaticMarkup(createElement(Review,{request:intentReq,peeking:false,peek(){},preview:false,setPreview(){}}))
+  assert.match(intentHtml,/本机剧本/)
+  assert.match(intentHtml,/下滑查看日程列表/)
+  assert.match(intentHtml,/向上滑动 · \(180,500\) → \(180,200\)/)
+  assert.doesNotMatch(intentHtml,/未提供任务意图/)
+
+  const previewHtml=renderToStaticMarkup(createElement(Review,{request:intentReq,peeking:false,peek(){},preview:true,setPreview(){}}))
+  assert.match(previewHtml,/data-testid="review-preview-bar"/)
+  assert.match(previewHtml,/画面预览已锁定/)
+  assert.match(previewHtml,/返回审批/)
+
+  // P2-02: Titlebar menu button exposes aria-expanded/aria-controls="studio-sidebar".
+  const layout={rail:true,overlay:true,peek:true,side:0,inspector:340,limit:400,toggle(){},show(){},save(){}}
+  const theme={dark:true,theme:'obsidian',mode:'obsidian',systemDark:true,choose(){},toggle(){}}
+  const barHtml=renderToStaticMarkup(createElement(Titlebar,{layout,theme}))
+  assert.match(barHtml,/aria-expanded="true"/)
+  assert.match(barHtml,/aria-controls="studio-sidebar"/)
+  const sideHtml=renderToStaticMarkup(createElement(Sidebar,{layout}))
+  assert.match(sideHtml,/id="studio-sidebar"/)
+
+  // P2-02: Screen renders "键盘正发往手机" cue class & Handset exports cycleDesktopFocus.
+  assert.equal(typeof exports.cycleDesktopFocus,'function')
+  const screenSrc=readFileSync(new URL('../src/Screen.tsx',import.meta.url),'utf8')
+  assert.match(screenSrc,/键盘正发往手机/)
+  assert.match(screenSrc,/data-testid="ime-active-cue"/)
+
+  // CSS contracts for P1-04 (side-by-side wide/medium, lockable narrow), P2-02 (.ime-cue), ZERO-01 (container query).
+  const phoneCss=readFileSync(new URL('../src/phone.css',import.meta.url),'utf8')
+  const studioCss=readFileSync(new URL('../src/studio.css',import.meta.url),'utf8')
+  assert.match(phoneCss,/\.studio \.approval\{[^}]*inset:66px 12px auto auto/)
+  assert.match(phoneCss,/@media\(max-width:820px\)\{[\s\S]*\.studio \.approval\.is-preview/)
+  assert.match(phoneCss,/\.ime-cue\{/)
+  assert.match(studioCss,/\.stage-idle-card\{[^}]*container:idle-card \/ inline-size/)
+  assert.match(studioCss,/@container idle-card \(max-width:318px\)\{[\s\S]*\.quickstart-actions\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/)
 })

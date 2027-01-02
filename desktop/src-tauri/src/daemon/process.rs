@@ -88,12 +88,14 @@ fn job_reaps_a_grandchild_after_its_parent_exits() {
         Ok("daemon") => {
             // Simulate starting a helper only once the parent authorizes work.
             std::io::stdin().read_exact(&mut [0]).unwrap();
-            let helper = command
+            let mut helper = command
                 .env(STAGE, "helper")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap();
+            // The helper must outlive this parent so the job can reap it.
+            assert!(helper.try_wait().unwrap().is_none());
             println!("\nhelper={}", helper.id());
             return;
         }

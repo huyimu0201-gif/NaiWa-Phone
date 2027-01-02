@@ -2,18 +2,71 @@
 """Companion connection errors across the desktop and Agent paths."""
 
 import asyncio
+import threading
+from types import SimpleNamespace
 
 import pytest
 import test_companion as peer
 from test_companion import phone as local_peer  # noqa: F401
 from test_mcp import packet, tool
 
+from naiwa.companion import CompanionProvider
 from naiwa.contract import Fault
 from naiwa.demo import DemoProvider
 from naiwa.desktop import Desktop
 from naiwa.gateway import Gateway
 from naiwa.mcp import Session, init_params
 from naiwa.pool import Pool
+
+
+def test_usb_selection_skips_companion_probes_but_checks_registered_aliases(monkeypatch):
+    local = DemoProvider()
+    local.rows[0].update(device="usb-test", route="usb")
+    calls = []
+
+    def offline(self):
+        calls.append(self)
+        raise OSError()
+
+    monkeypatch.setattr(CompanionProvider, "list_devices", offline)
+    companions = [
+        CompanionProvider([SimpleNamespace(device=f"phone-{i}", pin=bytes([i]))]) for i in range(16)
+    ]
+    pool = Pool([*companions, local])
+    try:
+        for route, device in (("usb", "usb-test"), ("auto", "usb-test"), ("usb", "")):
+            target = pool.select({"route": route, "device": device, "virtual": False})
+            assert target.provider is local
+        assert not calls
+        local.rows[0]["device"] = "phone-1"
+        with pytest.raises(Fault, match="ambiguous_device"):
+            pool.select({"route": "usb", "device": "phone-1", "virtual": False})
+        assert not calls
+    finally:
+        pool.close()
+
+
+def test_inventory_bounds_slow_probes_and_preserves_provider_order(monkeypatch):
+    release = threading.Event()
+    ready = threading.Event()
+
+    def stalled():
+        ready.wait(1)
+        release.wait(1)
+        return [{"device": "late", "state": "offline", "route": "secure"}]
+
+    def available():
+        ready.set()
+        return [{"device": "usb-1", "state": "device", "route": "usb"}]
+
+    pool = Pool([SimpleNamespace(list_devices=stalled), SimpleNamespace(list_devices=available)])
+    monkeypatch.setattr(pool, "DISCOVERY_TIMEOUT", 0.25, raising=False)
+    try:
+        assert [row["device"] for row in pool.list_devices()] == ["usb-1"]
+        assert ready.is_set() and not release.is_set()
+    finally:
+        release.set()
+        pool.close()
 
 
 @pytest.mark.parametrize("route", ["secure", "auto"])

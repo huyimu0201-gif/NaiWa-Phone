@@ -68,6 +68,73 @@ function environment() {
   return { win, jobs }
 }
 
+test('a failed initial status retries once at a time, resumes polling and never auto-scans USB', async()=>{
+  const {win,jobs}=environment()
+  const ui=await controller('desk'), calls=[]
+  const {empty}=await controller('api')
+  let first=true, rows=[]
+  win.__TAURI_INTERNALS__={async invoke(_, {request:{op}}){
+    calls.push(op)
+    if(op==='host')return {studio:true,demo:false,pinned:false}
+    if(op==='devices')return {devices:rows}
+    if(first){first=false;return {error:'lost_connection'}}
+    return empty
+  }}
+  await Promise.all([ui.start(),ui.start()])
+  assert.deepEqual(calls,['host','status'])
+  assert.equal(ui.get().initialized,false)
+  assert.ok(ui.get().fault)
+  assert.equal(jobs.length,1)
+  await jobs.shift()()
+  await flush()
+  assert.equal(ui.get().live,true)
+  assert.equal(ui.get().initialized,true)
+  assert.equal(ui.get().fault,'')
+  assert.equal(jobs.length,1)
+  await jobs.shift()()
+  assert.deepEqual(calls,['host','status','host','status','status','status'])
+  assert.equal(ui.discoveryLabel(ui.get()),'尚未扫描')
+  await ui.discover()
+  assert.equal(ui.discoveryLabel(ui.get()),'未发现设备')
+  for(const [state,label] of [['offline','设备离线'],['unauthorized','等待手机授权'],['authorizing','等待手机授权'],['device','设备在线']]){
+    rows=[{state,device:'usb-1',route:'usb',brand:'generic'}]
+    await ui.discover()
+    assert.equal(ui.discoveryLabel(ui.get(),ui.get().devices[0]),label)
+  }
+})
+
+test('startup retry budget, manual recovery, hide and close', async()=>{
+  const {win,jobs}=environment()
+  const ui=await controller('desk'),{empty}=await controller('api')
+  let calls=0,available=false
+  win.__TAURI_INTERNALS__={async invoke(_, {request:{op}}){
+    calls++
+    if(op==='host')return available?{studio:false,demo:false}:{error:'lost_connection'}
+    return empty
+  }}
+  await ui.start()
+  document.hidden=true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.ok(jobs.length)
+  await jobs.shift()()
+  assert.equal(calls,1)
+  document.hidden=false
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flush()
+  for(let n=0;n<10&&jobs.length;n++)await jobs.shift()()
+  assert.equal(jobs.length,0)
+  assert.ok(calls>1&&calls<10)
+  available=true
+  ui.refresh()
+  await flush()
+  assert.equal(ui.get().live,true)
+  win.dispatchEvent(new Event('pagehide'))
+  const before=calls
+  await jobs.shift()()
+  ui.refresh()
+  assert.equal(calls,before)
+})
+
 async function session(noMirror=false) {
   const { win, jobs } = environment()
   const ui = await controller('desk')

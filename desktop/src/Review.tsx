@@ -13,40 +13,66 @@ import {useStill} from './transition'
 
 const reasons:Record<string,string>={widget:'操作跨应用组件',guarded:'操作受保护页面',send:'发送内容',payment:'支付或交易',verification:'获取验证码',permission:'更改权限',delete:'删除内容',
   overwrite:'覆盖内容',submit:'提交表单',ambiguous:'目标不明',edit_key:'编辑操作',long_press:'长按操作',visual:'视觉候选',unverified_swipe:'滑动操作'}
+const verbs:Record<string,string>={click:'点击控件',tap:'点击坐标',swipe:'滑动屏幕',key:'发送按键',text:'输入文字',launch:'打开应用'}
+const intentSources:Record<string,string>={playbook:'本机剧本',local:'本机操作'}
+
+function describeCue(q:Prompt):string{
+  if(q.detail)return q.detail
+  if(q.operation==='text')return '文字编辑（内容不展示）'
+  if(q.operation==='swipe')return q.target?'起点 '+q.target:'滑动轨迹'
+  if(q.operation==='tap')return q.target?'坐标 '+q.target:'触控坐标'
+  if(q.operation==='key')return q.target?'按键 '+q.target:'系统按键'
+  if(q.operation==='launch')return q.target?'启动 '+q.target:'打开应用'
+  return ''
+}
+
 export function Approval({request:q}:{request:Prompt}){
   const modal=useRef<HTMLDialogElement>(null)
   const still=useStill()
   const [peeking,peek]=useState(false)
+  const [preview,setPreview]=useState(false)
   const prism=usePointerPrism<HTMLDivElement>()
   useLayoutEffect(()=>{
     const el=modal.current!
     el.showModal()
+    // Ensure native <dialog>.showModal() never steals initial focus to a header button.
+    el.querySelector<HTMLButtonElement>('.review-deny')?.focus({preventScroll:true})
     return ()=>el.close()
   },[])
-  return <dialog ref={modal} className={'approval'+(peeking?' peeking':'')} data-testid="approval-dialog"
-    aria-labelledby="review-title" onCancel={e=>e.preventDefault()}>
+  return <dialog ref={modal} className={'approval'+(peeking?' peeking':'')+(preview?' is-preview':'')} data-testid="approval-dialog"
+    aria-labelledby="review-title" onCancel={e=>{
+      e.preventDefault()
+      if(preview)setPreview(false)
+      else peek(false)
+    }}>
     <m.div className="approval-card frost prism-surface" data-testid="approval-island" data-beam="active" {...prism}
       initial={still?false:{opacity:0,transform:'translateY(-14px) scale(.96)'}}
       animate={{opacity:1,transform:'translateY(0px) scale(1)'}} transition={transitionFor(still)}>
       <i className="prism-rim" data-tone="warn" aria-hidden="true"/>
       <i className="prism-border-beam" data-tone="warn" aria-hidden="true"/>
-      <Review request={q} peeking={peeking} peek={peek}/>
+      <Review request={q} peeking={peeking} peek={peek} preview={preview} setPreview={setPreview}/>
     </m.div>
   </dialog>
 }
 
-export function Review({request:q,peeking,peek}:{request:Prompt;peeking:boolean;peek:(value:boolean)=>void}){
+export function Review({request:q,peeking,peek,preview=false,setPreview}:{
+  request:Prompt;peeking:boolean;peek:(value:boolean)=>void;preview?:boolean;setPreview?:(value:boolean)=>void
+}){
   const d=useDesk()
   const [busy,set]=useState(false)
+  const denyRef=useRef<HTMLButtonElement>(null)
   const still=useStill()
   const matches=reviewMatches(q)
   const inChild=!d.host.child&&d.snapshot.surfaces.some(s=>same(s,q)&&s.display===q.display&&s.child)
-  useEffect(()=>{if(!matches)peek(false)},[matches])
+  useEffect(()=>{if(!matches){peek(false);setPreview?.(false)}},[matches,peek,setPreview])
   useEffect(()=>{
     const restore=()=>peek(false)
     window.addEventListener('blur',restore)
     return ()=>window.removeEventListener('blur',restore)
-  },[])
+  },[peek])
+  useLayoutEffect(()=>{
+    if(!peeking&&!preview)denyRef.current?.focus({preventScroll:true})
+  },[q.id,preview])
   const total=useRef(Math.max(1,Math.ceil(q.expires_in)))
   const [seconds,tick]=useState(Math.ceil(q.expires_in))
   useEffect(()=>{
@@ -58,7 +84,7 @@ export function Review({request:q,peeking,peek}:{request:Prompt;peeking:boolean;
     return ()=>clearInterval(timer)
   },[q.expires_in])
   async function answer(e:React.MouseEvent,value:boolean|'hold'){
-    if(busy||peeking||!e.isTrusted||!seconds||get().reviewing?.id!==q.id)return
+    if(busy||peeking||preview||!e.isTrusted||!seconds||get().reviewing?.id!==q.id)return
     if(value===true&&!matches)return
     set(true)
     try{if(value==='hold')await transfer(q.device,true,undefined,true);else await decide(q,value)}
@@ -69,26 +95,43 @@ export function Review({request:q,peeking,peek}:{request:Prompt;peeking:boolean;
   const device=d.devices.find(row=>row.device===q.device)
   const ratio=Math.max(0,Math.min(1,seconds/Math.max(1,total.current)))
   const reasonLabel=reasons[q.reason]||'执行操作'
-  return <m.div className="approval-content" data-testid="approval-content"
-    layout={still?false:'position'} layoutDependency={q.id}
+  const verb=verbs[q.operation]||q.operation
+  const cue=describeCue(q)
+  const compactMode=!d.host.studio
+  return <m.div className={'approval-content'+(preview?' is-preview':'')} data-testid="approval-content"
+    layout={still?false:'position'} layoutDependency={q.id+'/'+String(preview)}
     initial={still?false:{opacity:0}} animate={{opacity:1}} transition={transitionFor(still)}>
     <div className="approval-island-bar">
       <div className="row between review-meta">
         <span className="approval-badge">
           <span className="naiwa-emblem approval-emblem" aria-hidden="true"><img src="./naiwa-badge.webp" alt="" width="15" height="15" draggable={false}/></span>
           <i className="prism-orb prism-orb--xs" data-orb-state={seconds>0?'warn':'idle'} aria-hidden="true"/>
-          单次审批
+          {preview?'预览画面':'单次审批'}
         </span>
-        {matches&&<button type="button" className="inspect-target"
+        {matches&&compactMode&&!preview&&<button type="button" className="inspect-target"
           onPointerDown={e=>{if(e.isPrimary&&e.button===0){e.currentTarget.setPointerCapture(e.pointerId);peek(true)}}}
           onLostPointerCapture={()=>peek(false)} onPointerCancel={()=>peek(false)} onPointerUp={()=>peek(false)}
           onKeyDown={e=>{if(e.key===' '&&!e.repeat){e.preventDefault();peek(true)}}}
           onKeyUp={e=>{if(e.key===' ')peek(false)}} onBlur={()=>peek(false)}>
           <Icon name="eye" size={13}/>按住看画面</button>}
+        {matches&&setPreview&&<button type="button" className={'inspect-target review-preview-toggle'+(preview?' is-locked':'')}
+          data-testid="review-preview-toggle" aria-pressed={preview}
+          title={preview?'返回审批卡片 · Esc':'锁定画面预览，松手不遮挡'}
+          onClick={()=>{peek(false);setPreview(!preview)}}>
+          <Icon name="eye" size={13}/>{preview?'返回审批':'锁定看画面'}</button>}
         <span className={'approval-timer'+(seconds<=8?' is-urgent':'')}><RollingNumber value={seconds} suffix=" s"/></span>
       </div>
       <span className="approval-countdown" aria-hidden="true"><i style={{transform:'scaleX('+ratio+')'}}/></span>
     </div>
+    {preview?<div className="review-preview-bar row between" data-testid="review-preview-bar">
+      <small>画面预览已锁定 · 按 Esc 返回审批，随时按 F8 接管</small>
+      <button type="button" className="soft mint review-preview-takeover" disabled={busy||!seconds}
+        onClick={e=>{
+          if(!e.isTrusted||busy||!seconds||get().reviewing?.id!==q.id)return
+          set(true)
+          void transfer(q.device,true,undefined,true).finally(()=>set(false))
+        }}><kbd className="review-kbd" aria-hidden="true">F8</kbd><span>接管</span></button>
+    </div>:<>
     <div className="review-title row">
       <span className="approval-pet-halo"><Pet client={a?.client ?? 'agent'} phase="approval_pending" size={38}/></span>
       <div className="review-headline">
@@ -107,11 +150,15 @@ export function Review({request:q,peeking,peek}:{request:Prompt;peeking:boolean;
     <dl className="approval-dl">
       <dt>设备</dt><dd>{device?label(device):q.device} · {q.display===0?'主屏':'独立屏 '+q.display}</dd>
       <dt>应用</dt><dd><code>{q.package}</code></dd>
-      <dt>动作</dt><dd>{q.operation}{q.target&&<> · <bdi>{q.target}</bdi></>}</dd>
+      <dt>动作</dt><dd>{verb} <code>{q.operation}</code>{q.target&&<> · <bdi>{q.target}</bdi></>}</dd>
+      {cue&&<><dt>细节</dt><dd data-testid="review-cue"><bdi>{cue}</bdi></dd></>}
+      <dt>意图</dt><dd data-testid="review-intent">{q.intent
+        ? <><span className="review-intent-source">{intentSources[q.intent_source??'']||'可信来源'}</span> <bdi>{q.intent}</bdi></>
+        : <span className="review-no-intent">未提供任务意图</span>}</dd>
       <dt>任务</dt><dd><code>{q.task.slice(-8)}</code></dd>
     </dl>
     <div className="review-actions">
-      <button autoFocus className="soft review-deny prism-ripple" disabled={busy||!seconds} onClick={e=>answer(e,false)}>拒绝</button>
+      <button ref={denyRef} autoFocus className="soft review-deny prism-ripple" disabled={busy||!seconds} onClick={e=>answer(e,false)}>拒绝</button>
       <button className="soft mint review-takeover prism-ripple" aria-label="接管" title={'立即接管 '+q.device+' · F8'} disabled={busy||!seconds} onClick={e=>answer(e,'hold')}>
         <kbd className="review-kbd" aria-hidden="true">F8</kbd><span>接管</span>
       </button>
@@ -125,5 +172,6 @@ export function Review({request:q,peeking,peek}:{request:Prompt;peeking:boolean;
         {d.snapshot.pending.length>1&&<small>另有 {d.snapshot.pending.length-1} 项待确认</small>}
       </span>
     </div>
+    </>}
   </m.div>
 }

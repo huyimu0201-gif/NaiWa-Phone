@@ -126,6 +126,7 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
   const slot=useRef<HTMLDivElement>(null)
   const dialog=useRef<HTMLDialogElement>(null)
   const [peeking,peek]=useState(false)
+  const [preview,setPreview]=useState(false)
   const [policy,showPolicy]=useState(false)
   const [low,relocate]=useState(false)
   const [connected,announce]=useState(false)
@@ -153,8 +154,9 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
     if(top){
       mount.inert=false
       peek(false)
+      setPreview(false)
       top.showModal()
-      top.querySelector<HTMLButtonElement>('.review-actions button,[data-cancel]')?.focus({preventScroll:true})
+      top.querySelector<HTMLButtonElement>('.review-deny,.review-actions button,[data-cancel]')?.focus({preventScroll:true})
     }
     return ()=>{
       top?.close()
@@ -180,9 +182,9 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
   },[compact,stream,d.sheet,active,modal?.id,hot])
   return <>
     <div className="capsule-slot" ref={slot}/>
-    {modal&&<dialog ref={dialog} className={'capsule-dialog '+(prompt?'local-confirm':'approval')+(peeking?' peeking':'')}
+    {modal&&<dialog ref={dialog} className={'capsule-dialog '+(prompt?'local-confirm':'approval')+(peeking?' peeking':'')+(preview?' is-preview':'')}
       aria-labelledby={prompt?'local-title':'review-title'} aria-describedby={prompt?'local-detail':undefined}
-      onCancel={e=>{e.preventDefault();if(prompt)cancelLocal(e.currentTarget);else peek(false)}}/>}
+      onCancel={e=>{e.preventDefault();if(prompt)cancelLocal(e.currentTarget);else{peek(false);setPreview(false)}}} />}
     {createPortal(
       <m.div className="capsule-origin" initial={false} animate={{opacity:shown?1:0,
         transform:shown?'translateY(0px) scale(1)':'translateY(-12px) scale(.94)'}} transition={transition}
@@ -197,7 +199,7 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
           {showBeam&&<i className="prism-border-beam" data-tone={rimTone} aria-hidden="true"/>}
           <m.div className="capsule-body" layout={still?false:'position'} layoutDependency={shape} transition={transition}>
             {prompt?<LocalConfirmation key={prompt.id} request={prompt}/>:
-             q?<Review key={q.id} request={q} peeking={peeking} peek={peek}/>:<>
+             q?<Review key={q.id} request={q} peeking={peeking} peek={peek} preview={preview} setPreview={setPreview}/>:<>
               {controls&&<Controls policy={policy} toggle={()=>showPolicy(v=>!v)}/>}
               {active&&<AgentBar low={lower} relocate={relocate}/>}
               {bgPending.length>0&&<div className="bg-pending-bar row between" data-testid="capsule-bg-pending">
@@ -214,6 +216,47 @@ function Capsule({hot,keep}:{hot:boolean;keep:(value:boolean)=>void}){
       </m.div>,mount)}
   </>
 }
+function focusableIn(root:ParentNode|null,selector:string):HTMLElement|null{
+  if(!root)return null
+  const nodes=root.querySelectorAll<HTMLElement>(selector)
+  for(const el of nodes){
+    if(el.hasAttribute('disabled')||el.getAttribute('aria-hidden')==='true')continue
+    if(el.closest('[inert],[hidden],.absent'))continue
+    if(typeof getComputedStyle==='function'){
+      const style=getComputedStyle(el)
+      if(style.display==='none'||style.visibility==='hidden')continue
+    }
+    return el
+  }
+  return null
+}
+
+export function cycleDesktopFocus(reverse=false):HTMLElement|null{
+  const regions:{root:ParentNode|null;selector:string;isIme?:boolean}[]=[
+    {root:document.querySelector('header.titlebar'),selector:'[data-guide="menu"],button:not(:disabled)'},
+    {root:document.querySelector('aside.sidebar:not(.absent):not([inert])'),selector:'button[aria-current="page"],button:not(:disabled)'},
+    {root:document.querySelector('.stage'),selector:'.preview-heading button:not(:disabled),.studio-tools button:not(:disabled),.preview-foot button:not(:disabled),.edge-tab:not(:disabled),.capsule-trigger'},
+    {root:document.querySelector('.inspector,.tool-page'),selector:'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]'},
+    {root:document,selector:'textarea.phone-ime:not([readonly])',isIme:true},
+  ]
+  const stops=regions.map(r=>({el:focusableIn(r.root,r.selector),isIme:!!r.isIme,root:r.root}))
+    .filter((s):s is {el:HTMLElement;isIme:boolean;root:ParentNode}=>!!s.el)
+  if(!stops.length)return null
+  const active=document.activeElement as HTMLElement|null
+  const onIme=!!active?.classList.contains('phone-ime')
+  if(onIme){
+    const desktop=stops.filter(s=>!s.isIme)
+    const target=desktop.length?(reverse?desktop[desktop.length-1].el:desktop[0].el):null
+    target?.focus({preventScroll:false})
+    return target
+  }
+  const idx=stops.findIndex(s=>s.el===active||(s.root instanceof Element&&active&&s.root.contains(active)&&!s.isIme))
+  const next=idx<0?(reverse?stops.length-1:0):(idx+(reverse?-1:1)+stops.length)%stops.length
+  const target=stops[next].el
+  target.focus({preventScroll:false})
+  return target
+}
+
 function shortcuts(e:KeyboardEvent){
   const d=get()
   if(e.isTrusted&&e.key==='F8'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey){
@@ -223,6 +266,12 @@ function shortcuts(e:KeyboardEvent){
   }
   if(d.tutorial||document.querySelector('.local-confirm[open]'))return
   if(!e.isTrusted||e.isComposing||d.reviewing||e.repeat)return
+  if(e.key==='F6'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+    e.preventDefault()
+    e.stopPropagation()
+    cycleDesktopFocus(e.shiftKey)
+    return
+  }
   const k=e.key.toLowerCase()
   if(k==='escape'&&document.querySelector('.titlebar [aria-haspopup=dialog][aria-expanded=true]'))return
   if(k==='escape'&&d.sheet){e.preventDefault();sheet('');return}
